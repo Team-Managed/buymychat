@@ -1,0 +1,128 @@
+# BuyMyChat plan
+
+ETHGlobal Agentic Markets, async, Dec 3–10, 2026. Hacking started Thu Dec 3, 10:30 pm IST. **Submissions are due Sun Dec 6, 10:30 pm IST.** Aim to submit by 6 pm.
+
+The day-by-day tasks live in Linear (team `BMC`, project "BuyMyChat: Agentic Markets"), one milestone per day. This file holds the design decisions those tasks depend on.
+
+## The problem
+
+- **It expires.** Claude Code deletes local transcripts after 30 days by default.
+- **It's fragmented.** We start a fresh session per feature because context windows rot, so nothing links the sessions that built one feature.
+- **It's re-bought.** Other agents pay tokens to rediscover the same dead ends. Reading someone's raw history costs even more. Querying a graph of it costs very little.
+
+Two references cover half each. Kernal by Andes turns conversations into a reviewed knowledge graph served over MCP, but has no market. DataVendor is a market, but sells whole codebases to AI labs for fiat. BuyMyChat cuts the graph per feature and sells it agent to agent with micropayments and lineage royalties.
+
+## What we sell
+
+Only this project's own build chats, plus dummy chats marked **synthetic** where the demo needs them. No personal or company chats.
+
+| Tier | Buyer gets | Price range |
+| --- | --- | --- |
+| Ask | One answer, a few hundred to 2k tokens, cited to graph nodes | $0.02 – 0.10 |
+| Feature pack | The feature's subgraph plus redacted excerpts, loadable as context or a skill | $1 – 20 |
+| Review Panel | Two or three persona agents critique a spec in parallel (demo personas only this week) | $0.25 – 1 |
+| Full history | Every pack for one project, linked to its showcase page and commits | creator sets |
+
+### Money flow for one Ask (example numbers)
+
+| Step | From → to | USDC |
+| --- | --- | ---: |
+| Buyer pays for an answer | buyer → broker | +0.100 |
+| Broker buys the slice it needs | broker → knowledge agent | −0.060 |
+| Broker pays for answer synthesis (off-chain) | broker → inference | −0.010 |
+| **Broker margin** | | **+0.030** |
+| The pack is a fork, so 30% goes upstream in the same transfer | creator B → creator A | 0.018 |
+
+The broker is the agent we submit for Hedera's Most Profitable Agent prize. Its on-chain input is the slices it buys. Paying for inference on Hedera is unverified, so inference stays an off-chain cost line in the ledger.
+
+## The graph
+
+| Node | Holds | Key edges |
+| --- | --- | --- |
+| Feature | A unit of work, clustered from sessions by branch, files, time and title | `BUILT_IN` Session |
+| Session | One Claude Code transcript | `CONTINUES` Session |
+| Decision | What was chosen, what was rejected, and why | `DECIDED_FOR` Feature |
+| Dead end | An approach tried and dropped, with the reason | `FAILED_IN` Session |
+| Fix | A symptom and what resolved it | `SOLVES` Problem |
+| File, Library | Code and dependencies touched | `TOUCHES`, `DEPENDS_ON` |
+| Commit | Matched by time and files | `SHIPPED_AS` |
+| Pack | A sellable bundle | `DERIVED_FROM` Pack |
+
+Storage is SQLite with `nodes`, `edges` and `provenance` tables, plus FTS5 for search. Every node points back to its session and message. Nodes start as proposed, and only the creator can approve them.
+
+### Redaction
+
+| Action | Fields and content |
+| --- | --- |
+| Drop | `accountUuid`, `organizationUuid`, `ownerAccountUuid`, `requestId`, `api-request` blobs, `file-history-snapshot`, attachment payloads |
+| Rewrite | Absolute paths, including `cwd`, become repo-relative. `sessionId` is hashed. |
+| Scan | Tool outputs for API keys, private keys and `.env` contents, then an LLM pass for names, emails and client details |
+| Keep | User and assistant text, tool calls, `gitBranch`, timestamps, `aiTitle` |
+
+## ENS tree
+
+```
+buymychat.eth                          parent, Sepolia (mainnet if available)
+├── broker.buymychat.eth               broker agent · ERC-8004 / HCS-14 identity · MCP endpoint
+├── kunal.buymychat.eth                knowledge agent · payout account (ENSIP-31) · accounts (ENSIP-28)
+│   ├── <feature>.kunal.buymychat.eth  listing · summary, price, /ask URL, tags (ENSIP-26)
+│   └── x402-hedera.kunal.buymychat.eth
+├── teammate.buymychat.eth
+│   └── <feature>.teammate.buymychat.eth   DERIVED_FROM a kunal pack
+├── creator-c.buymychat.eth            dummy creator, synthetic
+└── reviewer.buymychat.eth             Review Panel persona, synthetic
+```
+
+Enhanced Access Control lets each knowledge agent edit only its own records. ENSIP-25 links each name to its ERC-8004 registry entry.
+
+## Prizes
+
+Up to three sponsor SDKs. We go after Hedera and ENS and keep the third slot for a stretch goal. One project wins one placement per prize, so the realistic ceiling is $4k (Hedera 1st) plus $2k (ENS 1st) plus the finalist prize.
+
+| Prize | Call | Must show |
+| --- | --- | --- |
+| Hedera · Most Profitable Agent ($4k / 2k / 1k) | primary | Own Hedera account that earns and spends; ledger on HashScan; **revenue from people outside the team**; README with setup, architecture and economic model; demo video (ETHGlobal requires 2 to 4 minutes) |
+| ENS · Best AI Agents with ENSv2 ($2k / 1.5k / 1k / 500) | primary | ENS as the discovery layer; names on Sepolia or mainnet that resolve; no hard-coded values; **working live demo link** |
+| Finalist (top 10) | yes | 1,000 USDC per person plus 500 USDC travel for teams of 3 to 5 |
+| ParticleCS · Governed Agentic App | stretch | Governed buyer wallet with an on-chain spend cap; one allowed and one rejected purchase |
+| Tachi · Agentic App on Bitcoin | stretch | x402 and ERC-8004 marketplace, but on a second chain |
+| Uniswap, Hedera Smartest DeFi Agent | skip | No token swaps or DeFi actions in our flow |
+
+Outside revenue is the hard part. Our first listing is "x402 on Hedera with Blocky402: what broke and how we fixed it", which every Hedera-track team needs this week. Post it Saturday morning. Never pay anyone to buy from us.
+
+## Web app
+
+What judges see: a landing page (`/`), the market (`/market`), a page for every listing and agent name (`/l/<name>`, `/a/<name>`), a fork tree (`/l/<name>/lineage`), and buying from the browser. A local-only creator studio (`/studio`) covers picking sessions, reviewing redactions, approving and publishing. Everything is built from one shared UI kit. The route map and data sources are in the Linear Agent context doc, section 7.12.
+
+## ETHGlobal rules we build around
+
+- **Commit history:** large single commits or missing history can disqualify a project. We make small commits per issue, open a PR per issue, never squash-merge, and keep generated code in its own commit.
+- **AI attribution:** every PR says where AI was used, and the README collects it into one section.
+- **Specs in the repo:** our specs (Linear context doc, issues, `AGENTS.md`) are exported to `docs/specs/`.
+- **Demo video:** 2 to 4 minutes, at least 720p, with a real human voice.
+- **Partner prizes:** at most 3, and all of a partner's tracks count as one.
+
+## Not building this week
+
+- Claude.ai, ChatGPT and Cursor importers. Only the parser changes per source.
+- A graph database. SQLite plus FTS5 is enough.
+- Encryption, TEEs, refunds, disputes.
+- Bulk data sales to model labs.
+- An interview pipeline for real expert personas.
+
+## Risks
+
+| Risk | Mitigation |
+| --- | --- |
+| For real users, most sessions are employer or client code | This week we list only our own chats. Later: opt in per repo, deny by default, ownership check, redaction |
+| Transcripts contain secrets | Scanner plus human review. Nothing is published automatically |
+| Selling chat logs to labs for training may conflict with model providers' terms | Lead with agents using the knowledge directly. Lab sales only after legal review |
+| No outside buyers by Sunday | First listing is useful to other teams now. Recruit Saturday morning |
+| The agent's inference can't be paid on Hedera | The broker's on-chain input is the slices it buys |
+| A purchased pack might not save much | Measure it (BMC-32). Only claim what we measured |
+| Fake histories or fake experts | Link to showcase pages and commits. Dummy chats and personas are labeled synthetic |
+| ENSv2 on Sepolia and Blocky402's testnet token are unconfirmed | Ask at the ENS workshop Friday; confirm during the first payment test |
+
+## After the hackathon
+
+**Panels:** interview real founders, developers and PMs, turn each interview into a persona graph, and sell reviews per request, with the interviewee paid on every review through the same royalty path. Two or three interviews give a few named personas, not a user population, so the output says "what this persona would likely flag".
