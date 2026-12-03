@@ -1,0 +1,21 @@
+node_modules/
+dist/
+.next/
+.vercel/
+coverage/
+.DS_Store
+
+# Secrets: private keys never go in the repo
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local graph data and parsed transcripts hold chat content. Only redacted, approved packs are shared, and never through git.
+data/
+*.sqlite
+*.sqlite-*
+*.db
+
+.claude/settings.local.json
