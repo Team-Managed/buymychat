@@ -1,0 +1,52 @@
+# BuyMyChat: notes for coding agents
+
+Before starting any task, read these in order:
+
+1. The Linear project document **"Agent context: read this before starting any BMC issue"**: https://linear.app/buymychat/document/agent-context-read-this-before-starting-any-bmc-issue-9dc480462cf3. It holds the rules, schedule, shared contracts (graph schema, agent APIs, MCP tools, HCS message formats, ENS record keys, royalty rule), open questions and glossary.
+2. The Linear issue you're working on (team `BMC`), including its **Agent notes** section.
+3. `docs/PLAN.md` for the design reasoning.
+
+## Linear
+
+- Workspace BuyMyChat, team `BMC`, project "BuyMyChat: Agentic Markets". There's one milestone per day.
+- `.mcp.json` adds the Linear MCP server as `linear-buymychat`. Each person signs in once with `/mcp`.
+- When you start an issue, assign yourself and move it to In Progress. Comment findings and decisions as you go. When done, comment what changed, with links, and move it to Done.
+- New work gets a new `BMC` issue in the right milestone with a role label (Graph, Money, Face). Don't widen the current issue.
+- Shared contracts change in the Agent context document first, with a comment on each affected issue.
+
+## Rules
+
+- **Only this project's chats are sold.** Never read or parse transcripts from any other folder. Dummy data must carry `synthetic: true`, and that label must show everywhere.
+- Start Claude Code from the repo root, so this project's transcripts stay in one folder.
+- Never commit `.env`, keys or `data/`. Never paste a private key into Linear, a PR or a log.
+- Kunal's agents ask before every commit, push, PR or merge. Tyra's agents do the same unless Tyra says otherwise.
+- Branch from the issue's Linear branch name (`kunal/bmc-10-...`), and start PR titles with the issue ID (`BMC-10: ...`).
+- Never fund or pay anyone to buy from us.
+- Claim token or time savings only if they were measured (BMC-32).
+- Note where and how AI tools were used, by file or section, for the README. This is an ETHGlobal rule.
+
+## Commits and PRs (ETHGlobal rules)
+
+ETHGlobal can disqualify a project whose history shows large single commits or missing history. Every agent, whoever runs it, follows these rules:
+
+- Follow the issue's **Commit plan** in Linear: one small, logical step per commit, and each commit should build on its own. Push after each commit.
+- Never commit a finished feature in one go.
+- Commit messages look like `BMC-<n>: <what changed>`. If an AI tool helped, name it in a trailer. Claude Code adds `Co-Authored-By` itself; Codex and other tools add `AI-Assisted: <tool>`.
+- Generated code (create-next-app, shadcn components and similar) goes in its own commit, marked `(generated)`.
+- Use one branch and one PR per issue. Fill in `.github/pull_request_template.md`, including the AI usage section.
+- Merge with a merge commit. **Never squash**, because squashing collapses the history into one big commit.
+- A person checks every PR before it's merged.
+- No commits after Sun Dec 6, 10:30 pm IST until prizes are paid.
+
+Specs, prompts and planning artifacts belong in the repo (`docs/specs/`, BMC-45).
+
+## Repo
+
+| Path | What's in it |
+| --- | --- |
+| `packages/vault` | Transcript parser, redaction, graph extraction (SQLite in `data/`, gitignored) |
+| `packages/agents` | Knowledge agent, broker, x402, Hedera, HCS ledgers, ENS helpers |
+| `packages/mcp` | Buyer MCP server |
+| `apps/web` | Next.js: local graph explorer and the deployed market (added in BMC-17) |
+
+Requires Node 22 or later and pnpm. Run `pnpm install`, copy `.env.example` to `.env`, and fill it in locally. Each package adds its own `tsconfig.json` (extending `../../tsconfig.base.json`) and its `typecheck` and `test` scripts. Tests use `node:test`.
