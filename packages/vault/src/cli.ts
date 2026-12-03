@@ -2,21 +2,43 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
-import { discoverProjectSessions } from "./discover.ts";
+import { DEFAULT_GRAPH_DB_REL, openGraphDb } from "./db.ts";
+import { discoverProjectSessions, type DiscoveredSession } from "./discover.ts";
+import { ingestSessionToDb } from "./extract.ts";
 import { parseSessionWithMeta } from "./parse.ts";
 import {
   loadManualRedactions,
   redactWithPii,
   scanForLeaks,
 } from "./redact.ts";
-import type { RedactionKind, RedactionSpan, SessionMetadata, Turn } from "./types.ts";
+import type {
+  GraphNode,
+  ManualRedactionRule,
+  NodeType,
+  RedactionKind,
+  RedactionResult,
+  RedactionSpan,
+  SessionMetadata,
+  Turn,
+} from "./types.ts";
+
+type CliCommand = "ingest" | "ingest-parse";
+
+export type CliRuntimeOptions = {
+  fetchFn?: typeof fetch;
+};
 
 type CliOptions = {
+  command: CliCommand;
   repoRoot: string;
+  dbPath: string;
   projectId?: string;
+  featureId?: string;
   conversationIds: string[];
   files: string[];
   outPath?: string;
+  limit?: number;
+  apiUrl?: string;
 };
 
 type ProcessedSessionReport = {
@@ -30,27 +52,41 @@ type ProcessedSessionReport = {
 
 function parseCliArgs(argv: string[]): CliOptions {
   const opts: CliOptions = {
+    command: "ingest",
     repoRoot: process.cwd(),
+    dbPath: DEFAULT_GRAPH_DB_REL,
     conversationIds: [],
     files: [],
   };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "ingest-parse") continue;
-    if (arg === "--repo" && argv[i + 1]) {
+    if (arg === "ingest" || arg === "ingest-parse") {
+      opts.command = arg;
+    } else if (arg === "--repo" && argv[i + 1]) {
       opts.repoRoot = path.resolve(argv[++i]!);
+    } else if (arg === "--db" && argv[i + 1]) {
+      opts.dbPath = argv[++i]!;
     } else if (arg === "--project-id" && argv[i + 1]) {
       opts.projectId = argv[++i]!;
+    } else if (arg === "--feature-id" && argv[i + 1]) {
+      opts.featureId = argv[++i]!;
     } else if (arg === "--conversation" && argv[i + 1]) {
       opts.conversationIds.push(argv[++i]!);
     } else if (arg === "--file" && argv[i + 1]) {
       opts.files.push(argv[++i]!);
     } else if (arg === "--out" && argv[i + 1]) {
       opts.outPath = argv[++i]!;
+    } else if (arg === "--limit" && argv[i + 1]) {
+      const parsed = Number.parseInt(argv[++i]!, 10);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        opts.limit = parsed;
+      }
+    } else if (arg === "--api-url" && argv[i + 1]) {
+      opts.apiUrl = argv[++i]!;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: vault ingest-parse [--repo <dir>] [--project-id <id>] [--conversation <id>] [--file <path>] [--out <data/out.json>]",
+        "Usage: vault <ingest|ingest-parse> [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--feature-id <id>] [--conversation <id>] [--file <path>] [--limit <n>] [--out <data/out.json>]",
       );
       process.exit(0);
     }
@@ -66,17 +102,65 @@ function summarizeSpanKinds(spans: RedactionSpan[]): Partial<Record<RedactionKin
   return counts;
 }
 
-export async function runCli(argv: string[]): Promise<number> {
-  const opts = parseCliArgs(argv);
-  const envFile = path.join(opts.repoRoot, ".env");
-  if (fs.existsSync(envFile)) {
-    const parsedEnv = parseEnv(fs.readFileSync(envFile, "utf8"));
-    for (const [key, value] of Object.entries(parsedEnv)) {
-      if (typeof value === "string" && value.length > 0) {
-        process.env[key] = value;
-      }
+function summarizeNodeTypes(nodes: GraphNode[]): Partial<Record<NodeType, number>> {
+  const counts: Partial<Record<NodeType, number>> = {};
+  for (const node of nodes) {
+    counts[node.type] = (counts[node.type] ?? 0) + 1;
+  }
+  return counts;
+}
+
+function loadRepoEnv(repoRoot: string): void {
+  const envFile = path.join(repoRoot, ".env");
+  if (!fs.existsSync(envFile)) return;
+  const parsedEnv = parseEnv(fs.readFileSync(envFile, "utf8"));
+  for (const [key, value] of Object.entries(parsedEnv)) {
+    if (typeof value === "string" && value.length > 0 && !process.env[key]) {
+      process.env[key] = value;
     }
   }
+}
+
+async function prepareRedactedSession(
+  session: DiscoveredSession,
+  repoRoot: string,
+  manualRedactions: ManualRedactionRule[],
+  apiUrl?: string,
+  fetchFn?: typeof fetch,
+): Promise<{
+  meta: SessionMetadata;
+  redacted: RedactionResult;
+  leakFindings: string[];
+}> {
+  const parsed = parseSessionWithMeta(session.transcriptPath, {
+    sessionId: session.sessionId,
+    projectId: session.projectId,
+    ...(session.title ? { title: session.title } : {}),
+    ...(session.summary ? { summary: session.summary } : {}),
+    ...(session.createTime ? { createTime: session.createTime } : {}),
+    ...(session.updateTime ? { updateTime: session.updateTime } : {}),
+    ...(session.parentConversationId
+      ? { parentConversationId: session.parentConversationId }
+      : {}),
+    ...(session.rootConversationId ? { rootConversationId: session.rootConversationId } : {}),
+    repoRoot,
+    synthetic: false,
+  });
+
+  const redacted = await redactWithPii(parsed.turns, {
+    repoRoot,
+    manualRedactions,
+    ...(apiUrl ? { apiUrl } : {}),
+    ...(fetchFn ? { fetchFn } : {}),
+  });
+
+  const leakFindings = scanForLeaks(redacted.turns);
+  return { meta: parsed.meta, redacted, leakFindings };
+}
+
+export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): Promise<number> {
+  const opts = parseCliArgs(argv);
+  loadRepoEnv(opts.repoRoot);
 
   const discovery = await discoverProjectSessions({
     repoRoot: opts.repoRoot,
@@ -85,44 +169,119 @@ export async function runCli(argv: string[]): Promise<number> {
     ...(opts.files.length > 0 ? { files: opts.files } : {}),
   });
 
+  const targetSessions = opts.limit
+    ? discovery.sessions.slice(0, opts.limit)
+    : discovery.sessions;
   const manualRedactions = loadManualRedactions(path.join(opts.repoRoot, "data", "redactions.json"));
+
+  if (opts.command === "ingest") {
+    const db = openGraphDb(opts.dbPath, opts.repoRoot);
+    try {
+      const sessionSummaries: Array<Record<string, unknown>> = [];
+      let totalNodes = 0;
+      let totalEdges = 0;
+      let totalProvenance = 0;
+      let totalInputTokens = 0;
+      let totalOutputTokens = 0;
+
+      for (const session of targetSessions) {
+        const prepared = await prepareRedactedSession(
+          session,
+          opts.repoRoot,
+          manualRedactions,
+          opts.apiUrl,
+          runtime.fetchFn,
+        );
+        if (prepared.leakFindings.length > 0) {
+          throw new Error(
+            `Aborting ingest for session ${prepared.meta.sessionHash}: ${prepared.leakFindings.length} leak(s) detected after redaction.`,
+          );
+        }
+
+        const ingested = await ingestSessionToDb(
+          db,
+          { meta: prepared.meta, turns: prepared.redacted.turns },
+          {
+            ...(opts.featureId ? { featureId: opts.featureId } : {}),
+            ...(opts.apiUrl ? { apiUrl: opts.apiUrl } : {}),
+            ...(runtime.fetchFn ? { fetchFn: runtime.fetchFn } : {}),
+          },
+        );
+
+        totalNodes += ingested.nodes.length + 1;
+        totalEdges += ingested.edgesWritten;
+        totalProvenance += ingested.provenanceWritten;
+        totalInputTokens += ingested.usage.inputTokens;
+        totalOutputTokens += ingested.usage.outputTokens;
+
+        sessionSummaries.push({
+          sessionHash: prepared.meta.sessionHash,
+          sessionNodeId: ingested.sessionNode.id,
+          title: prepared.meta.title ?? prepared.meta.summary ?? null,
+          synthetic: prepared.meta.synthetic,
+          turnCount: prepared.redacted.turns.length,
+          redactions: summarizeSpanKinds(prepared.redacted.spans),
+          nodesByType: summarizeNodeTypes(ingested.nodes),
+          edgesWritten: ingested.edgesWritten,
+          provenanceWritten: ingested.provenanceWritten,
+          usage: ingested.usage,
+        });
+      }
+
+      console.log(
+        JSON.stringify(
+          {
+            command: "ingest",
+            discoverySource: discovery.source,
+            dbPath: path.isAbsolute(opts.dbPath)
+              ? path.relative(opts.repoRoot, opts.dbPath) || path.basename(opts.dbPath)
+              : opts.dbPath,
+            sessionCount: sessionSummaries.length,
+            skippedCount: discovery.skipped.length,
+            totals: {
+              nodes: totalNodes,
+              edges: totalEdges,
+              provenance: totalProvenance,
+              inputTokens: totalInputTokens,
+              outputTokens: totalOutputTokens,
+              totalTokens: totalInputTokens + totalOutputTokens,
+            },
+            sessions: sessionSummaries,
+            skipped: discovery.skipped,
+          },
+          null,
+          2,
+        ),
+      );
+      return 0;
+    } finally {
+      db.close();
+    }
+  }
+
   const reports: ProcessedSessionReport[] = [];
   let totalLeaks = 0;
 
-  for (const session of discovery.sessions) {
-    const parsed = parseSessionWithMeta(session.transcriptPath, {
-      sessionId: session.sessionId,
-      projectId: session.projectId,
-      ...(session.title ? { title: session.title } : {}),
-      ...(session.summary ? { summary: session.summary } : {}),
-      ...(session.createTime ? { createTime: session.createTime } : {}),
-      ...(session.updateTime ? { updateTime: session.updateTime } : {}),
-      ...(session.parentConversationId
-        ? { parentConversationId: session.parentConversationId }
-        : {}),
-      ...(session.rootConversationId ? { rootConversationId: session.rootConversationId } : {}),
-      repoRoot: opts.repoRoot,
-      synthetic: false,
-    });
-
-    const redacted = await redactWithPii(parsed.turns, {
-      repoRoot: opts.repoRoot,
+  for (const session of targetSessions) {
+    const prepared = await prepareRedactedSession(
+      session,
+      opts.repoRoot,
       manualRedactions,
-    });
-
-    const leakFindings = scanForLeaks(redacted.turns);
-    totalLeaks += leakFindings.length;
+      opts.apiUrl,
+      runtime.fetchFn,
+    );
+    totalLeaks += prepared.leakFindings.length;
 
     reports.push({
       meta: {
-        ...parsed.meta,
-        transcriptPath: path.basename(parsed.meta.transcriptPath),
+        ...prepared.meta,
+        transcriptPath: path.basename(prepared.meta.transcriptPath),
       },
-      turnCount: redacted.turns.length,
-      spanCounts: summarizeSpanKinds(redacted.spans),
-      leakFindings,
-      turns: redacted.turns,
-      spans: redacted.spans,
+      turnCount: prepared.redacted.turns.length,
+      spanCounts: summarizeSpanKinds(prepared.redacted.spans),
+      leakFindings: prepared.leakFindings,
+      turns: prepared.redacted.turns,
+      spans: prepared.redacted.spans,
     });
   }
 
@@ -149,6 +308,7 @@ export async function runCli(argv: string[]): Promise<number> {
   console.log(
     JSON.stringify(
       {
+        command: "ingest-parse",
         discoverySource: discovery.source,
         sessionCount: reports.length,
         skippedCount: discovery.skipped.length,
