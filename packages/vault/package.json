@@ -1,0 +1,7 @@
+{
+  "name": "@buymychat/vault",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Reads this project's Claude Code transcripts, redacts them, and builds the knowledge graph (BMC-10, BMC-12, BMC-13)"
+}

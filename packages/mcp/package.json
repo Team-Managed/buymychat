@@ -1,0 +1,7 @@
+{
+  "name": "@buymychat/mcp",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Buyer MCP server: search, ask, buy_pack, run_panel, with a spend cap (BMC-23)"
+}

@@ -1,0 +1,7 @@
+{
+  "name": "@buymychat/agents",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Knowledge agent and broker agent: x402 on Hedera, HCS ledgers, royalties (BMC-14, BMC-15, BMC-20)"
+}
