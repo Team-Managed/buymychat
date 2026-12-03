@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { ANTHROPIC_API_URL, EXTRACTION_MODEL } from "./constants.ts";
+import { callAnthropicMessages, type AnthropicClientOptions } from "./anthropic.ts";
 import type {
   ManualRedactionRule,
   RedactionKind,
@@ -14,14 +14,7 @@ export type RedactOptions = {
   manualRedactions?: ManualRedactionRule[];
 };
 
-export type ContextualPiiOptions = {
-  apiKey?: string;
-  apiUrl?: string;
-  model?: string;
-  maxRetries?: number;
-  retryBaseDelayMs?: number;
-  fetchFn?: typeof fetch;
-};
+export type ContextualPiiOptions = AnthropicClientOptions;
 
 type CompiledManualRule = {
   turnId?: string;
@@ -907,31 +900,6 @@ function applyPiiFindingsToTurns(
 const PII_SYSTEM_PROMPT =
   'Identify remaining personal names, client/company names, or email addresses in these pre-redacted coding session turns. Ignore technical identifiers, library names, and [REDACTED:*] markers. Return ONLY a JSON array of objects: [{"turnId": string, "exactSubstring": string, "category": "person_name" | "client_detail" | "email", "reason": string}]. Return [] if none.';
 
-const RETRYABLE_HTTP_STATUS = new Set([429, 500, 502, 503, 504]);
-
-async function fetchWithRetry(
-  fetchImpl: typeof fetch,
-  url: string,
-  init: RequestInit,
-  maxRetries: number,
-  baseDelayMs: number,
-): Promise<Response> {
-  let attempt = 0;
-  while (true) {
-    const response = await fetchImpl(url, init);
-    if (response.ok || !RETRYABLE_HTTP_STATUS.has(response.status) || attempt >= maxRetries) {
-      return response;
-    }
-    const delayMs = baseDelayMs * 2 ** attempt;
-    attempt++;
-    await new Promise((resolve) => setTimeout(resolve, delayMs));
-  }
-}
-
-/**
- * Post-redaction contextual PII pass using Claude Haiku.
- * Always operates strictly on already secret-stripped turns so raw secrets never leave the machine.
- */
 export async function redactContextualPii(
   baseResult: RedactionResult,
   options: ContextualPiiOptions = {},
@@ -948,56 +916,43 @@ export async function redactContextualPii(
     return baseResult;
   }
 
-  const fetchImpl = options.fetchFn ?? fetch;
-  const maxRetries = options.maxRetries ?? 3;
-  const retryBaseDelayMs = options.retryBaseDelayMs ?? 1000;
   const allFindings: PiiFinding[] = [];
-  const batchSize = 40;
+  const maxBatchTurns = 40;
+  const maxBatchChars = 24_000;
 
-  for (let i = 0; i < candidateTurns.length; i += batchSize) {
-    const batch = candidateTurns.slice(i, i + batchSize);
-    const response = await fetchWithRetry(
-      fetchImpl,
-      options.apiUrl ?? ANTHROPIC_API_URL,
+  let batch: typeof candidateTurns = [];
+  let batchChars = 2;
+
+  const flushBatch = async (): Promise<void> => {
+    if (batch.length === 0) return;
+    const result = await callAnthropicMessages(
       {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": apiKey,
-          "anthropic-version": "2023-06-01",
-        },
-        body: JSON.stringify({
-          model: options.model ?? EXTRACTION_MODEL,
-          max_tokens: 1024,
-          system: PII_SYSTEM_PROMPT,
-          messages: [{ role: "user", content: JSON.stringify(batch) }],
-        }),
+        maxTokens: 1024,
+        system: PII_SYSTEM_PROMPT,
+        messages: [{ role: "user", content: JSON.stringify(batch) }],
       },
-      maxRetries,
-      retryBaseDelayMs,
+      { ...options, apiKey },
     );
 
-    if (!response.ok) {
-      let detail = "";
-      try {
-        const errPayload = (await response.json()) as { error?: { type?: string; message?: string } };
-        if (errPayload?.error?.message) {
-          detail = `: ${errPayload.error.message}`;
-        }
-      } catch {
-        // Ignore unparseable error bodies
-      }
-      throw new Error(`Contextual PII pass failed with HTTP ${response.status}${detail}`);
+    if (result.text) {
+      allFindings.push(...parsePiiFindings(result.text));
     }
+    batch = [];
+    batchChars = 2;
+  };
 
-    const payload = (await response.json()) as {
-      content?: Array<{ type?: string; text?: string }>;
-    };
-    const textBlock = payload.content?.find((b) => b.type === "text" && typeof b.text === "string")?.text;
-    if (textBlock) {
-      allFindings.push(...parsePiiFindings(textBlock));
+  for (const candidate of candidateTurns) {
+    const entryLen = JSON.stringify(candidate).length + 1;
+    if (
+      batch.length > 0 &&
+      (batch.length >= maxBatchTurns || batchChars + entryLen > maxBatchChars)
+    ) {
+      await flushBatch();
     }
+    batch.push(candidate);
+    batchChars += entryLen;
   }
+  await flushBatch();
 
   if (allFindings.length === 0) {
     return baseResult;
