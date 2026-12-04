@@ -35,7 +35,7 @@ Only this project's own build chats, plus dummy chats marked **synthetic** where
 
 The broker is the agent we submit for Hedera's Most Profitable Agent prize. Its on-chain input is the slices it buys. Paying for inference on Hedera is unverified, so inference stays an off-chain cost line in the ledger.
 
-Selling is hosted, so each listing's payout account comes from its ENS records. A fork's payout account is a split contract on Hedera EVM that passes 30% upstream, with a platform royalty account as the fallback (BMC-30).
+Selling is hosted, so each listing's payout account comes from its ENS records. A fork's payout account is planned to be a split contract on Hedera EVM that passes 30% upstream, with a platform royalty account as the fallback (BMC-30).
 
 ## The graph
 
@@ -60,9 +60,9 @@ That SQLite graph is the creator's working copy. `vault publish <featureId>` sen
 | --- | --- | --- |
 | Creator laptop | Transcripts, the working graph (`data/graph.sqlite`), redaction rules and keep list, the creator's keys | The vault, locally |
 | Cloud store (Neon) | Published features: approved nodes, edges between approved nodes, their redacted quotes | Only `POST /api/publish`, with a signature from a key that holds the creator's ENS subtree rights |
-| Our API (Vercel) | Nothing stored from model calls. Redaction and extraction pass rule-redacted text to the model and return the result | Server only. The OpenAI key and the database URL live in Vercel env |
+| Our API (Vercel) | No request text is stored from model calls, only token counts per creator. Redaction and extraction pass rule-redacted text to the model and return the result | Server only. The OpenAI key and the database URL live in Vercel env |
 | ENS (Sepolia) | Listings, prices, payout account, API URL | The creator |
-| HCS | Earn and spend ledger, fork lineage | The broker and the knowledge agent |
+| HCS | Earn and spend ledger, fork lineage | The broker (ledger) and the forking creator (lineage) |
 
 ### How it runs
 

@@ -49,6 +49,6 @@ Specs, prompts and planning artifacts belong in the repo (`docs/specs/`, BMC-45)
 | `packages/mcp` | Buyer MCP server |
 | `apps/web` | Next.js on Vercel: pages and the public API under `/api`; local graph explorer and studio |
 
-The published copy of each listing lives in Neon Postgres, and only `POST /api/publish` writes it. No database credentials or OpenAI key ever go on a creator's laptop.
+The published copy of each listing lives in Neon Postgres, and only `POST /api/publish` writes it. No database credentials ever go on a creator's laptop. Once BMC-47's hosted model calls land, creators won't need an OpenAI key either; team members may still set one locally for development.
 
 Requires Node 22 or later and pnpm. Run `pnpm install`, copy `.env.example` to `.env`, and fill it in locally. Each package adds its own `tsconfig.json` (extending `../../tsconfig.base.json`) and its `typecheck` and `test` scripts. Tests use `node:test`.

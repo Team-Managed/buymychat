@@ -39,7 +39,7 @@ flowchart LR
   P -. "fork parent link" .-> H[("HCS lineage topic")]
 ```
 
-- **Vault** reads Claude Code transcripts, strips account IDs, paths and secrets, and extracts features, decisions, dead ends and fixes into a graph. Every node keeps a link to the message it came from. Nothing is listed until the creator approves it, and `vault publish` sends only approved content, signed with the creator's key. Model calls for redaction and extraction go through our API, so no API key is needed on your machine.
+- **Vault** reads Claude Code transcripts, strips account IDs, paths and secrets, and extracts features, decisions, dead ends and fixes into a graph. Every node keeps a link to the message it came from. Nothing is listed until the creator approves it, and `vault publish` sends only approved content, signed with the creator's key. Model calls for redaction and extraction go through our API (BMC-47), so creators don't need their own API key.
 - **Knowledge agent** (one identity per creator: an ENS name and a payout account) answers questions and sells feature packs behind x402 from the hosted API, which reads published content from Neon. A listing stays buyable when the creator's laptop is off. Raw transcripts never leave the creator's machine.
 - **Broker agent** takes a buyer's question, buys only the slices it needs from knowledge agents, and returns one cited answer. It has its own Hedera account and books every earning and spend to an HCS topic. It runs in the same hosted app.
 - **ENS**: each creator is a subname of `buymychat.eth` and each feature is a subname under that, with its endpoint, price and payout account in text records.
