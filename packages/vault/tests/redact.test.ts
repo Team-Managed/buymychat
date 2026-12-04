@@ -70,6 +70,27 @@ test("redact rewrites repo paths and removes non-repo Windows and POSIX home pat
   assert.ok(spans.some((s) => s.start === 0 && s.end === 0 && s.reason.includes("toolInput.Outside")));
 });
 
+test("redact rewrites POSIX repo paths and removes other home paths", () => {
+  const repoRoot = "/Users/demo/buymychat";
+  const input = makeTurn({
+    id: "t-posix",
+    text: "Edit /Users/demo/buymychat/packages/vault/src/parse.ts, not /Users/demo/buymychat-old/x.ts or /home/demo/.env",
+    cwdRel: "/Users/demo/buymychat/packages/vault",
+    toolInput: { file_path: "/Users/demo/buymychat/README.md" },
+  });
+
+  const { turns } = redact([input], { repoRoot });
+  const out = turns[0]!;
+
+  assert.equal(
+    out.text,
+    "Edit packages/vault/src/parse.ts, not [REDACTED:path] or [REDACTED:path]",
+  );
+  assert.equal(out.cwdRel, "packages/vault");
+  assert.deepEqual(out.toolInput, { file_path: "README.md" });
+  assert.deepEqual(scanForLeaks(turns), []);
+});
+
 test("redact removes emails, API keys, 0x keys, Hedera DER keys, .env secrets, and account IDs without storing secret values in spans", () => {
   const secretHex = "0x" + "a".repeat(64);
   const derEd25519 = "302e020100300506032b6570" + "b".repeat(68);

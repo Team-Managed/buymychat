@@ -175,7 +175,9 @@ function trimTrailingPathPunctuation(rawPath: string): { pathPart: string; trimm
 }
 
 function buildRepoPathRegex(repoRoot: string): RegExp | null {
-  const normalized = path.resolve(repoRoot).replaceAll("\\", "/").replace(/\/+$/, "");
+  // path.resolve would glue a Windows root onto the cwd on macOS/Linux (and a POSIX root onto C: on Windows).
+  const absolute = path.win32.isAbsolute(repoRoot) ? repoRoot : path.resolve(repoRoot);
+  const normalized = absolute.replaceAll("\\", "/").replace(/\/+$/, "");
   if (!normalized) {
     return null;
   }
@@ -197,7 +199,8 @@ function buildRepoPathRegex(repoRoot: string): RegExp | null {
 
   const tailPattern = `(?:${sep}[^\\s"'<>|()[\\]{}]*)?`;
   const flags = process.platform === "win32" || /^[A-Za-z]:/.test(normalized) ? "gi" : "g";
-  return new RegExp(`(?:file:\\/\\/\\/)?${rootPattern}(${tailPattern})`, flags);
+  // The lookahead stops "/repo" from matching inside a sibling folder like "/repo-old".
+  return new RegExp(`(?:file:\\/\\/\\/)?${rootPattern}(?![\\w-]|\\.[\\w-])(${tailPattern})`, flags);
 }
 
 function compileContext(options: RedactOptions): CompiledContext {
