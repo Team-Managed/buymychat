@@ -93,6 +93,28 @@ test("redact rewrites POSIX repo paths and removes other home paths", () => {
   assert.deepEqual(scanForLeaks(turns), []);
 });
 
+test("redact removes home paths in Claude Code folder-name form and long 0x hex runs", () => {
+  const turn = makeTurn({
+    id: "t-dashed",
+    role: "tool_result",
+    text: [
+      "Wrote /private/tmp/claude-501/-Users-demo-buymychat/abc/scratchpad/x.html",
+      "  30 -Users-demo",
+      "C:\\Users\\x\\.claude\\projects\\C--Users-demo-buymychat",
+      "big 0x" + "1".repeat(68) + "n",
+      "keep my-home-page and --home-dir flags",
+    ].join("\n"),
+  });
+  assert.equal(scanForLeaks([turn]).length > 0, true);
+
+  const { turns } = redact([turn]);
+  const text = turns[0]!.text;
+  assert.equal(text.includes("demo"), false);
+  assert.equal(text.includes("1".repeat(64)), false);
+  assert.match(text, /keep my-home-page and --home-dir flags/);
+  assert.deepEqual(scanForLeaks(turns), []);
+});
+
 test("redact removes emails, API keys, 0x keys, Hedera DER keys and .env secrets, keeps public Hedera IDs, and stores no secret values in spans", () => {
   const secretHex = "0x" + "a".repeat(64);
   const derEd25519 = "302e020100300506032b6570" + "b".repeat(68);

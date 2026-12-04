@@ -101,7 +101,12 @@ const PEM_KEY_RE =
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
 const DER_KEY_RE =
   /\b(?:302e020100300506032b6570|3030020100300706052b8104000a)[0-9a-fA-F]{32,}\b/g;
-const HEX64_RE = /\b0x[0-9a-fA-F]{64}\b/g;
+// 64 or more hex digits: a key, or a longer run that starts like one (the issue's grep has no end boundary).
+const HEX64_RE = /\b0x[0-9a-fA-F]{64,}/g;
+// Claude Code names folders after a path with "/" turned into "-": /Users/<name>/repo -> -Users-<name>-repo.
+// The rest of the path after it (session ids, scratch files) goes too.
+const DASHED_HOME_PATH_RE =
+  /(?:\b[A-Za-z]-|(?<![A-Za-z0-9-]))-(?:Users|home)-[A-Za-z0-9._-]+(?:[\\/][^\s"'`<>|()[\]{}]*)?/g;
 const API_TOKEN_RE =
   /\b(?:sk-ant-[A-Za-z0-9_-]{8,}|sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|lin_api_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|AQ\.[A-Za-z0-9._-]{29,}[A-Za-z0-9_-])\b/g;
 const CREDENTIAL_URL_RE = /([a-z][a-z0-9+.-]*:\/\/)(?!\[REDACTED:)([^:\s"'`<>@/]+:[^@\s"'`<>]+)(@)/gi;
@@ -342,6 +347,22 @@ function redactString(text: string, turnId: string, ctx: CompiledContext): Redac
           replacement: REDACTED_PLACEHOLDERS.path,
         };
       },
+      candidates,
+    );
+  }
+
+  if (text.includes("-Users-") || text.includes("-home-")) {
+    addRegexMatches(
+      text,
+      DASHED_HOME_PATH_RE,
+      2,
+      (match) => ({
+        start: match.index,
+        end: match.index + match[0].length,
+        kind: "path",
+        reason: "Redacted home path in Claude Code folder-name form",
+        replacement: REDACTED_PLACEHOLDERS.path,
+      }),
       candidates,
     );
   }
@@ -1176,7 +1197,8 @@ const LEAK_CHECKS: Array<{ label: string; regex: RegExp }> = [
     label: "Provider AIza or AQ. API key",
     regex: /\b(?:AIza[0-9A-Za-z_-]{30,}|AQ\.[A-Za-z0-9._-]{29,}[A-Za-z0-9_-])\b/,
   },
-  { label: "64-hex private key", regex: /\b0x[0-9a-fA-F]{64}\b/ },
+  { label: "Claude Code folder name with a home path", regex: /(?:\b[A-Za-z]-|(?<![A-Za-z0-9-]))-(?:Users|home)-[A-Za-z0-9._]+/ },
+  { label: "64-hex private key", regex: /\b0x[0-9a-fA-F]{64}/ },
   {
     label: "Hedera DER private key",
     regex: /\b(?:302e020100300506032b6570|3030020100300706052b8104000a)[0-9a-fA-F]{32,}\b/,
