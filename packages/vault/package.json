@@ -3,5 +3,18 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Reads this project's Claude Code transcripts, redacts them, and builds the knowledge graph (BMC-10, BMC-12, BMC-13)"
+  "description": "Reads this project's coding-agent transcripts, redacts them, and builds the knowledge graph (BMC-10, BMC-12, BMC-13)",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts"
+  }
 }

@@ -1,0 +1,385 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import {
+  loadManualRedactions,
+  redact,
+  redactContextualPii,
+  redactWithPii,
+  scanForLeaks,
+} from "../src/redact.ts";
+import type { Turn } from "../src/types.ts";
+
+function makeTurn(overrides: Partial<Turn>): Turn {
+  return {
+    id: "abcd1234abcd1234:step-0",
+    parentId: null,
+    sessionHash: "abcd1234abcd1234",
+    role: "user",
+    text: "",
+    timestamp: "2026-12-03T20:00:00Z",
+    synthetic: false,
+    ...overrides,
+  };
+}
+
+test("redact rewrites repo paths and removes non-repo Windows and POSIX home paths", () => {
+  const repoRoot = "c:\\Users\\Demo\\buymychat";
+  const input = makeTurn({
+    id: "t-paths",
+    text: [
+      "Repo file c:\\Users\\Demo\\buymychat\\packages\\vault\\src\\parse.ts",
+      "and file:///c:/Users/Demo/buymychat/README.md",
+      "plus C:\\Users\\Demo\\.agent\\sessions\\secret.txt",
+      "and /Users/alice/.claude/projects/chat.jsonl",
+      "and /home/dev/.env",
+    ].join(" "),
+    cwdRel: "C:\\Users\\Demo\\buymychat\\packages\\vault",
+    toolInput: {
+      Path: "c:\\Users\\Demo\\buymychat\\.mcp.json",
+      Outside: "C:\\Users\\Demo\\.agent\\config\\config.json",
+    },
+  });
+
+  const { turns, spans } = redact([input], { repoRoot });
+  const out = turns[0]!;
+
+  assert.equal(out.cwdRel, "packages/vault");
+  assert.match(out.text, /packages\/vault\/src\/parse\.ts/);
+  assert.match(out.text, /README\.md/);
+  assert.equal(out.text.includes("C:\\Users\\"), false);
+  assert.equal(out.text.includes("c:\\Users\\"), false);
+  assert.equal(out.text.includes("/Users/"), false);
+  assert.equal(out.text.includes("/home/"), false);
+
+  assert.deepEqual(out.toolInput, {
+    Path: ".mcp.json",
+    Outside: "[REDACTED:path]",
+  });
+
+  const textSpans = spans.filter((s) => s.turnId === "t-paths" && s.end > s.start);
+  assert.equal(textSpans.length, 5);
+  for (const span of textSpans) {
+    const slice = out.text.slice(span.start, span.end);
+    assert.ok(slice.length > 0);
+    assert.equal(span.kind, "path");
+  }
+  assert.ok(spans.some((s) => s.start === 0 && s.end === 0 && s.reason.includes("toolInput.Outside")));
+});
+
+test("redact removes emails, API keys, 0x keys, Hedera DER keys, .env secrets, and account IDs without storing secret values in spans", () => {
+  const secretHex = "0x" + "a".repeat(64);
+  const derEd25519 = "302e020100300506032b6570" + "b".repeat(68);
+  const derEcdsa = "3030020100300706052b8104000a" + "c".repeat(68);
+  const apiKey = "sk-ant-api03-fakekey1234567890";
+
+  const turn = makeTurn({
+    id: "t-secrets",
+    role: "tool_result",
+    text: [
+      "Email alice@example.com",
+      `Key ${apiKey}`,
+      `Hex ${secretHex}`,
+      `Ed ${derEd25519}`,
+      `Ec ${derEcdsa}`,
+      "ANTHROPIC_API_KEY=sk-ant-env-secret-value",
+      "Account 0.0.7654321",
+      "Version 0.0.0 stays intact",
+    ].join(" | "),
+  });
+
+  const { turns, spans } = redact([turn], { repoRoot: "c:\\Users\\Demo\\buymychat" });
+  const out = turns[0]!;
+
+  assert.equal(out.text.includes("alice@example.com"), false);
+  assert.equal(out.text.includes(apiKey), false);
+  assert.equal(out.text.includes(secretHex), false);
+  assert.equal(out.text.includes(derEd25519), false);
+  assert.equal(out.text.includes(derEcdsa), false);
+  assert.equal(out.text.includes("sk-ant-env-secret-value"), false);
+  assert.equal(out.text.includes("0.0.7654321"), false);
+  assert.equal(out.text.includes("Version 0.0.0 stays intact"), true);
+
+  assert.equal(JSON.stringify(spans).includes("alice@example.com"), false);
+  assert.equal(JSON.stringify(spans).includes("fakekey1234567890"), false);
+  assert.equal(JSON.stringify(spans).includes("7654321"), false);
+
+  for (const span of spans) {
+    assert.equal(out.text.slice(span.start, span.end), `[REDACTED:${span.kind}]`);
+  }
+
+  assert.deepEqual(scanForLeaks(turns), []);
+});
+
+test("redact applies manual rules from data/redactions.json and scanForLeaks catches missed leaks", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-redact-"));
+  const redactionsFile = path.join(tmpDir, "redactions.json");
+  fs.writeFileSync(
+    redactionsFile,
+    JSON.stringify([{ turnId: "t-man", pattern: "ClientAcmeInternal", reason: "manual client removal" }]),
+    "utf8",
+  );
+  try {
+    const manualRedactions = loadManualRedactions(redactionsFile);
+    const turn = makeTurn({
+      id: "t-man",
+      text: "Built feature for ClientAcmeInternal today",
+    });
+
+    const { turns, spans } = redact([turn], { manualRedactions });
+    assert.equal(turns[0]?.text, "Built feature for [REDACTED:manual] today");
+    assert.equal(spans.length, 1);
+    assert.equal(spans[0]?.kind, "manual");
+    assert.equal(turns[0]?.text.slice(spans[0]!.start, spans[0]!.end), "[REDACTED:manual]");
+
+    const leaky = makeTurn({ id: "t-leak", text: "Leaked user@example.com in output" });
+    assert.ok(scanForLeaks([leaky]).length > 0);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("redact removes local agent CSRF tokens in table output and HTTP headers", () => {
+  const turn = makeTurn({
+    id: "t-csrf",
+    role: "tool_result",
+    text: [
+      "ANTIGRAVITY_CSRF_TOKEN                 11111111-2222-3333-4444-555555555555",
+      "x-antigravity-csrf-token: abcdef12-3456-7890-abcd-ef1234567890",
+    ].join("\n"),
+  });
+
+  const { turns, spans } = redact([turn]);
+  const out = turns[0]!;
+  assert.equal(out.text.includes("11111111-2222-3333-4444-555555555555"), false);
+  assert.equal(out.text.includes("abcdef12-3456-7890-abcd-ef1234567890"), false);
+  assert.equal(spans.length, 2);
+  for (const span of spans) {
+    assert.equal(span.kind, "secret");
+    assert.equal(out.text.slice(span.start, span.end), "[REDACTED:secret]");
+  }
+});
+
+test("redact handles double-escaped 4-backslash Windows paths and escaped \\n prefixes before secrets", () => {
+  const turn = makeTurn({
+    id: "t-escaped",
+    role: "tool_result",
+    text: [
+      '"Path":"c:\\\\\\\\Users\\\\\\\\Demo\\\\\\\\buymychat\\\\\\\\.mcp.json"',
+      '"Outside":"C:\\\\\\\\Users\\\\\\\\Demo\\\\\\\\.agent\\\\\\\\config.json"',
+      '\\nANTIGRAVITY_CSRF_TOKEN                 99999999-aaaa-bbbb-cccc-dddddddddddd\\r\\n',
+      '\\nANTHROPIC_API_KEY=sk-ant-escaped-secret-value\\n',
+    ].join(" "),
+  });
+
+  const { turns } = redact([turn], { repoRoot: "c:\\Users\\Demo\\buymychat" });
+  const out = turns[0]!;
+  assert.equal(out.text.includes("Demo"), false);
+  assert.equal(out.text.includes(".mcp.json"), true);
+  assert.equal(out.text.includes("99999999-aaaa-bbbb-cccc-dddddddddddd"), false);
+  assert.equal(out.text.includes("sk-ant-escaped-secret-value"), false);
+  assert.deepEqual(scanForLeaks(turns), []);
+});
+
+test("scanForLeaks ignores doc template placeholders like /Users/<name>/... while catching real paths", () => {
+  const docsTurn = makeTurn({
+    id: "t-docs",
+    text: "Example docs: `/Users/<name>/...`, `C:\\Users\\<you>\\.agent`, and literal `C:\\Users\\`.",
+    toolInput: {
+      Content: 'assert.equal(out.text.includes("/Users/"), false); // `C:\\Users\\`',
+    },
+  });
+  assert.deepEqual(scanForLeaks([docsTurn]), []);
+
+  const realLeak = makeTurn({
+    id: "t-real-path",
+    text: "Leaked C:\\Users\\alice\\secrets.txt",
+  });
+  assert.ok(scanForLeaks([realLeak]).length > 0);
+});
+
+test("redact structurally redacts sensitive object keys in toolInput without regex overhead", () => {
+  const turn = makeTurn({
+    id: "t-struct",
+    role: "assistant",
+    toolName: "call_mcp_tool",
+    toolInput: {
+      accountUuid: "u-98765432-abcd",
+      organizationUuid: "org-12345",
+      apiKey: "opaque-value-without-prefix",
+      safeTitle: "Parse transcripts",
+    },
+  });
+
+  const { turns, spans } = redact([turn]);
+  assert.deepEqual(turns[0]?.toolInput, {
+    accountUuid: "[REDACTED:account_id]",
+    organizationUuid: "[REDACTED:account_id]",
+    apiKey: "[REDACTED:secret]",
+    safeTitle: "Parse transcripts",
+  });
+  assert.equal(spans.length, 3);
+  assert.equal(spans[0]?.kind, "account_id");
+  assert.equal(spans[2]?.kind, "secret");
+});
+
+test("redact catches high-entropy unknown tokens while preserving UUIDs, identifiers, and git SHAs", () => {
+  const unknownToken = "K9mP2xQ8vR4zL7wN1cB6yT3jH5fD0g";
+  const gitSha = "143844ab1141016294fa03d9b83ce70006865000";
+  const uuid = "11111111-2222-4333-8444-555555555555";
+  const turn = makeTurn({
+    id: "t-entropy",
+    text: `Secret ${unknownToken} commit ${gitSha} id ${uuid} fn verifyTranscriptBelongsToRepo`,
+  });
+
+  const { turns, spans } = redact([turn]);
+  const out = turns[0]!;
+
+  assert.equal(out.text.includes(unknownToken), false);
+  assert.equal(out.text.includes(gitSha), true);
+  assert.equal(out.text.includes(uuid), true);
+  assert.equal(out.text.includes("verifyTranscriptBelongsToRepo"), true);
+  assert.equal(spans.length, 1);
+  assert.equal(spans[0]?.kind, "secret");
+  assert.equal(out.text.slice(spans[0]!.start, spans[0]!.end), "[REDACTED:secret]");
+});
+
+test("redactContextualPii sends only already-redacted turns to LLM endpoint and applies returned spans", async (t) => {
+  let receivedPayload = "";
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      receivedPayload = Buffer.concat(chunks).toString("utf8");
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify([
+                {
+                  turnId: "t-pii",
+                  exactSubstring: "Alice Johnson",
+                  category: "person_name",
+                  reason: "individual name",
+                },
+              ]),
+            },
+          ],
+        }),
+      );
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  t.after(() => server.close());
+  const addr = server.address();
+  assert.ok(addr && typeof addr === "object");
+
+  const rawTurn = makeTurn({
+    id: "t-pii",
+    text: "Alice Johnson shared key sk-ant-api03-neverSendRawKey1234",
+  });
+  const baseResult = redact([rawTurn]);
+  const finalResult = await redactContextualPii(baseResult, {
+    apiKey: "test-anthropic-key",
+    apiUrl: `http://127.0.0.1:${addr.port}/v1/messages`,
+  });
+
+  assert.equal(receivedPayload.includes("neverSendRawKey1234"), false);
+  assert.equal(finalResult.turns[0]?.text, "[REDACTED:manual] shared key [REDACTED:secret]");
+  assert.ok(finalResult.spans.some((s) => s.kind === "manual" && s.reason.includes("person_name")));
+  for (const span of finalResult.spans) {
+    assert.equal(finalResult.turns[0]?.text.slice(span.start, span.end), `[REDACTED:${span.kind}]`);
+  }
+
+  await assert.rejects(
+    () => redactContextualPii(baseResult, { apiKey: "" }),
+    /ANTHROPIC_API_KEY/i,
+  );
+
+  const combined = await redactWithPii([rawTurn], {
+    apiKey: "test-anthropic-key",
+    apiUrl: `http://127.0.0.1:${addr.port}/v1/messages`,
+  });
+  assert.equal(combined.turns[0]?.text, "[REDACTED:manual] shared key [REDACTED:secret]");
+});
+
+test("redact removes AIza and AQ. provider API keys", () => {
+  const vertexKey = "AQ.Ab8RN6ExampleProviderKey000000000000000000000000000000";
+  const aistudioKey = "AIzaSyExampleProviderKey1234567890abcdef";
+  const turn = makeTurn({
+    id: "t-provider-keys",
+    text: `Keys ${vertexKey} and ${aistudioKey}`,
+  });
+
+  const { turns, spans } = redact([turn]);
+  assert.equal(turns[0]?.text, "Keys [REDACTED:secret] and [REDACTED:secret]");
+  assert.equal(spans.length, 2);
+});
+
+test("redactContextualPii retries transient HTTP 503 responses and succeeds", async (t) => {
+  let attempts = 0;
+  const server = http.createServer((_req, res) => {
+    attempts++;
+    if (attempts < 3) {
+      res.writeHead(503, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "high demand" } }));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({
+        content: [{ type: "text", text: "[]" }],
+      }),
+    );
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  t.after(() => server.close());
+  const addr = server.address();
+  assert.ok(addr && typeof addr === "object");
+
+  const res = await redactWithPii([makeTurn({ id: "t-retry", text: "Safe technical text" })], {
+    apiKey: "test-anthropic-key",
+    apiUrl: `http://127.0.0.1:${addr.port}/v1/messages`,
+    retryBaseDelayMs: 5,
+  });
+
+  assert.equal(attempts, 3);
+  assert.equal(res.turns[0]?.text, "Safe technical text");
+});
+
+test("redact removes SEPOLIA_RPC_URL, PEM private keys, AWS AKIA keys, credentialed URLs, and requestId", () => {
+  const pemBlock = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n-----END PRIVATE KEY-----";
+  const turn = makeTurn({
+    id: "t-gitleaks",
+    role: "tool_result",
+    text: [
+      "SEPOLIA_RPC_URL=https://eth-sepolia.g.alchemy.com/v2/secretAlchemyKey123",
+      pemBlock,
+      "AWS=AKIAIOSFODNN7EXAMPLE",
+      "DB=postgres://admin:supersecret@db.internal:5432/prod",
+      "requestId: req_abc123xyz",
+    ].join("\n"),
+    toolInput: {
+      requestId: "req_tool_999",
+    },
+  });
+
+  const { turns, spans } = redact([turn]);
+  const out = turns[0]!;
+
+  assert.equal(out.text.includes("secretAlchemyKey123"), false);
+  assert.equal(out.text.includes("MIIEvQIBADANBgkqhkiG9w0"), false);
+  assert.equal(out.text.includes("AKIAIOSFODNN7EXAMPLE"), false);
+  assert.equal(out.text.includes("admin:supersecret"), false);
+  assert.equal(out.text.includes("req_abc123xyz"), false);
+  assert.deepEqual(out.toolInput, { requestId: "[REDACTED:account_id]" });
+  assert.equal(spans.length, 6);
+  assert.deepEqual(scanForLeaks(turns), []);
+});
