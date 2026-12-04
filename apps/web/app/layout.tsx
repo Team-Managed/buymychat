@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import './globals.css';
 import '../components/ui/base.css';
 import '../components/ui/domain.css';
+import '../components/ui/utility.css';
 
 export const metadata: Metadata = {
   title: 'BuyMyChat',
