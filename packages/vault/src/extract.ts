@@ -1,10 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
 import {
-  callAnthropicMessages,
-  type AnthropicClientOptions,
-  type AnthropicToolDefinition,
-} from "./anthropic.ts";
-import {
   deterministicNodeId,
   getNodeById,
   normalizeTitle,
@@ -14,6 +9,7 @@ import {
   withTransaction,
   type UpsertNodeInput,
 } from "./db.ts";
+import { callOpenAiJson, type OpenAiClientOptions } from "./openai.ts";
 import { scanForLeaks } from "./redact.ts";
 import type {
   ExtractionUsage,
@@ -27,7 +23,9 @@ import type {
 
 export const DEFAULT_CHUNK_TURNS = 40;
 export const DEFAULT_CHUNK_MAX_CHARS = 24_000;
-export const EXTRACTION_TOOL_NAME = "record_session_knowledge";
+export const EXTRACTION_SCHEMA_NAME = "session_knowledge";
+// Room for one chunk's findings plus the model's thinking tokens, which count toward this limit.
+const EXTRACTION_MAX_TOKENS = 16_000;
 
 export type ExtractedDecision = {
   title: string;
@@ -83,7 +81,7 @@ export type TurnChunk = {
   validTurnIds: Set<string>;
 };
 
-export type ExtractOptions = AnthropicClientOptions & {
+export type ExtractOptions = OpenAiClientOptions & {
   featureId?: string;
   maxTurnsPerChunk?: number;
   maxCharsPerChunk?: number;
@@ -106,7 +104,7 @@ export type SessionIngestResult = {
 };
 
 export const EXTRACTION_SYSTEM_PROMPT = `You extract a clean engineering knowledge graph from redacted coding session turns.
-Return concrete technical facts ONLY using the "${EXTRACTION_TOOL_NAME}" tool:
+Return concrete technical facts only, as JSON in the given schema:
 1. decisions: architectural or implementation choices (what was chosen, rejected alternatives if stated, and why).
 2. deadEnds: approaches tried and abandoned/reverted/broken, with why they failed or were dropped.
 3. fixes: specific bugs/errors encountered (symptom) and how they were resolved.
@@ -117,7 +115,8 @@ Rules:
 - Every item must be grounded in the turns provided; omit empty chatter or speculative items.
 - messageIds MUST copy exact turn "id" values from the turns supporting that item.
 - quote must be a brief excerpt (<= 160 chars) directly from the supporting turn.
-- If a chunk contains no notable items for a category, return [] for that category.`;
+- If a chunk contains no notable items for a category, return [] for that category.
+- Use null for an optional field you have nothing for.`;
 
 export const EXTRACTION_OUTPUT_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -129,11 +128,11 @@ export const EXTRACTION_OUTPUT_SCHEMA: Record<string, unknown> = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["title", "chosen", "why", "messageIds", "quote"],
+        required: ["title", "chosen", "rejected", "why", "messageIds", "quote"],
         properties: {
           title: { type: "string" },
           chosen: { type: "string" },
-          rejected: { type: "string" },
+          rejected: { type: ["string", "null"] },
           why: { type: "string" },
           messageIds: { type: "array", items: { type: "string" } },
           quote: { type: "string" },
@@ -175,12 +174,12 @@ export const EXTRACTION_OUTPUT_SCHEMA: Record<string, unknown> = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["path", "messageIds"],
+        required: ["path", "role", "messageIds", "quote"],
         properties: {
           path: { type: "string" },
-          role: { type: "string" },
+          role: { type: ["string", "null"] },
           messageIds: { type: "array", items: { type: "string" } },
-          quote: { type: "string" },
+          quote: { type: ["string", "null"] },
         },
       },
     },
@@ -189,22 +188,16 @@ export const EXTRACTION_OUTPUT_SCHEMA: Record<string, unknown> = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["name", "messageIds"],
+        required: ["name", "purpose", "messageIds", "quote"],
         properties: {
           name: { type: "string" },
-          purpose: { type: "string" },
+          purpose: { type: ["string", "null"] },
           messageIds: { type: "array", items: { type: "string" } },
-          quote: { type: "string" },
+          quote: { type: ["string", "null"] },
         },
       },
     },
   },
-};
-
-const EXTRACTION_TOOL: AnthropicToolDefinition = {
-  name: EXTRACTION_TOOL_NAME,
-  description: "Record structured decisions, dead ends, fixes, touched files, and libraries from a coding session chunk.",
-  input_schema: EXTRACTION_OUTPUT_SCHEMA,
 };
 
 function truncateForPrompt(text: string, maxChars: number): string {
@@ -314,37 +307,13 @@ function normalizeQuote(raw: unknown): string {
   return raw.trim().replace(/\s+/g, " ").slice(0, 200);
 }
 
-function parseJsonFallback(text: string): unknown {
-  const trimmed = text.trim();
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
-  const candidate = (fenced?.[1] ?? trimmed).trim();
-  const start = candidate.indexOf("{");
-  const end = candidate.lastIndexOf("}");
-  if (start === -1 || end <= start) return null;
-  try {
-    return JSON.parse(candidate.slice(start, end + 1));
-  } catch {
-    return null;
-  }
-}
-
 export function parseExtractionPayload(
-  rawToolInput: unknown,
-  rawText: string | undefined,
+  raw: unknown,
   validTurnIds: Set<string>,
   fallbackTurnId: string,
 ): RawExtractionPayload {
-  const source =
-    rawToolInput && typeof rawToolInput === "object"
-      ? rawToolInput
-      : rawText
-        ? parseJsonFallback(rawText)
-        : null;
-
   const obj =
-    source && typeof source === "object" && !Array.isArray(source)
-      ? (source as Record<string, unknown>)
-      : {};
+    raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
 
   const decisions: ExtractedDecision[] = [];
   if (Array.isArray(obj.decisions)) {
@@ -637,29 +606,27 @@ export async function extractSession(
   const turnTimestampById = new Map<string, string>(turns.map((t) => [t.id, t.timestamp]));
 
   for (const chunk of chunks) {
-    const response = await callAnthropicMessages(
+    const reply = await callOpenAiJson(
       {
-        maxTokens: 4096,
+        name: EXTRACTION_SCHEMA_NAME,
+        schema: EXTRACTION_OUTPUT_SCHEMA,
         system: EXTRACTION_SYSTEM_PROMPT,
-        tools: [EXTRACTION_TOOL],
-        toolChoice: { type: "tool", name: EXTRACTION_TOOL_NAME },
-        messages: [
-          {
-            role: "user",
-            content: `Session hash: ${meta.sessionHash}\nChunk ${chunk.index + 1}/${chunks.length}\nRedacted turns:\n${chunk.serializedPrompt}`,
-          },
-        ],
+        user: `Session hash: ${meta.sessionHash}\nChunk ${chunk.index + 1}/${chunks.length}\nRedacted turns:\n${chunk.serializedPrompt}`,
+        maxTokens: EXTRACTION_MAX_TOKENS,
       },
       options,
     );
 
-    usage.inputTokens += response.inputTokens;
-    usage.outputTokens += response.outputTokens;
+    usage.inputTokens += reply.inputTokens;
+    usage.outputTokens += reply.outputTokens;
+    if (reply.finishReason !== "stop" || reply.content === undefined || reply.refusal) {
+      const why = reply.refusal ? "refusal" : `finish_reason: ${reply.finishReason}`;
+      throw new Error(`Extraction got an incomplete reply for chunk ${chunk.index + 1}/${chunks.length} (${why})`);
+    }
 
     const fallbackTurnId = chunk.turns[0]?.id ?? turns[0]?.id ?? "";
     const extracted = parseExtractionPayload(
-      response.toolUseInput,
-      response.text,
+      JSON.parse(reply.content),
       chunk.validTurnIds,
       fallbackTurnId,
     );

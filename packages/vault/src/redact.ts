@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { EXTRACTION_MODEL, OPENAI_CHAT_URL } from "./constants.ts";
+import { callOpenAiJson, type OpenAiClientOptions } from "./openai.ts";
 import { hashSessionId } from "./parse.ts";
 import type {
   ManualRedactionRule,
@@ -18,13 +18,7 @@ export type RedactOptions = {
   manualRedactions?: ManualRedactionRule[];
 };
 
-export type ContextualPiiOptions = {
-  apiKey?: string;
-  apiUrl?: string;
-  model?: string;
-  maxRetries?: number;
-  retryBaseDelayMs?: number;
-  fetchFn?: typeof fetch;
+export type ContextualPiiOptions = OpenAiClientOptions & {
   /** The creator's own project name. It is public, so the model is told so and it is never redacted. */
   projectName?: string;
   /** Public names (team members, handles, products) the model must never redact. Rules still apply. */
@@ -1007,27 +1001,6 @@ function buildReviewBatches(turns: Turn[], mask: (text: string) => string): Revi
   return batches;
 }
 
-const RETRYABLE_HTTP_STATUS = new Set([429, 500, 502, 503, 504]);
-
-async function fetchWithRetry(
-  fetchImpl: typeof fetch,
-  url: string,
-  init: RequestInit,
-  maxRetries: number,
-  baseDelayMs: number,
-): Promise<Response> {
-  let attempt = 0;
-  while (true) {
-    const response = await fetchImpl(url, init);
-    if (response.ok || !RETRYABLE_HTTP_STATUS.has(response.status) || attempt >= maxRetries) {
-      return response;
-    }
-    const delayMs = baseDelayMs * 2 ** attempt;
-    attempt++;
-    await new Promise((resolve) => setTimeout(resolve, delayMs));
-  }
-}
-
 // Resolves held tokens (kept or redacted) and applies the model's findings to every field of every turn.
 function finalizeReview(
   base: RedactionResult,
@@ -1131,68 +1104,29 @@ export async function redactWithPii(
   ]
     .filter(Boolean)
     .join("\n\n");
-  const fetchImpl = options.fetchFn ?? fetch;
-  const maxRetries = options.maxRetries ?? 3;
-  const retryBaseDelayMs = options.retryBaseDelayMs ?? 1000;
 
   const review = async (batch: ReviewItem[]): Promise<ReturnType<typeof parseReview>> => {
-    const response = await fetchWithRetry(
-      fetchImpl,
-      options.apiUrl ?? OPENAI_CHAT_URL,
+    const reply = await callOpenAiJson(
       {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: options.model ?? process.env.OPENAI_MODEL ?? EXTRACTION_MODEL,
-          // A light judging task; low effort keeps the model's thinking tokens (billed as output) small.
-          reasoning_effort: "low",
-          max_completion_tokens: REVIEW_MAX_TOKENS,
-          response_format: {
-            type: "json_schema",
-            json_schema: { name: "redaction_review", strict: true, schema: REVIEW_SCHEMA },
-          },
-          messages: [
-            { role: "developer", content: prompt },
-            { role: "user", content: JSON.stringify(batch) },
-          ],
-        }),
+        name: "redaction_review",
+        schema: REVIEW_SCHEMA,
+        system: prompt,
+        user: JSON.stringify(batch),
+        maxTokens: REVIEW_MAX_TOKENS,
       },
-      maxRetries,
-      retryBaseDelayMs,
+      options,
     );
-
-    if (!response.ok) {
-      let detail = "";
-      try {
-        const errPayload = (await response.json()) as { error?: { type?: string; message?: string } };
-        if (errPayload?.error?.message) {
-          detail = `: ${errPayload.error.message}`;
-        }
-      } catch {
-        // Ignore unparseable error bodies
-      }
-      throw new Error(`Redaction review failed with HTTP ${response.status}${detail}`);
-    }
-
-    const payload = (await response.json()) as {
-      choices?: Array<{ finish_reason?: string; message?: { content?: string | null; refusal?: string | null } }>;
-    };
-    const choice = payload.choices?.[0];
-    if (choice?.finish_reason === "length" && batch.length > 1) {
+    if (reply.finishReason === "length" && batch.length > 1) {
       // Too much to answer in one reply: split the batch and ask again.
       const half = Math.ceil(batch.length / 2);
       const [first, second] = [await review(batch.slice(0, half)), await review(batch.slice(half))];
       return { findings: [...first.findings, ...second.findings], tokens: [...first.tokens, ...second.tokens] };
     }
-    const content = choice?.message?.content;
-    if (choice?.finish_reason !== "stop" || typeof content !== "string" || choice.message?.refusal) {
-      const why = choice?.message?.refusal ? "refusal" : `finish_reason: ${choice?.finish_reason}`;
+    if (reply.finishReason !== "stop" || reply.content === undefined || reply.refusal) {
+      const why = reply.refusal ? "refusal" : `finish_reason: ${reply.finishReason}`;
       throw new Error(`Redaction review got an incomplete reply (${why})`);
     }
-    return parseReview(content);
+    return parseReview(reply.content);
   };
 
   const verdicts = new Map<number, TokenVerdict["verdict"]>();

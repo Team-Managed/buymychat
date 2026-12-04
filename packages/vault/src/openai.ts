@@ -1,0 +1,118 @@
+import { EXTRACTION_MODEL, OPENAI_CHAT_URL } from "./constants.ts";
+
+// The one model client in the vault (Agent context 7.11): redaction review and extraction both use it.
+
+export type OpenAiClientOptions = {
+  apiKey?: string;
+  apiUrl?: string;
+  model?: string;
+  maxRetries?: number;
+  retryBaseDelayMs?: number;
+  fetchFn?: typeof fetch;
+};
+
+export type JsonSchemaRequest = {
+  /** Schema name sent to the API. */
+  name: string;
+  /** Strict mode: every property is required and objects allow no extra keys. */
+  schema: Record<string, unknown>;
+  system: string;
+  user: string;
+  maxTokens: number;
+};
+
+export type JsonSchemaReply = {
+  /** "stop" when complete, "length" when the reply was cut off. */
+  finishReason: string | undefined;
+  /** The JSON text, when the model answered. */
+  content: string | undefined;
+  refusal: string | undefined;
+  inputTokens: number;
+  outputTokens: number;
+};
+
+const RETRYABLE_HTTP_STATUS = new Set([429, 500, 502, 503, 504]);
+
+async function fetchWithRetry(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit,
+  maxRetries: number,
+  baseDelayMs: number,
+): Promise<Response> {
+  let attempt = 0;
+  while (true) {
+    const response = await fetchImpl(url, init);
+    if (response.ok || !RETRYABLE_HTTP_STATUS.has(response.status) || attempt >= maxRetries) {
+      return response;
+    }
+    const delayMs = baseDelayMs * 2 ** attempt;
+    attempt++;
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+}
+
+/** One Chat Completions request whose reply must match a JSON schema. */
+export async function callOpenAiJson(
+  request: JsonSchemaRequest,
+  options: OpenAiClientOptions = {},
+): Promise<JsonSchemaReply> {
+  const apiKey = options.apiKey ?? process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    throw new Error("OPENAI_API_KEY is not set");
+  }
+
+  const response = await fetchWithRetry(
+    options.fetchFn ?? fetch,
+    options.apiUrl ?? OPENAI_CHAT_URL,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: options.model ?? process.env.OPENAI_MODEL ?? EXTRACTION_MODEL,
+        // Judging and extracting are light tasks; low effort keeps thinking tokens (billed as output) small.
+        reasoning_effort: "low",
+        max_completion_tokens: request.maxTokens,
+        response_format: {
+          type: "json_schema",
+          json_schema: { name: request.name, strict: true, schema: request.schema },
+        },
+        messages: [
+          { role: "developer", content: request.system },
+          { role: "user", content: request.user },
+        ],
+      }),
+    },
+    options.maxRetries ?? 3,
+    options.retryBaseDelayMs ?? 1000,
+  );
+
+  if (!response.ok) {
+    let detail = "";
+    try {
+      const errPayload = (await response.json()) as { error?: { message?: string } };
+      if (errPayload?.error?.message) {
+        detail = `: ${errPayload.error.message}`;
+      }
+    } catch {
+      // Ignore unparseable error bodies
+    }
+    throw new Error(`OpenAI request failed with HTTP ${response.status}${detail}`);
+  }
+
+  const payload = (await response.json()) as {
+    choices?: Array<{ finish_reason?: string; message?: { content?: string | null; refusal?: string | null } }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number };
+  };
+  const choice = payload.choices?.[0];
+  return {
+    finishReason: choice?.finish_reason,
+    content: typeof choice?.message?.content === "string" ? choice.message.content : undefined,
+    refusal: choice?.message?.refusal ?? undefined,
+    inputTokens: payload.usage?.prompt_tokens ?? 0,
+    outputTokens: payload.usage?.completion_tokens ?? 0,
+  };
+}

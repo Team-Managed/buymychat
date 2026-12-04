@@ -15,14 +15,23 @@ import {
   searchNodes,
   setNodeStatus,
 } from "../src/db.ts";
+import { EXTRACTION_MODEL } from "../src/constants.ts";
 import {
-  EXTRACTION_TOOL_NAME,
+  EXTRACTION_SCHEMA_NAME,
   extractSession,
   ingestSessionToDb,
   parseExtractionPayload,
   splitTurnsIntoChunks,
 } from "../src/extract.ts";
 import type { ParsedSession, Turn } from "../src/types.ts";
+
+// An OpenAI Chat Completions reply carrying a JSON-schema answer.
+function chatReply(answer: unknown, usage = { prompt_tokens: 40, completion_tokens: 5 }): string {
+  return JSON.stringify({
+    choices: [{ finish_reason: "stop", message: { content: JSON.stringify(answer), refusal: null } }],
+    usage,
+  });
+}
 
 function makeSession(): ParsedSession {
   const sessionHash = "sess1234abcd5678";
@@ -112,7 +121,6 @@ test("parseExtractionPayload validates messageIds and drops redacted placeholder
       ],
       libraries: [{ name: "node:sqlite", messageIds: ["m1"] }],
     },
-    undefined,
     validIds,
     "m1",
   );
@@ -135,9 +143,9 @@ test("extractSession rejects unredacted turns before calling LLM", async () => {
   );
 });
 
-test("ingestSessionToDb chunks, calls Haiku tool schema, dedupes, persists provenance/FTS, and preserves approval on re-ingest", async (t) => {
+test("ingestSessionToDb chunks, asks for the extraction schema, dedupes, persists provenance/FTS, and preserves approval on re-ingest", async (t) => {
   const session = makeSession();
-  const requests: Array<{ model?: string; toolName?: string }> = [];
+  const requests: Array<{ model?: string; schemaName?: string }> = [];
   let callIndex = 0;
 
   const server = http.createServer((req, res) => {
@@ -146,9 +154,9 @@ test("ingestSessionToDb chunks, calls Haiku tool schema, dedupes, persists prove
     req.on("end", () => {
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
         model?: string;
-        tool_choice?: { name?: string };
+        response_format?: { json_schema?: { name?: string } };
       };
-      requests.push({ model: body.model, toolName: body.tool_choice?.name });
+      requests.push({ model: body.model, schemaName: body.response_format?.json_schema?.name });
       callIndex++;
 
       const toolInput =
@@ -214,12 +222,7 @@ test("ingestSessionToDb chunks, calls Haiku tool schema, dedupes, persists prove
             };
 
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(
-        JSON.stringify({
-          content: [{ type: "tool_use", name: EXTRACTION_TOOL_NAME, input: toolInput }],
-          usage: { input_tokens: 150, output_tokens: 60 },
-        }),
-      );
+      res.end(chatReply(toolInput, { prompt_tokens: 150, completion_tokens: 60 }));
     });
   });
 
@@ -232,14 +235,14 @@ test("ingestSessionToDb chunks, calls Haiku tool schema, dedupes, persists prove
   t.after(() => db.close());
 
   const first = await ingestSessionToDb(db, session, {
-    apiKey: "test-anthropic-key",
-    apiUrl: `http://127.0.0.1:${addr.port}/v1/messages`,
+    apiKey: "test-openai-key",
+    apiUrl: `http://127.0.0.1:${addr.port}/v1/chat/completions`,
     maxTurnsPerChunk: 2,
   });
 
   assert.equal(requests.length, 2);
-  assert.equal(requests[0]?.model, "claude-haiku-5-5");
-  assert.equal(requests[0]?.toolName, EXTRACTION_TOOL_NAME);
+  assert.equal(requests[0]?.model, process.env.OPENAI_MODEL ?? EXTRACTION_MODEL);
+  assert.equal(requests[0]?.schemaName, EXTRACTION_SCHEMA_NAME);
 
   assert.equal(first.usage.chunks, 2);
   assert.equal(first.usage.inputTokens, 300);
@@ -269,8 +272,8 @@ test("ingestSessionToDb chunks, calls Haiku tool schema, dedupes, persists prove
   assert.equal(setNodeStatus(db, decision.id, "approved"), true);
 
   await ingestSessionToDb(db, session, {
-    apiKey: "test-anthropic-key",
-    apiUrl: `http://127.0.0.1:${addr.port}/v1/messages`,
+    apiKey: "test-openai-key",
+    apiUrl: `http://127.0.0.1:${addr.port}/v1/chat/completions`,
     maxTurnsPerChunk: 2,
   });
 
@@ -322,17 +325,13 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
     req.on("data", (c: Buffer) => chunks.push(c));
     req.on("end", () => {
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
-        tools?: Array<{ name?: string }>;
+        response_format?: { json_schema?: { name?: string } };
       };
       res.writeHead(200, { "Content-Type": "application/json" });
-      if (body.tools?.some((tool) => tool.name === EXTRACTION_TOOL_NAME)) {
+      if (body.response_format?.json_schema?.name === EXTRACTION_SCHEMA_NAME) {
         res.end(
-          JSON.stringify({
-            content: [
-              {
-                type: "tool_use",
-                name: EXTRACTION_TOOL_NAME,
-                input: {
+          chatReply(
+            {
                   decisions: [
                     {
                       title: "Use SQLite FTS5",
@@ -346,19 +345,13 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
                   fixes: [],
                   files: [{ path: "packages/vault/src/db.ts", messageIds: [] }],
                   libraries: [{ name: "node:sqlite", messageIds: [] }],
-                },
-              },
-            ],
-            usage: { input_tokens: 210, output_tokens: 55 },
-          }),
+            },
+            { prompt_tokens: 210, completion_tokens: 55 },
+          ),
         );
       } else {
-        res.end(
-          JSON.stringify({
-            content: [{ type: "text", text: "[]" }],
-            usage: { input_tokens: 40, output_tokens: 5 },
-          }),
-        );
+        // The redaction review: nothing to flag.
+        res.end(chatReply({ findings: [], tokens: [] }));
       }
     });
   });
@@ -368,11 +361,11 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
   const addr = server.address();
   assert.ok(addr && typeof addr === "object");
 
-  const prevKey = process.env.ANTHROPIC_API_KEY;
-  process.env.ANTHROPIC_API_KEY = "test-cli-anthropic-key";
+  const prevKey = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "test-cli-openai-key";
   t.after(() => {
-    if (prevKey === undefined) delete process.env.ANTHROPIC_API_KEY;
-    else process.env.ANTHROPIC_API_KEY = prevKey;
+    if (prevKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = prevKey;
   });
 
   const logs: string[] = [];
@@ -390,7 +383,7 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
       "--file",
       transcriptPath,
       "--api-url",
-      `http://127.0.0.1:${addr.port}/v1/messages`,
+      `http://127.0.0.1:${addr.port}/v1/chat/completions`,
     ]);
     assert.equal(code, 0);
   } finally {
