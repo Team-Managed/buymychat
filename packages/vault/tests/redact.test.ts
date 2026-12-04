@@ -279,17 +279,20 @@ test("redactContextualPii sends only already-redacted turns to LLM endpoint and 
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
+          stop_reason: "end_turn",
           content: [
             {
               type: "text",
-              text: JSON.stringify([
-                {
-                  turnId: "t-pii",
-                  exactSubstring: "Alice Johnson",
-                  category: "person_name",
-                  reason: "individual name",
-                },
-              ]),
+              text: JSON.stringify({
+                findings: [
+                  {
+                    turnId: "t-pii",
+                    exactSubstring: "Alice Johnson",
+                    category: "person_name",
+                    reason: "individual name",
+                  },
+                ],
+              }),
             },
           ],
         }),
@@ -356,7 +359,8 @@ test("redactContextualPii retries transient HTTP 503 responses and succeeds", as
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(
       JSON.stringify({
-        content: [{ type: "text", text: "[]" }],
+        stop_reason: "end_turn",
+        content: [{ type: "text", text: JSON.stringify({ findings: [] }) }],
       }),
     );
   });
@@ -404,4 +408,66 @@ test("redact removes SEPOLIA_RPC_URL, PEM private keys, AWS AKIA keys, credentia
   assert.deepEqual(out.toolInput, { requestId: "[REDACTED:account_id]" });
   assert.equal(spans.length, 6);
   assert.deepEqual(scanForLeaks(turns), []);
+});
+
+test("redactContextualPii sizes batches, splits a batch on max_tokens, covers tool inputs, and fails closed", async (t) => {
+  const bodies: Array<{ max_tokens: number; output_config?: unknown; items: Array<{ turnId: string; text: string }> }> = [];
+  let replyWith = "split-first";
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      const items = JSON.parse(body.messages[0].content) as Array<{ turnId: string; text: string }>;
+      bodies.push({ max_tokens: body.max_tokens, output_config: body.output_config, items });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      if (replyWith === "refusal") {
+        res.end(JSON.stringify({ stop_reason: "refusal", content: [] }));
+        return;
+      }
+      if (replyWith === "split-first" && items.length > 1) {
+        replyWith = "ok";
+        res.end(JSON.stringify({ stop_reason: "max_tokens", content: [{ type: "text", text: '{"findings":[{"tu' }] }));
+        return;
+      }
+      const findings = items
+        .filter((item) => item.text.includes("Alice Johnson"))
+        .map((item) => ({ turnId: item.turnId, exactSubstring: "Alice Johnson", category: "person_name", reason: "name" }));
+      res.end(JSON.stringify({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ findings }) }] }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  t.after(() => server.close());
+  const addr = server.address();
+  assert.ok(addr && typeof addr === "object");
+  const apiOptions = { apiKey: "test-anthropic-key", apiUrl: `http://127.0.0.1:${addr.port}/v1/messages` };
+
+  const turns = [
+    makeTurn({ id: "t-text", text: "Pairing with Alice Johnson today" }),
+    makeTurn({
+      id: "t-tool",
+      role: "assistant",
+      toolName: "Bash",
+      toolInput: { command: "git commit -m 'fix for Alice Johnson'", note: "[REDACTED:path]" },
+    }),
+    makeTurn({ id: "t-big", role: "tool_result", text: "x ".repeat(45_000) + "Alice Johnson" }),
+  ];
+  const result = await redactWithPii(turns, apiOptions);
+
+  assert.equal(result.turns[0]?.text, "Pairing with [REDACTED:manual] today");
+  assert.deepEqual(result.turns[1]?.toolInput, {
+    command: "git commit -m 'fix for [REDACTED:manual]'",
+    note: "[REDACTED:path]",
+  });
+  assert.ok(result.turns[2]?.text.endsWith("[REDACTED:manual]"));
+  assert.ok(result.spans.some((s) => s.turnId === "t-tool" && s.reason.startsWith("toolInput.command:")));
+
+  // The 90k-char turn is chunked, no request is over the batch size, and the first batch was split after max_tokens.
+  assert.ok(bodies.every((b) => b.items.every((item) => item.text.length <= 20_000)));
+  assert.ok(bodies.every((b) => b.items.reduce((n, item) => n + item.text.length, 0) <= 60_000));
+  assert.equal(bodies[0]!.items.length, bodies[1]!.items.length + bodies[2]!.items.length);
+  assert.ok(bodies.every((b) => b.max_tokens === 16_000 && b.output_config !== undefined));
+
+  replyWith = "refusal";
+  await assert.rejects(() => redactWithPii([turns[0]!], apiOptions), /incomplete reply \(stop_reason: refusal\)/);
 });

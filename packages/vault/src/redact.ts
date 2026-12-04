@@ -767,17 +767,12 @@ type PiiFinding = {
 };
 
 function parsePiiFindings(rawText: string): PiiFinding[] {
-  const cleaned = rawText
-    .trim()
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "")
-    .trim();
-  const parsed: unknown = JSON.parse(cleaned);
-  if (!Array.isArray(parsed)) {
+  const parsed = JSON.parse(rawText) as { findings?: unknown };
+  if (!Array.isArray(parsed.findings)) {
     return [];
   }
   const findings: PiiFinding[] = [];
-  for (const item of parsed) {
+  for (const item of parsed.findings as unknown[]) {
     if (
       typeof item === "object" &&
       item !== null &&
@@ -847,8 +842,12 @@ function applyPiiFindingsToTurns(
       }
     }
 
+    const toolInput =
+      turn.toolInput === undefined
+        ? undefined
+        : replacePiiInValue(turn.toolInput, "toolInput", turnFindings, turn.id, nextSpans);
     if (matches.length === 0) {
-      return turn;
+      return toolInput === undefined ? turn : { ...turn, toolInput };
     }
     matches.sort((a, b) => a.start - b.start);
 
@@ -884,14 +883,126 @@ function applyPiiFindingsToTurns(
     output += turn.text.slice(cursor);
 
     nextSpans.push(...addedSpans);
-    return { ...turn, text: output };
+    return { ...turn, text: output, ...(toolInput !== undefined ? { toolInput } : {}) };
   });
 
   return { turns: nextTurns, spans: nextSpans };
 }
 
+const PLACEHOLDER_SPLIT_RE = /(\[REDACTED:[a-z_]+\])/;
+
+// Tool inputs are structured, so spans there carry the field path in `reason` and 0/0 offsets, like redact().
+function replacePiiInValue(
+  value: unknown,
+  fieldPath: string,
+  findings: PiiFinding[],
+  turnId: string,
+  spansOut: RedactionSpan[],
+): unknown {
+  if (typeof value === "string") {
+    let out = value;
+    for (const f of findings) {
+      // Odd indexes are existing [REDACTED:*] placeholders; only the text between them is searched.
+      const parts = out.split(PLACEHOLDER_SPLIT_RE);
+      let hit = false;
+      const kind: RedactionKind = f.category === "email" ? "email" : "manual";
+      for (let i = 0; i < parts.length; i += 2) {
+        if (parts[i]!.includes(f.exactSubstring)) {
+          parts[i] = parts[i]!.split(f.exactSubstring).join(REDACTED_PLACEHOLDERS[kind]);
+          hit = true;
+        }
+      }
+      if (hit) {
+        out = parts.join("");
+        spansOut.push({
+          turnId,
+          start: 0,
+          end: 0,
+          kind,
+          reason: `${fieldPath}: LLM contextual PII: ${f.category} (${f.reason})`,
+        });
+      }
+    }
+    return out;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item, idx) => replacePiiInValue(item, `${fieldPath}[${idx}]`, findings, turnId, spansOut));
+  }
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, replacePiiInValue(v, `${fieldPath}.${k}`, findings, turnId, spansOut)]),
+    );
+  }
+  return value;
+}
+
 const PII_SYSTEM_PROMPT =
-  'Identify remaining personal names, client/company names, or email addresses in these pre-redacted coding session turns. Ignore technical identifiers, library names, and [REDACTED:*] markers. Return ONLY a JSON array of objects: [{"turnId": string, "exactSubstring": string, "category": "person_name" | "client_detail" | "email", "reason": string}]. Return [] if none.';
+  "Identify remaining personal names, client/company names, or email addresses in these pre-redacted coding session items. Each item has a turnId and a text (a message, a tool result, or a tool input as JSON). Ignore technical identifiers, library names, and [REDACTED:*] markers. Give exactSubstring exactly as it appears, and list each distinct value once per turnId. Return an empty findings list if there are none.";
+
+const PII_OUTPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    findings: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          turnId: { type: "string" },
+          exactSubstring: { type: "string" },
+          category: { type: "string", enum: ["person_name", "client_detail", "email"] },
+          reason: { type: "string" },
+        },
+        required: ["turnId", "exactSubstring", "category", "reason"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["findings"],
+  additionalProperties: false,
+};
+
+// Batches are sized by characters, not turns: one file read can be larger than forty short messages.
+const PII_CHUNK_CHARS = 20_000;
+const PII_CHUNK_OVERLAP = 200;
+const PII_BATCH_CHARS = 60_000;
+const PII_MAX_TOKENS = 16_000;
+
+type PiiItem = { turnId: string; text: string };
+
+function buildPiiBatches(turns: Turn[]): PiiItem[][] {
+  const items: PiiItem[] = [];
+  for (const turn of turns) {
+    for (const text of [turn.text, turn.toolInput === undefined ? "" : JSON.stringify(turn.toolInput)]) {
+      // Overlapping chunks, so a name cut at a chunk edge is still whole in one of them.
+      for (let start = 0; start < text.length; start += PII_CHUNK_CHARS - PII_CHUNK_OVERLAP) {
+        const chunk = text.slice(start, start + PII_CHUNK_CHARS);
+        if (chunk.trim()) {
+          items.push({ turnId: turn.id, text: chunk });
+        }
+        if (start + PII_CHUNK_CHARS >= text.length) {
+          break;
+        }
+      }
+    }
+  }
+
+  const batches: PiiItem[][] = [];
+  let current: PiiItem[] = [];
+  let size = 0;
+  for (const item of items) {
+    if (current.length > 0 && size + item.text.length > PII_BATCH_CHARS) {
+      batches.push(current);
+      current = [];
+      size = 0;
+    }
+    current.push(item);
+    size += item.text.length;
+  }
+  if (current.length > 0) {
+    batches.push(current);
+  }
+  return batches;
+}
 
 const RETRYABLE_HTTP_STATUS = new Set([429, 500, 502, 503, 504]);
 
@@ -927,21 +1038,16 @@ export async function redactContextualPii(
     throw new Error("ANTHROPIC_API_KEY is required for contextual PII redaction.");
   }
 
-  const candidateTurns = baseResult.turns
-    .filter((t) => t.text.trim().length > 0)
-    .map((t) => ({ turnId: t.id, role: t.role, text: t.text }));
-  if (candidateTurns.length === 0) {
+  const batches = buildPiiBatches(baseResult.turns);
+  if (batches.length === 0) {
     return baseResult;
   }
 
   const fetchImpl = options.fetchFn ?? fetch;
   const maxRetries = options.maxRetries ?? 3;
   const retryBaseDelayMs = options.retryBaseDelayMs ?? 1000;
-  const allFindings: PiiFinding[] = [];
-  const batchSize = 40;
 
-  for (let i = 0; i < candidateTurns.length; i += batchSize) {
-    const batch = candidateTurns.slice(i, i + batchSize);
+  const findPii = async (batch: PiiItem[]): Promise<PiiFinding[]> => {
     const response = await fetchWithRetry(
       fetchImpl,
       options.apiUrl ?? ANTHROPIC_API_URL,
@@ -954,8 +1060,9 @@ export async function redactContextualPii(
         },
         body: JSON.stringify({
           model: options.model ?? EXTRACTION_MODEL,
-          max_tokens: 1024,
+          max_tokens: PII_MAX_TOKENS,
           system: PII_SYSTEM_PROMPT,
+          output_config: { format: { type: "json_schema", schema: PII_OUTPUT_SCHEMA } },
           messages: [{ role: "user", content: JSON.stringify(batch) }],
         }),
       },
@@ -977,12 +1084,25 @@ export async function redactContextualPii(
     }
 
     const payload = (await response.json()) as {
+      stop_reason?: string;
       content?: Array<{ type?: string; text?: string }>;
     };
-    const textBlock = payload.content?.find((b) => b.type === "text" && typeof b.text === "string")?.text;
-    if (textBlock) {
-      allFindings.push(...parsePiiFindings(textBlock));
+    if (payload.stop_reason === "max_tokens" && batch.length > 1) {
+      // Too many findings for one reply: split the batch and ask again.
+      const half = Math.ceil(batch.length / 2);
+      return [...(await findPii(batch.slice(0, half))), ...(await findPii(batch.slice(half)))];
     }
+    const textBlock = payload.content?.find((b) => b.type === "text" && typeof b.text === "string")?.text;
+    if (payload.stop_reason !== "end_turn" || textBlock === undefined) {
+      // Fail closed: a cut-off or refused reply could leave names in the output.
+      throw new Error(`Contextual PII pass got an incomplete reply (stop_reason: ${payload.stop_reason})`);
+    }
+    return parsePiiFindings(textBlock);
+  };
+
+  const allFindings: PiiFinding[] = [];
+  for (const batch of batches) {
+    allFindings.push(...(await findPii(batch)));
   }
 
   if (allFindings.length === 0) {
