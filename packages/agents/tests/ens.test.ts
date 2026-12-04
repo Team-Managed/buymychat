@@ -12,6 +12,8 @@ import {
   SEPOLIA_ENS_CONTRACTS,
   buildDeployPermissionedResolverCalldata,
   buildDeployUserRegistryCalldata,
+  buildListingRecordsPreview,
+  buildRecordsBatchCalls,
   createEnsReadCache,
   decodeEnsip31PaymentPreference,
   deriveDeterministicSalt,
@@ -21,6 +23,8 @@ import {
   formatEnsip25Key,
   formatEnsip28AccountKey,
   hederaEntityToEvmAddress,
+  listingInputFromFeatureNode,
+  mergeListingsIndex,
   normalizeEnsName,
   parseAgentRecords,
   parseEnsOwnerPrivateKey,
@@ -228,4 +232,65 @@ test("ENSv2 role bitmaps, deterministic salts, and VerifiableFactory proxy init 
   assert.equal(decodedRes.args[0][1]?.account, delegate);
   assert.equal(decodedRes.args[0][0]?.roleBitmap, EAC_ALL_ROLES);
   assert.deepEqual(decodedRes.args[1], []);
+});
+
+test("buildListingRecordsPreview, listingInputFromFeatureNode, mergeListingsIndex, and batch calls build exact records", () => {
+  const input = listingInputFromFeatureNode(
+    {
+      id: "a5be3ce3ecb5",
+      type: "feature",
+      title: "x402 on Hedera with Blocky402",
+      body: "What broke and how we fixed it on Hedera testnet.",
+      status: "approved",
+      synthetic: false,
+      data: { parent: "base.alice.buymychat.eth" },
+    },
+    {
+      agentEns: "kunal.buymychat.eth",
+      priceUsd: "0.01",
+      packPriceUsd: "1.50",
+      url: "https://agent.trycloudflare.com",
+      tags: ["hedera", "x402", "hedera"],
+      hederaAccountId: "0.0.11712677",
+    },
+  );
+
+  const preview = buildListingRecordsPreview(input);
+  assert.equal(preview.ens, "x402-on-hedera-with-blocky402.kunal.buymychat.eth");
+  assert.equal(preview.parentAgentEns, "kunal.buymychat.eth");
+  assert.equal(preview.texts[ENS_TEXT_KEYS.feature], "a5be3ce3ecb5");
+  assert.equal(preview.texts[ENS_TEXT_KEYS.price], "0.01");
+  assert.equal(preview.texts[ENS_TEXT_KEYS.packPrice], "1.50");
+  assert.equal(preview.texts[ENS_TEXT_KEYS.url], "https://agent.trycloudflare.com");
+  assert.equal(preview.texts[ENS_TEXT_KEYS.tags], "hedera,x402");
+  assert.equal(preview.texts[ENS_TEXT_KEYS.synthetic], "false");
+  assert.equal(preview.texts[ENS_TEXT_KEYS.parent], "base.alice.buymychat.eth");
+  assert.equal(preview.texts[ENS_TEXT_KEYS.hederaAccount], "0.0.11712677");
+  assert.ok(preview.datas["payment-preference"]);
+  assert.ok(preview.datas[formatEnsip28AccountKey(296, 0)]);
+
+  assert.throws(
+    () =>
+      buildListingRecordsPreview({
+        ...input,
+        priceUsd: "-0.5",
+      }),
+    /invalid usd/i,
+  );
+
+  assert.equal(
+    mergeListingsIndex("a.kunal.buymychat.eth, B.kunal.buymychat.eth", "b.kunal.buymychat.eth"),
+    "a.kunal.buymychat.eth,b.kunal.buymychat.eth",
+  );
+
+  const batchCalls = buildRecordsBatchCalls(preview.ens, {
+    texts: preview.texts,
+    datas: preview.datas,
+  });
+  assert.equal(batchCalls.length, Object.keys(preview.texts).length + Object.keys(preview.datas).length);
+  const firstCall = decodeFunctionData({
+    abi: parseAbi(["function setText(bytes name, string key, string value)"]),
+    data: batchCalls[0]!,
+  });
+  assert.equal(firstCall.functionName, "setText");
 });
