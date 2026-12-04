@@ -10,7 +10,7 @@ Before starting any task, read these in order:
 
 - Workspace BuyMyChat, team `BMC`, project "BuyMyChat: Agentic Markets". There's one milestone per day.
 - `.mcp.json` adds the Linear MCP server as `linear-buymychat`. Each person signs in once with `/mcp`.
-- When you start an issue, assign yourself and move it to In Progress. Comment findings and decisions as you go. When you open the PR, comment what changed, with links, and move the issue to In Review. It stays there while the PR is open. Move it to Done only after the PR is merged to `main`.
+- When you start an issue, assign yourself and move it to In Progress. Comment findings and decisions as you go. When you open the PR, comment what changed, with links, and move the issue to In Review. It stays there while the PR is open. Move it to Done only after the PR is merged to `main`. If the issue has no PR, comment what was done, with links, and move it straight to Done.
 - New work gets a new `BMC` issue in the right milestone with a role label (Graph, Money, Face). Don't widen the current issue.
 - Shared contracts change in the Agent context document first, with a comment on each affected issue.
 
