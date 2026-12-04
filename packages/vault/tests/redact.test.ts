@@ -91,7 +91,7 @@ test("redact rewrites POSIX repo paths and removes other home paths", () => {
   assert.deepEqual(scanForLeaks(turns), []);
 });
 
-test("redact removes emails, API keys, 0x keys, Hedera DER keys, .env secrets, and account IDs without storing secret values in spans", () => {
+test("redact removes emails, API keys, 0x keys, Hedera DER keys and .env secrets, keeps public Hedera IDs, and stores no secret values in spans", () => {
   const secretHex = "0x" + "a".repeat(64);
   const derEd25519 = "302e020100300506032b6570" + "b".repeat(68);
   const derEcdsa = "3030020100300706052b8104000a" + "c".repeat(68);
@@ -107,7 +107,8 @@ test("redact removes emails, API keys, 0x keys, Hedera DER keys, .env secrets, a
       `Ed ${derEd25519}`,
       `Ec ${derEcdsa}`,
       "ANTHROPIC_API_KEY=sk-ant-env-secret-value",
-      "Account 0.0.7654321",
+      "USDC token 0.0.429274",
+      "BROKER_ACCOUNT_ID=0.0.7654321",
       "Version 0.0.0 stays intact",
     ].join(" | "),
   });
@@ -121,12 +122,12 @@ test("redact removes emails, API keys, 0x keys, Hedera DER keys, .env secrets, a
   assert.equal(out.text.includes(derEd25519), false);
   assert.equal(out.text.includes(derEcdsa), false);
   assert.equal(out.text.includes("sk-ant-env-secret-value"), false);
-  assert.equal(out.text.includes("0.0.7654321"), false);
+  assert.equal(out.text.includes("USDC token 0.0.429274"), true);
+  assert.equal(out.text.includes("BROKER_ACCOUNT_ID=0.0.7654321"), true);
   assert.equal(out.text.includes("Version 0.0.0 stays intact"), true);
 
   assert.equal(JSON.stringify(spans).includes("alice@example.com"), false);
   assert.equal(JSON.stringify(spans).includes("fakekey1234567890"), false);
-  assert.equal(JSON.stringify(spans).includes("7654321"), false);
 
   for (const span of spans) {
     assert.equal(out.text.slice(span.start, span.end), `[REDACTED:${span.kind}]`);

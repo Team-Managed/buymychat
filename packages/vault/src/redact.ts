@@ -107,9 +107,9 @@ const ENV_SECRET_RE =
   /(?:(?<=\\[rnt])|(?<![A-Za-z0-9_]))([A-Z0-9_]*(?:API_KEY|PRIVATE_KEY|SECRET|TOKEN|PASSWORD|MNEMONIC|AUTH_HEADER|RPC_URL)[A-Z0-9_]*\s*=\s*)(?!\[REDACTED:)("[^"\r\n]+"|'[^'\r\n]+'|[^\s"'`#\r\n\\]+)/g;
 const CSRF_TOKEN_RE =
   /(?:(?<=\\[rnt])|(?<![A-Za-z0-9_]))((?:ANTIGRAVITY_CSRF_TOKEN|x-antigravity-csrf-token|x-codeium-csrf-token)(?:\s*[:=]\s*|\s{2,})["']?)(?!\[REDACTED:)([A-Za-z0-9._-]{8,})/gi;
-const HEDERA_ID_RE = /\b0\.0\.[1-9]\d{2,}\b/g;
+// Hedera account and token IDs (0.0.x) are public on-chain, so they are kept on purpose.
 const LABELED_ACCOUNT_RE =
-  /(?:(?<=\\[rnt])|(?<![A-Za-z0-9_]))((?:accountUuid|organizationUuid|ownerAccountUuid|requestId|request_id|BROKER_ACCOUNT_ID|CREATOR_ACCOUNT_ID|BUYER_ACCOUNT_ID)\s*[:=]\s*["']?)(?!\[REDACTED:)([A-Za-z0-9._-]{4,})/g;
+  /(?:(?<=\\[rnt])|(?<![A-Za-z0-9_]))((?:accountUuid|organizationUuid|ownerAccountUuid|requestId|request_id)\s*[:=]\s*["']?)(?!\[REDACTED:)([A-Za-z0-9._-]{4,})/g;
 const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
 const ENTROPY_TOKEN_RE = /(?<![A-Za-z0-9/\\._-])([A-Za-z0-9_~+/=-]{24,})(?![A-Za-z0-9/\\._-])/g;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -494,25 +494,8 @@ function redactString(text: string, turnId: string, ctx: CompiledContext): Redac
     );
   }
 
-  if (text.includes("0.0.")) {
-    addRegexMatches(
-      text,
-      HEDERA_ID_RE,
-      4,
-      (match) => ({
-        start: match.index,
-        end: match.index + match[0].length,
-        kind: "account_id",
-        reason: "Redacted Hedera account ID",
-        replacement: REDACTED_PLACEHOLDERS.account_id,
-      }),
-      candidates,
-    );
-  }
-
   if (
     text.includes("Uuid") ||
-    text.includes("ACCOUNT_ID") ||
     text.includes("requestId") ||
     text.includes("request_id")
   ) {
