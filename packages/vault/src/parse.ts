@@ -15,6 +15,8 @@ export type ParseOptions = {
   repoRoot?: string;
   gitBranch?: string;
   synthetic?: boolean;
+  /** Transcript format. Defaults to Claude Code. */
+  source?: SessionMetadata["source"];
 };
 
 type RawToolCall = {
@@ -239,20 +241,216 @@ export function parseTranscriptLines(lines: string[], options: ParseOptions = {}
   return turns;
 }
 
+type ClaudeCodeRecord = {
+  type?: unknown;
+  uuid?: unknown;
+  parentUuid?: unknown;
+  timestamp?: unknown;
+  cwd?: unknown;
+  gitBranch?: unknown;
+  isSidechain?: unknown;
+  isMeta?: unknown;
+  isCompactSummary?: unknown;
+  isVisibleInTranscriptOnly?: unknown;
+  aiTitle?: unknown;
+  message?: { id?: unknown; content?: unknown; usage?: unknown };
+};
+
+function claudeCodeUsage(usage: unknown): TurnUsage | undefined {
+  if (!isRecord(usage) || typeof usage.input_tokens !== "number" || typeof usage.output_tokens !== "number") {
+    return undefined;
+  }
+  const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+  // With prompt caching, input_tokens is only the uncached tail, so cached prompt tokens count as input too.
+  return {
+    input:
+      count(usage.input_tokens) +
+      count(usage.cache_creation_input_tokens) +
+      count(usage.cache_read_input_tokens),
+    output: count(usage.output_tokens),
+  };
+}
+
+function toolResultText(content: unknown): string {
+  if (typeof content === "string") {
+    return content;
+  }
+  if (!Array.isArray(content)) {
+    return "";
+  }
+  return content
+    .filter((block) => isRecord(block) && block.type === "text" && typeof block.text === "string")
+    .map((block) => (block as { text: string }).text)
+    .join("\n");
+}
+
+function repoRelativeCwd(cwd: unknown, repoRoot: string | undefined): string | undefined {
+  if (typeof cwd !== "string" || !repoRoot) {
+    return undefined;
+  }
+  const rel = path.relative(path.resolve(repoRoot), cwd);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    return undefined;
+  }
+  return rel.split(path.sep).join("/") || ".";
+}
+
+/**
+ * Parses Claude Code session JSONL (~/.claude/projects/<repo>/<sessionId>.jsonl).
+ * Keeps user and assistant records (and the latest ai-title); every other record type, thinking blocks,
+ * images, meta and compact-summary messages are dropped. Turn ids are the record uuids.
+ */
+export function parseClaudeCodeLines(
+  lines: string[],
+  options: ParseOptions = {},
+): { turns: Turn[]; title?: string } {
+  const sessionHash = hashSessionId(options.sessionId ?? "unknown-session");
+  const turns: Turn[] = [];
+  // Record uuid -> id of the closest kept turn at or above it, so dropped records don't break the chain.
+  const turnIdByRecord = new Map<string, string | null>();
+  const turnIdByToolUseId = new Map<string, string>();
+  const messagesWithUsage = new Set<string>();
+  let title: string | undefined;
+
+  for (const line of lines) {
+    if (!line.trim()) {
+      continue;
+    }
+    let record: ClaudeCodeRecord;
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (!isRecord(parsed)) {
+        continue;
+      }
+      record = parsed as ClaudeCodeRecord;
+    } catch {
+      continue;
+    }
+
+    if (record.type === "ai-title" && typeof record.aiTitle === "string") {
+      title = record.aiTitle;
+      continue;
+    }
+    if (typeof record.uuid !== "string") {
+      continue;
+    }
+    const uuid = record.uuid;
+    const parentId =
+      typeof record.parentUuid === "string" ? (turnIdByRecord.get(record.parentUuid) ?? null) : null;
+    const message = record.message;
+    const kept =
+      (record.type === "user" || record.type === "assistant") &&
+      isRecord(message) &&
+      !record.isMeta &&
+      !record.isCompactSummary &&
+      !record.isVisibleInTranscriptOnly;
+    if (!kept) {
+      turnIdByRecord.set(uuid, parentId);
+      continue;
+    }
+
+    const blocks: unknown[] =
+      typeof message.content === "string"
+        ? [{ type: "text", text: message.content }]
+        : Array.isArray(message.content)
+          ? message.content
+          : [];
+    const messageId = typeof message.id === "string" ? message.id : uuid;
+    const cwdRel = repoRelativeCwd(record.cwd, options.repoRoot);
+    const base = {
+      sessionHash,
+      timestamp: typeof record.timestamp === "string" ? record.timestamp : "",
+      ...(typeof record.gitBranch === "string" && record.gitBranch ? { gitBranch: record.gitBranch } : {}),
+      ...(cwdRel ? { cwdRel } : {}),
+      ...(record.isSidechain === true ? { isSidechain: true } : {}),
+      synthetic: Boolean(options.synthetic),
+    };
+
+    let previous = parentId;
+    let emitted = 0;
+    const push = (fields: Pick<Turn, "role" | "text"> & Partial<Turn>, parent: string | null): string => {
+      const id = emitted === 0 ? uuid : `${uuid}:${emitted}`;
+      emitted++;
+      // Claude Code repeats a message's usage on every record of that message, so count it once.
+      const usage =
+        record.type === "assistant" && !messagesWithUsage.has(messageId)
+          ? claudeCodeUsage(message.usage)
+          : undefined;
+      if (usage) {
+        messagesWithUsage.add(messageId);
+      }
+      turns.push({ id, parentId: parent, ...base, ...fields, ...(usage ? { usage } : {}) });
+      previous = id;
+      return id;
+    };
+
+    for (const block of blocks) {
+      if (!isRecord(block)) {
+        continue;
+      }
+      if (block.type === "text" && typeof block.text === "string" && block.text.trim()) {
+        push({ role: record.type === "user" ? "user" : "assistant", text: block.text }, previous);
+      } else if (block.type === "tool_use" && typeof block.name === "string") {
+        const id = push({ role: "assistant", text: "", toolName: block.name, toolInput: block.input }, previous);
+        if (typeof block.id === "string") {
+          turnIdByToolUseId.set(block.id, id);
+        }
+      } else if (block.type === "tool_result") {
+        const text = toolResultText(block.content);
+        if (text.trim()) {
+          const toolUseId = typeof block.tool_use_id === "string" ? block.tool_use_id : "";
+          push({ role: "tool_result", text }, turnIdByToolUseId.get(toolUseId) ?? previous);
+        }
+      }
+    }
+    turnIdByRecord.set(uuid, previous);
+  }
+
+  return { turns, ...(title ? { title } : {}) };
+}
+
+function readLines(filePath: string): string[] {
+  return fs.readFileSync(filePath, "utf8").split(/\r?\n/);
+}
+
+// Claude Code keeps a session's subagent chats in <sessionId>/subagents/*.jsonl, next to the session file.
+function subagentLines(transcriptPath: string): string[] {
+  const dir = path.join(transcriptPath.replace(/\.jsonl$/, ""), "subagents");
+  if (!fs.existsSync(dir)) {
+    return [];
+  }
+  return fs
+    .readdirSync(dir)
+    .filter((name) => name.endsWith(".jsonl"))
+    .sort()
+    .flatMap((name) => readLines(path.join(dir, name)));
+}
+
 export function parseSessionWithMeta(
   transcriptPath: string,
   options: ParseOptions = {},
 ): ParsedSession {
+  const source = options.source ?? "claude-code";
   const sessionId = options.sessionId ?? deriveSessionIdFromPath(transcriptPath);
-  const raw = fs.readFileSync(transcriptPath, "utf8");
-  const lines = raw.split(/\r?\n/);
-  const turns = parseTranscriptLines(lines, { ...options, sessionId });
+  const lines = readLines(transcriptPath);
+  let turns: Turn[];
+  let title = options.title;
+  if (source === "claude-code") {
+    const parsed = parseClaudeCodeLines([...lines, ...subagentLines(transcriptPath)], {
+      ...options,
+      sessionId,
+    });
+    turns = parsed.turns;
+    title ??= parsed.title;
+  } else {
+    turns = parseTranscriptLines(lines, { ...options, sessionId });
+  }
 
   const meta: SessionMetadata = {
     sessionId,
     sessionHash: hashSessionId(sessionId),
     ...(options.projectId ? { projectId: options.projectId } : {}),
-    ...(options.title ? { title: options.title } : {}),
+    ...(title ? { title } : {}),
     ...(options.summary ? { summary: options.summary } : {}),
     ...(options.createTime ? { createTime: options.createTime } : {}),
     ...(options.updateTime ? { updateTime: options.updateTime } : {}),
@@ -261,7 +459,7 @@ export function parseSessionWithMeta(
       : {}),
     ...(options.rootConversationId ? { rootConversationId: options.rootConversationId } : {}),
     transcriptPath,
-    source: "local-agent",
+    source,
     synthetic: Boolean(options.synthetic),
   };
 

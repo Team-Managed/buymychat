@@ -1,4 +1,6 @@
-import { ANTHROPIC_API_URL, EXTRACTION_MODEL } from "./constants.ts";
+// main moved the shared constants to OpenAI; this client keeps its own until extraction moves too.
+const ANTHROPIC_API_URL = "https://api.anthropic.com/v1/messages";
+const EXTRACTION_MODEL = "claude-haiku-5-5";
 
 export type AnthropicClientOptions = {
   apiKey?: string;

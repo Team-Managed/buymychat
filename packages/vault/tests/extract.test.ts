@@ -5,6 +5,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { runCli } from "../src/cli.ts";
+import { writeAllowlist } from "../src/discover.ts";
+import { hashSessionId } from "../src/parse.ts";
 import {
   getProvenanceForNode,
   listEdges,
@@ -310,6 +312,11 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
     "utf8",
   );
 
+  // Antigravity chats named with --file must be in the project's allowlist.
+  writeAllowlist(path.join(repoRoot, "data", "sessions.json"), "proj-test", [
+    { sessionId: convId, sessionHash: hashSessionId(convId), projectId: "proj-test", transcriptPath },
+  ]);
+
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
@@ -376,6 +383,8 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
   try {
     const code = await runCli([
       "ingest",
+      "--source",
+      "local-agent",
       "--repo",
       repoRoot,
       "--file",

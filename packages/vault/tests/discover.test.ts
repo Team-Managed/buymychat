@@ -5,10 +5,13 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
+  claudeCodeProjectDir,
+  discoverClaudeCodeSessions,
   discoverProjectSessions,
   resolveTranscriptFile,
-  verifyTranscriptBelongsToRepo,
+  writeAllowlist,
 } from "../src/discover.ts";
+import { hashSessionId } from "../src/parse.ts";
 
 function makeTempDir(t: test.TestContext): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-discover-"));
@@ -39,37 +42,31 @@ test("resolveTranscriptFile prefers transcript_full.jsonl over transcript.jsonl"
   assert.equal(resolveTranscriptFile(id, appDataDir), full);
 });
 
-test("verifyTranscriptBelongsToRepo enforces exact repo root boundary", (t) => {
+test("discoverProjectSessions accepts explicit chats only when they are in the project allowlist", async (t) => {
   const tmp = makeTempDir(t);
+  const appDataDir = path.join(tmp, "app");
   const repoRoot = path.join(tmp, "buymychat");
-  const validPath = path.join(tmp, "valid.jsonl");
-  const siblingPath = path.join(tmp, "sibling.jsonl");
+  const allowlistPath = path.join(repoRoot, "data", "sessions.json");
+  // Both chats mention the repo path; only the allowlisted one belongs to this project.
+  const mentionsRepo = `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"Open ${path.join(repoRoot, "README.md").replaceAll("\\", "\\\\")}"}\n`;
+  const ours = writeTranscript(appDataDir, "conv-ours", "transcript_full.jsonl", mentionsRepo);
+  const other = writeTranscript(appDataDir, "conv-other-project", "transcript_full.jsonl", mentionsRepo);
+  writeAllowlist(allowlistPath, "proj-bmc", [
+    { sessionId: "conv-ours", sessionHash: hashSessionId("conv-ours"), projectId: "proj-bmc", transcriptPath: ours },
+  ]);
 
-  fs.writeFileSync(
-    validPath,
-    JSON.stringify({
-      step_index: 0,
-      source: "USER_EXPLICIT",
-      type: "USER_INPUT",
-      status: "DONE",
-      content: `Active Document: ${path.join(repoRoot, "AGENTS.md")}`,
-    }) + "\n",
-    "utf8",
-  );
-  fs.writeFileSync(
-    siblingPath,
-    JSON.stringify({
-      step_index: 0,
-      source: "USER_EXPLICIT",
-      type: "USER_INPUT",
-      status: "DONE",
-      content: `Active Document: ${path.join(tmp, "buymychat-other", "AGENTS.md")}`,
-    }) + "\n",
-    "utf8",
-  );
+  const result = await discoverProjectSessions({
+    repoRoot,
+    appDataDir,
+    allowlistPath,
+    projectId: "proj-bmc",
+    conversationIds: ["conv-other-project"],
+    files: [ours, other],
+  });
 
-  assert.equal(verifyTranscriptBelongsToRepo(validPath, repoRoot), true);
-  assert.equal(verifyTranscriptBelongsToRepo(siblingPath, repoRoot), false);
+  assert.deepEqual(result.sessions.map((s) => s.sessionId), ["conv-ours"]);
+  assert.deepEqual(result.skipped.map((s) => s.id), ["conv-other-project", "conv-other-project"]);
+  assert.match(result.skipped[0]!.reason, /allowlist/);
 });
 
 test("discoverProjectSessions refuses ConversationService query when projectId is missing", async (t) => {
@@ -207,4 +204,49 @@ test("discoverProjectSessions skips explicit files outside the repository withou
   assert.equal(result.sessions.length, 0);
   assert.equal(result.skipped.length, 1);
   assert.equal(JSON.stringify(result).includes("TOP_SECRET_OTHER_PROJECT"), false);
+});
+
+test("claudeCodeProjectDir maps the repo path to Claude Code's per-repo folder", (t) => {
+  const previous = process.env.CLAUDE_CONFIG_DIR;
+  t.after(() => {
+    if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = previous;
+  });
+  process.env.CLAUDE_CONFIG_DIR = path.join(os.tmpdir(), "claude-config");
+
+  const dir = claudeCodeProjectDir("/Users/demo/Agentic-Markets");
+  assert.equal(path.dirname(dir), path.join(os.tmpdir(), "claude-config", "projects"));
+  assert.match(path.basename(dir), /-Users-demo-Agentic-Markets$/);
+});
+
+test("discoverClaudeCodeSessions lists this repo's sessions and skips anything outside its folder", (t) => {
+  const tmp = makeTempDir(t);
+  const projectDir = path.join(tmp, "projects", "-Users-demo-buymychat");
+  const otherProject = path.join(tmp, "projects", "-Users-demo-other-client");
+  fs.mkdirSync(path.join(projectDir, "s2", "subagents"), { recursive: true });
+  fs.mkdirSync(otherProject, { recursive: true });
+  for (const name of ["s2.jsonl", "s1.jsonl", "notes.txt", "s2/subagents/agent-1.jsonl"]) {
+    fs.writeFileSync(path.join(projectDir, name), "{}\n", "utf8");
+  }
+  const foreign = path.join(otherProject, "x.jsonl");
+  fs.writeFileSync(foreign, "{}\n", "utf8");
+
+  const all = discoverClaudeCodeSessions({ projectDir });
+  assert.equal(all.source, "claude-code");
+  assert.deepEqual(all.sessions.map((s) => s.sessionId), ["s1", "s2"]);
+  assert.equal(all.sessions[0]?.transcriptPath, path.join(projectDir, "s1.jsonl"));
+
+  const picked = discoverClaudeCodeSessions({
+    projectDir,
+    conversationIds: ["s1", "../-Users-demo-other-client/x", "missing"],
+    files: [foreign],
+  });
+  assert.equal(picked.source, "explicit");
+  assert.deepEqual(picked.sessions.map((s) => s.sessionId), ["s1"]);
+  assert.deepEqual(
+    picked.skipped.map((s) => [s.id, s.reason.startsWith("Not a session file")]),
+    [["x", true], ["missing", false], ["x", true]],
+  );
+
+  assert.throws(() => discoverClaudeCodeSessions({ projectDir: path.join(tmp, "nope") }), /Start Claude Code from the repo root/);
 });

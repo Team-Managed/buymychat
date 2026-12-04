@@ -3,7 +3,103 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { hashSessionId, parseSession, parseSessionWithMeta, parseTranscriptLines } from "../src/parse.ts";
+import {
+  hashSessionId,
+  parseClaudeCodeLines,
+  parseSession,
+  parseSessionWithMeta,
+  parseTranscriptLines,
+} from "../src/parse.ts";
+import { redact, scanForLeaks } from "../src/redact.ts";
+
+// A fake Claude Code session in the real record format. All values are made up.
+const CC_REPO = "/Users/fakeuser/buymychat";
+const ccUsage = { input_tokens: 3, cache_creation_input_tokens: 200, cache_read_input_tokens: 1000, output_tokens: 50 };
+const ccBase = { sessionId: "cc-sess", cwd: `${CC_REPO}/packages/vault`, gitBranch: "kunal/bmc-10" };
+const claudeCodeFixture = [
+  { type: "ai-title", aiTitle: "Old title", sessionId: "cc-sess" },
+  { type: "session-owner", accountUuid: "acct-1111", organizationUuid: "org-2222", sessionId: "cc-sess" },
+  { ...ccBase, type: "user", uuid: "u1", parentUuid: null, timestamp: "2026-12-04T10:00:00Z",
+    message: { role: "user", content: `Mail fake.person@example.com, my key is in ${CC_REPO}-old/.env and /Users/fakeuser/.ssh` } },
+  { ...ccBase, type: "attachment", uuid: "att1", parentUuid: "u1", attachment: { type: "file", content: "ATTACHMENT PAYLOAD" } },
+  { ...ccBase, type: "assistant", uuid: "a1", parentUuid: "att1", timestamp: "2026-12-04T10:00:01Z",
+    message: { id: "msg_1", role: "assistant", usage: ccUsage, content: [{ type: "thinking", thinking: "SECRET THINKING" }] } },
+  { ...ccBase, type: "assistant", uuid: "a2", parentUuid: "a1", timestamp: "2026-12-04T10:00:02Z",
+    message: { id: "msg_1", role: "assistant", usage: ccUsage, content: [{ type: "text", text: "Reading the key." }] } },
+  { ...ccBase, type: "assistant", uuid: "a3", parentUuid: "a2", timestamp: "2026-12-04T10:00:03Z",
+    message: { id: "msg_1", role: "assistant", usage: ccUsage,
+      content: [{ type: "tool_use", id: "toolu_1", name: "Bash", input: { command: `cat ${CC_REPO}/README.md /Users/fakeuser/.env` } }] } },
+  { ...ccBase, type: "user", uuid: "u2", parentUuid: "a3", timestamp: "2026-12-04T10:00:04Z", toolUseResult: { stdout: "DUPLICATE" },
+    message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1",
+      content: [{ type: "text", text: "ANTHROPIC_API_KEY=sk-ant-api03-FAKEFAKEFAKE12345\nHEDERA_KEY=0x" + "ab".repeat(32) }, { type: "image", source: {} }] }] } },
+  { ...ccBase, type: "user", uuid: "m1", parentUuid: "u2", isMeta: true, message: { role: "user", content: "META CAVEAT" } },
+  { type: "api-request-blob", sessionId: "cc-sess", message: { content: [{ type: "text", text: "API BLOB" }] } },
+  { ...ccBase, type: "user", uuid: "u3", parentUuid: "m1", isSidechain: true, timestamp: "2026-12-04T10:00:05Z",
+    message: { role: "user", content: "Subagent task" } },
+  { type: "ai-title", aiTitle: "Parse transcripts", sessionId: "cc-sess" },
+].map((record) => JSON.stringify(record));
+
+test("parseClaudeCodeLines keeps user, assistant and tool turns, links parents, and drops everything else", () => {
+  const { turns, title } = parseClaudeCodeLines(claudeCodeFixture, { sessionId: "cc-sess", repoRoot: CC_REPO });
+
+  assert.equal(title, "Parse transcripts");
+  assert.deepEqual(
+    turns.map((t) => [t.id, t.parentId, t.role, t.toolName ?? null]),
+    [
+      ["u1", null, "user", null],
+      ["a2", "u1", "assistant", null], // parent skips the attachment and the thinking-only record
+      ["a3", "a2", "assistant", "Bash"],
+      ["u2", "a3", "tool_result", null],
+      ["u3", "u2", "user", null], // the meta record in between is dropped
+    ],
+  );
+  assert.deepEqual(turns[1]?.usage, { input: 1203, output: 50 });
+  assert.equal(turns[2]?.usage, undefined); // same message id: usage is counted once
+  assert.equal(turns[0]?.sessionHash, hashSessionId("cc-sess"));
+  assert.equal(turns[0]?.cwdRel, "packages/vault");
+  assert.equal(turns[0]?.gitBranch, "kunal/bmc-10");
+  assert.equal(turns[4]?.isSidechain, true);
+  assert.equal(turns[0]?.isSidechain, undefined);
+
+  const serialized = JSON.stringify(turns);
+  for (const dropped of ["SECRET THINKING", "acct-1111", "org-2222", "ATTACHMENT PAYLOAD", "META CAVEAT", "API BLOB", "DUPLICATE", "Old title"]) {
+    assert.equal(serialized.includes(dropped), false, dropped);
+  }
+});
+
+test("Claude Code turns come out of redact with no email, home path or key", () => {
+  const { turns } = parseClaudeCodeLines(claudeCodeFixture, { sessionId: "cc-sess", repoRoot: CC_REPO });
+  const redacted = redact(turns, { repoRoot: CC_REPO }).turns;
+  const serialized = JSON.stringify(redacted);
+
+  assert.doesNotMatch(serialized, /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+  assert.equal(serialized.includes("/Users/"), false);
+  assert.doesNotMatch(serialized, /0x[0-9a-fA-F]{64}/);
+  assert.equal(serialized.includes("sk-ant-"), false);
+  assert.deepEqual(redacted[2]?.toolInput, { command: "cat README.md [REDACTED:path]" });
+  assert.deepEqual(scanForLeaks(redacted), []);
+});
+
+test("parseSessionWithMeta reads a Claude Code session with its subagent chats and ai-title", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-cc-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "cc-sess.jsonl");
+  fs.writeFileSync(file, claudeCodeFixture.join("\n") + "\n", "utf8");
+  fs.mkdirSync(path.join(dir, "cc-sess", "subagents"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "cc-sess", "subagents", "agent-1.jsonl"),
+    JSON.stringify({ ...ccBase, type: "user", uuid: "s1", parentUuid: null, isSidechain: true, message: { role: "user", content: "Explore the repo" } }) + "\n",
+    "utf8",
+  );
+
+  const { meta, turns } = parseSessionWithMeta(file, { repoRoot: CC_REPO });
+  assert.equal(meta.source, "claude-code");
+  assert.equal(meta.sessionId, "cc-sess");
+  assert.equal(meta.title, "Parse transcripts");
+  assert.equal(turns.length, 6);
+  assert.deepEqual(turns.at(-1)?.id, "s1");
+  assert.equal(turns.at(-1)?.isSidechain, true);
+});
 
 test("hashSessionId produces a stable 16-char sha256 prefix", () => {
   const hash = hashSessionId("11111111-2222-4333-8444-555555555555");
@@ -182,11 +278,11 @@ test("parseSession derives conversation ID from session transcript path", (t) =>
     "utf8",
   );
 
-  const turns = parseSession(filePath);
+  const turns = parseSession(filePath, { source: "local-agent" });
   assert.equal(turns.length, 1);
   assert.equal(turns[0]?.sessionHash, hashSessionId(convId));
 
-  const parsed = parseSessionWithMeta(filePath);
+  const parsed = parseSessionWithMeta(filePath, { source: "local-agent" });
   assert.equal(parsed.meta.sessionId, convId);
   assert.equal(parsed.meta.source, "local-agent");
   assert.equal(parsed.meta.synthetic, false);

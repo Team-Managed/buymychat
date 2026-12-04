@@ -17,7 +17,7 @@ export type DiscoveredSession = {
 };
 
 export type DiscoveryResult = {
-  source: "conversation-service" | "allowlist" | "explicit";
+  source: "claude-code" | "conversation-service" | "allowlist" | "explicit";
   sessions: DiscoveredSession[];
   skipped: Array<{ id: string; reason: string }>;
 };
@@ -57,8 +57,56 @@ type RawConversation = {
   };
 };
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Claude Code files sessions under ~/.claude/projects/<repo path, every non-alphanumeric character as "-">. */
+export function claudeCodeProjectDir(repoRoot: string = process.cwd()): string {
+  const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
+  return path.join(configDir, "projects", path.resolve(repoRoot).replace(/[^A-Za-z0-9]/g, "-"));
+}
+
+/**
+ * Lists this repo's Claude Code sessions. Claude Code keeps one folder per repo, so that folder is the
+ * project boundary: explicit ids or files outside it are skipped, never read.
+ */
+export function discoverClaudeCodeSessions(
+  options: { repoRoot?: string; projectDir?: string; conversationIds?: string[]; files?: string[] } = {},
+): DiscoveryResult {
+  const projectDir = path.resolve(options.projectDir ?? claudeCodeProjectDir(options.repoRoot));
+  if (!fs.existsSync(projectDir)) {
+    throw new Error(
+      `No Claude Code sessions for this repo at ${projectDir}. Start Claude Code from the repo root.`,
+    );
+  }
+  const requested = [
+    ...(options.conversationIds ?? []).map((id) => path.join(projectDir, `${id}.jsonl`)),
+    ...(options.files ?? []).map((file) => path.resolve(file)),
+  ];
+  const explicit = requested.length > 0;
+  const files = explicit
+    ? requested
+    : fs
+        .readdirSync(projectDir)
+        .filter((name) => name.endsWith(".jsonl"))
+        .sort()
+        .map((name) => path.join(projectDir, name));
+
+  const sessions: DiscoveredSession[] = [];
+  const skipped: Array<{ id: string; reason: string }> = [];
+  for (const file of files) {
+    const sessionId = path.basename(file, ".jsonl");
+    if (path.dirname(file) !== projectDir || !file.endsWith(".jsonl")) {
+      skipped.push({ id: sessionId, reason: "Not a session file in this repo's Claude Code folder" });
+    } else if (!fs.existsSync(file)) {
+      skipped.push({ id: sessionId, reason: "Transcript file not found" });
+    } else {
+      sessions.push({
+        sessionId,
+        sessionHash: hashSessionId(sessionId),
+        projectId: path.basename(projectDir),
+        transcriptPath: file,
+      });
+    }
+  }
+  return { source: explicit ? "explicit" : "claude-code", sessions, skipped };
 }
 
 export function defaultAppDataDir(): string {
@@ -83,41 +131,6 @@ export function resolveTranscriptFile(
     return compactPath;
   }
   return null;
-}
-
-function buildRepoMatchRegex(repoRoot: string): RegExp {
-  const resolved = path.resolve(repoRoot).replaceAll("\\", "/").replace(/\/+$/, "");
-  const sep = "(?:\\\\{1,2}|\\/)";
-  const winMatch = resolved.match(/^([A-Za-z]:)(?:\/(.*))?$/);
-
-  let rootPattern: string;
-  if (winMatch?.[1]) {
-    const drive = escapeRegExp(winMatch[1]);
-    const rest = (winMatch[2] ?? "").split("/").filter(Boolean).map(escapeRegExp);
-    rootPattern = rest.length > 0 ? `${drive}${sep}${rest.join(sep)}` : drive;
-  } else {
-    const rest = resolved.split("/").filter(Boolean).map(escapeRegExp);
-    rootPattern = `\\/${rest.join(sep)}`;
-  }
-
-  const boundary = `(?:$|[/\\\\"'<>|)\\]\\s])`;
-  const flags = process.platform === "win32" || /^[A-Za-z]:/.test(resolved) ? "i" : "";
-  return new RegExp(`(?:file:\\/\\/\\/)?${rootPattern}${boundary}`, flags);
-}
-
-export function verifyTranscriptBelongsToRepo(transcriptPath: string, repoRoot: string): boolean {
-  if (!fs.existsSync(transcriptPath)) {
-    return false;
-  }
-  const matcher = buildRepoMatchRegex(repoRoot);
-  const raw = fs.readFileSync(transcriptPath, "utf8");
-  const lines = raw.split(/\r?\n/);
-  for (const line of lines) {
-    if (line && matcher.test(line)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 export function readAllowlist(allowlistPath: string): AllowlistFile | null {
@@ -203,58 +216,39 @@ export async function discoverProjectSessions(
   const explicitFiles = options.files ?? [];
   const explicitIds = options.conversationIds ?? [];
   if (explicitFiles.length > 0 || explicitIds.length > 0) {
+    // Only chats in the projectId-filtered allowlist count as this project's, so a chat from
+    // another project that happens to mention this repo is never parsed.
     const cached = readAllowlist(allowlistPath);
+    if (cached && projectId && cached.projectId !== projectId) {
+      throw new Error(
+        `Allowlist projectId (${cached.projectId}) does not match requested projectId (${projectId}).`,
+      );
+    }
     const cachedById = new Map<string, DiscoveredSession>();
     for (const s of cached?.sessions ?? []) {
       cachedById.set(s.sessionId, s);
     }
+    const notListed = `Not in this project's session allowlist (${allowlistPath}); run discovery with ConversationService first`;
 
     const sessions: DiscoveredSession[] = [];
     const skipped: Array<{ id: string; reason: string }> = [];
+    const requested = [
+      ...explicitIds.map((id) => ({ id, file: resolveTranscriptFile(id, appDataDir) })),
+      ...explicitFiles.map((filePath) => {
+        const file = path.resolve(filePath);
+        return { id: deriveSessionIdFromPath(file), file: fs.existsSync(file) ? file : null };
+      }),
+    ];
 
-    for (const id of explicitIds) {
-      const resolved = resolveTranscriptFile(id, appDataDir);
-      if (!resolved) {
+    for (const { id, file } of requested) {
+      const prev = cachedById.get(id);
+      if (!prev) {
+        skipped.push({ id, reason: notListed });
+      } else if (!file) {
         skipped.push({ id, reason: "Transcript log file not found" });
-        continue;
+      } else {
+        sessions.push({ ...prev, transcriptPath: file });
       }
-      const inAllowlist = cachedById.has(id);
-      if (!inAllowlist && !verifyTranscriptBelongsToRepo(resolved, repoRoot)) {
-        skipped.push({ id, reason: "Transcript does not reference repository root" });
-        continue;
-      }
-      const prev = cachedById.get(id);
-      sessions.push({
-        ...(prev ?? {
-          sessionId: id,
-          sessionHash: hashSessionId(id),
-          projectId: projectId || cached?.projectId || "explicit",
-        }),
-        transcriptPath: resolved,
-      });
-    }
-
-    for (const filePath of explicitFiles) {
-      const resolved = path.resolve(filePath);
-      const id = deriveSessionIdFromPath(resolved);
-      if (!fs.existsSync(resolved)) {
-        skipped.push({ id, reason: "Transcript file not found" });
-        continue;
-      }
-      const inAllowlist = cachedById.has(id);
-      if (!inAllowlist && !verifyTranscriptBelongsToRepo(resolved, repoRoot)) {
-        skipped.push({ id, reason: "Transcript does not reference repository root" });
-        continue;
-      }
-      const prev = cachedById.get(id);
-      sessions.push({
-        ...(prev ?? {
-          sessionId: id,
-          sessionHash: hashSessionId(id),
-          projectId: projectId || cached?.projectId || "explicit",
-        }),
-        transcriptPath: resolved,
-      });
     }
 
     return { source: "explicit", sessions, skipped };

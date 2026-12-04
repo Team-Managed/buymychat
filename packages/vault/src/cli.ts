@@ -3,20 +3,26 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 import { DEFAULT_GRAPH_DB_REL, openGraphDb } from "./db.ts";
-import { discoverProjectSessions, type DiscoveredSession } from "./discover.ts";
+import {
+  discoverClaudeCodeSessions,
+  discoverProjectSessions,
+  type DiscoveredSession,
+} from "./discover.ts";
 import { ingestSessionToDb } from "./extract.ts";
 import { parseSessionWithMeta } from "./parse.ts";
 import {
+  loadKeepList,
   loadManualRedactions,
-  redactWithPii,
+  redactSession,
   scanForLeaks,
+  type RedactedSessionMeta,
 } from "./redact.ts";
 import type {
   GraphNode,
   ManualRedactionRule,
   NodeType,
+  ParsedSession,
   RedactionKind,
-  RedactionResult,
   RedactionSpan,
   SessionMetadata,
   Turn,
@@ -30,6 +36,7 @@ export type CliRuntimeOptions = {
 
 type CliOptions = {
   command: CliCommand;
+  source: SessionMetadata["source"];
   repoRoot: string;
   dbPath: string;
   projectId?: string;
@@ -42,17 +49,27 @@ type CliOptions = {
 };
 
 type ProcessedSessionReport = {
-  meta: SessionMetadata;
+  meta: RedactedSessionMeta;
   turnCount: number;
   spanCounts: Partial<Record<RedactionKind, number>>;
+  /** Turns the model did not review; they keep the rules-only redaction. */
+  unreviewedTurnCount: number;
+  reviewError?: string;
   leakFindings: string[];
   turns: Turn[];
   spans: RedactionSpan[];
 };
 
+type RedactionSettings = {
+  manualRedactions: ManualRedactionRule[];
+  projectName: string;
+  keepTerms: string[];
+};
+
 function parseCliArgs(argv: string[]): CliOptions {
   const opts: CliOptions = {
     command: "ingest",
+    source: "claude-code",
     repoRoot: process.cwd(),
     dbPath: DEFAULT_GRAPH_DB_REL,
     conversationIds: [],
@@ -63,6 +80,12 @@ function parseCliArgs(argv: string[]): CliOptions {
     const arg = argv[i];
     if (arg === "ingest" || arg === "ingest-parse") {
       opts.command = arg;
+    } else if (arg === "--source" && argv[i + 1]) {
+      const source = argv[++i];
+      if (source !== "claude-code" && source !== "local-agent") {
+        throw new Error(`Unknown --source ${source}; use claude-code or local-agent`);
+      }
+      opts.source = source;
     } else if (arg === "--repo" && argv[i + 1]) {
       opts.repoRoot = path.resolve(argv[++i]!);
     } else if (arg === "--db" && argv[i + 1]) {
@@ -86,12 +109,25 @@ function parseCliArgs(argv: string[]): CliOptions {
       opts.apiUrl = argv[++i]!;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: vault <ingest|ingest-parse> [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--feature-id <id>] [--conversation <id>] [--file <path>] [--limit <n>] [--out <data/out.json>]",
+        "Usage: vault <ingest|ingest-parse> [--source claude-code|local-agent] [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--feature-id <id>] [--conversation <id>] [--file <path>] [--limit <n>] [--out <data/out.json>]",
       );
       process.exit(0);
     }
   }
   return opts;
+}
+
+// The repo's package name, or its folder name: the project's own name is public and never redacted.
+function readProjectName(repoRoot: string): string {
+  try {
+    const name: unknown = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8")).name;
+    if (typeof name === "string" && name) {
+      return name;
+    }
+  } catch {
+    // No package.json: fall back to the folder name.
+  }
+  return path.basename(repoRoot);
 }
 
 function summarizeSpanKinds(spans: RedactionSpan[]): Partial<Record<RedactionKind, number>> {
@@ -123,13 +159,12 @@ function loadRepoEnv(repoRoot: string): void {
 
 async function prepareRedactedSession(
   session: DiscoveredSession,
-  repoRoot: string,
-  manualRedactions: ManualRedactionRule[],
-  apiUrl?: string,
+  opts: CliOptions,
+  settings: RedactionSettings,
   fetchFn?: typeof fetch,
 ): Promise<{
-  meta: SessionMetadata;
-  redacted: RedactionResult;
+  parsed: ParsedSession;
+  redacted: Awaited<ReturnType<typeof redactSession>>;
   leakFindings: string[];
 }> {
   const parsed = parseSessionWithMeta(session.transcriptPath, {
@@ -143,36 +178,51 @@ async function prepareRedactedSession(
       ? { parentConversationId: session.parentConversationId }
       : {}),
     ...(session.rootConversationId ? { rootConversationId: session.rootConversationId } : {}),
-    repoRoot,
+    repoRoot: opts.repoRoot,
     synthetic: false,
+    source: opts.source,
   });
 
-  const redacted = await redactWithPii(parsed.turns, {
-    repoRoot,
-    manualRedactions,
-    ...(apiUrl ? { apiUrl } : {}),
+  const redacted = await redactSession(parsed, {
+    repoRoot: opts.repoRoot,
+    ...settings,
+    ...(opts.apiUrl ? { apiUrl: opts.apiUrl } : {}),
     ...(fetchFn ? { fetchFn } : {}),
   });
+  if (redacted.reviewError) {
+    console.error(
+      `Warning: ${redacted.unreviewedTurnIds.length} turns of session ${redacted.meta.sessionHash} fell back to rules-only redaction: ${redacted.reviewError}`,
+    );
+  }
 
-  const leakFindings = scanForLeaks(redacted.turns);
-  return { meta: parsed.meta, redacted, leakFindings };
+  return { parsed, redacted, leakFindings: scanForLeaks(redacted.turns) };
 }
 
 export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): Promise<number> {
   const opts = parseCliArgs(argv);
   loadRepoEnv(opts.repoRoot);
 
-  const discovery = await discoverProjectSessions({
-    repoRoot: opts.repoRoot,
-    ...(opts.projectId ? { projectId: opts.projectId } : {}),
+  const explicit = {
     ...(opts.conversationIds.length > 0 ? { conversationIds: opts.conversationIds } : {}),
     ...(opts.files.length > 0 ? { files: opts.files } : {}),
-  });
+  };
+  const discovery =
+    opts.source === "claude-code"
+      ? discoverClaudeCodeSessions({ repoRoot: opts.repoRoot, ...explicit })
+      : await discoverProjectSessions({
+          repoRoot: opts.repoRoot,
+          ...(opts.projectId ? { projectId: opts.projectId } : {}),
+          ...explicit,
+        });
 
   const targetSessions = opts.limit
     ? discovery.sessions.slice(0, opts.limit)
     : discovery.sessions;
-  const manualRedactions = loadManualRedactions(path.join(opts.repoRoot, "data", "redactions.json"));
+  const settings: RedactionSettings = {
+    manualRedactions: loadManualRedactions(path.join(opts.repoRoot, "data", "redactions.json")),
+    projectName: readProjectName(opts.repoRoot),
+    keepTerms: loadKeepList(path.join(opts.repoRoot, "data", "keep.json")),
+  };
 
   if (opts.command === "ingest") {
     const db = openGraphDb(opts.dbPath, opts.repoRoot);
@@ -185,22 +235,16 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
       let totalOutputTokens = 0;
 
       for (const session of targetSessions) {
-        const prepared = await prepareRedactedSession(
-          session,
-          opts.repoRoot,
-          manualRedactions,
-          opts.apiUrl,
-          runtime.fetchFn,
-        );
+        const prepared = await prepareRedactedSession(session, opts, settings, runtime.fetchFn);
         if (prepared.leakFindings.length > 0) {
           throw new Error(
-            `Aborting ingest for session ${prepared.meta.sessionHash}: ${prepared.leakFindings.length} leak(s) detected after redaction.`,
+            `Aborting ingest for session ${prepared.redacted.meta.sessionHash}: ${prepared.leakFindings.length} leak(s) detected after redaction.`,
           );
         }
 
         const ingested = await ingestSessionToDb(
           db,
-          { meta: prepared.meta, turns: prepared.redacted.turns },
+          { meta: prepared.parsed.meta, turns: prepared.redacted.turns },
           {
             ...(opts.featureId ? { featureId: opts.featureId } : {}),
             ...(opts.apiUrl ? { apiUrl: opts.apiUrl } : {}),
@@ -215,12 +259,13 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
         totalOutputTokens += ingested.usage.outputTokens;
 
         sessionSummaries.push({
-          sessionHash: prepared.meta.sessionHash,
+          sessionHash: prepared.redacted.meta.sessionHash,
           sessionNodeId: ingested.sessionNode.id,
-          title: prepared.meta.title ?? prepared.meta.summary ?? null,
-          synthetic: prepared.meta.synthetic,
+          title: prepared.redacted.meta.title ?? prepared.redacted.meta.summary ?? null,
+          synthetic: prepared.redacted.meta.synthetic,
           turnCount: prepared.redacted.turns.length,
           redactions: summarizeSpanKinds(prepared.redacted.spans),
+          unreviewedTurnCount: prepared.redacted.unreviewedTurnIds.length,
           nodesByType: summarizeNodeTypes(ingested.nodes),
           edgesWritten: ingested.edgesWritten,
           provenanceWritten: ingested.provenanceWritten,
@@ -263,22 +308,15 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
   let totalLeaks = 0;
 
   for (const session of targetSessions) {
-    const prepared = await prepareRedactedSession(
-      session,
-      opts.repoRoot,
-      manualRedactions,
-      opts.apiUrl,
-      runtime.fetchFn,
-    );
+    const prepared = await prepareRedactedSession(session, opts, settings, runtime.fetchFn);
     totalLeaks += prepared.leakFindings.length;
 
     reports.push({
-      meta: {
-        ...prepared.meta,
-        transcriptPath: path.basename(prepared.meta.transcriptPath),
-      },
+      meta: prepared.redacted.meta,
       turnCount: prepared.redacted.turns.length,
       spanCounts: summarizeSpanKinds(prepared.redacted.spans),
+      unreviewedTurnCount: prepared.redacted.unreviewedTurnIds.length,
+      ...(prepared.redacted.reviewError ? { reviewError: prepared.redacted.reviewError } : {}),
       leakFindings: prepared.leakFindings,
       turns: prepared.redacted.turns,
       spans: prepared.redacted.spans,
@@ -295,7 +333,6 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
           generatedAt: new Date().toISOString(),
           discoverySource: discovery.source,
           skipped: discovery.skipped,
-          llmPiiApplied: true,
           sessions: reports,
         },
         null,
@@ -312,13 +349,13 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
         discoverySource: discovery.source,
         sessionCount: reports.length,
         skippedCount: discovery.skipped.length,
-        llmPiiStatus: "applied",
         sessions: reports.map((r) => ({
           sessionHash: r.meta.sessionHash,
           title: r.meta.title ?? r.meta.summary ?? null,
           synthetic: r.meta.synthetic,
           turnCount: r.turnCount,
           redactions: r.spanCounts,
+          unreviewedTurnCount: r.unreviewedTurnCount,
           leakCount: r.leakFindings.length,
         })),
         skipped: discovery.skipped,
