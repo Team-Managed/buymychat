@@ -5,6 +5,7 @@ import { parseEnv } from "node:util";
 import { DEFAULT_GRAPH_DB_REL, openGraphDb } from "./db.ts";
 import { discoverProjectSessions, type DiscoveredSession } from "./discover.ts";
 import { ingestSessionToDb } from "./extract.ts";
+import { clusterSessions, matchCommitsToFeatures, mergeFeatures, readGitCommits, splitFeature } from "./cluster.ts";
 import { parseSessionWithMeta } from "./parse.ts";
 import {
   loadManualRedactions,
@@ -15,6 +16,7 @@ import type {
   GraphNode,
   ManualRedactionRule,
   NodeType,
+  ParsedSession,
   RedactionKind,
   RedactionResult,
   RedactionSpan,
@@ -22,7 +24,7 @@ import type {
   Turn,
 } from "./types.ts";
 
-type CliCommand = "ingest" | "ingest-parse";
+type CliCommand = "ingest" | "ingest-parse" | "cluster" | "feature";
 
 export type CliRuntimeOptions = {
   fetchFn?: typeof fetch;
@@ -39,6 +41,8 @@ type CliOptions = {
   outPath?: string;
   limit?: number;
   apiUrl?: string;
+  featureAction?: "merge" | "split";
+  featureArgs: string[];
 };
 
 type ProcessedSessionReport = {
@@ -57,11 +61,19 @@ function parseCliArgs(argv: string[]): CliOptions {
     dbPath: DEFAULT_GRAPH_DB_REL,
     conversationIds: [],
     files: [],
+    featureArgs: [],
   };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "ingest" || arg === "ingest-parse") {
+    if (arg === "feature" && i + 1 < argv.length) {
+      opts.command = "feature";
+      const next = argv[i + 1];
+      if (next === "merge" || next === "split") {
+        opts.featureAction = next;
+        i++;
+      }
+    } else if (arg === "ingest" || arg === "ingest-parse" || arg === "cluster") {
       opts.command = arg;
     } else if (arg === "--repo" && argv[i + 1]) {
       opts.repoRoot = path.resolve(argv[++i]!);
@@ -86,9 +98,11 @@ function parseCliArgs(argv: string[]): CliOptions {
       opts.apiUrl = argv[++i]!;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: vault <ingest|ingest-parse> [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--feature-id <id>] [--conversation <id>] [--file <path>] [--limit <n>] [--out <data/out.json>]",
+        "Usage: vault <ingest|ingest-parse|cluster> [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--conversation <id>] [--file <path>] [--limit <n>]\n       vault feature merge <feature-id-a> <feature-id-b> [--repo <dir>] [--db <path>]\n       vault feature split <feature-id> <session-hash...> [--repo <dir>] [--db <path>]",
       );
       process.exit(0);
+    } else if (opts.command === "feature" && arg && !arg.startsWith("-")) {
+      opts.featureArgs.push(arg);
     }
   }
   return opts;
@@ -162,6 +176,23 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
   const opts = parseCliArgs(argv);
   loadRepoEnv(opts.repoRoot);
 
+  if (opts.command === "feature") {
+    const db = openGraphDb(opts.dbPath, opts.repoRoot);
+    try {
+      if (opts.featureAction === "merge" && opts.featureArgs.length === 2) {
+        console.log(JSON.stringify(mergeFeatures(db, [opts.featureArgs[0]!, opts.featureArgs[1]!]), null, 2));
+        return 0;
+      }
+      if (opts.featureAction === "split" && opts.featureArgs.length >= 2) {
+        console.log(JSON.stringify(splitFeature(db, opts.featureArgs[0]!, opts.featureArgs.slice(1)), null, 2));
+        return 0;
+      }
+      throw new Error("Usage: vault feature merge <a> <b> | vault feature split <id> <sessionHash...>");
+    } finally {
+      db.close();
+    }
+  }
+
   const discovery = await discoverProjectSessions({
     repoRoot: opts.repoRoot,
     ...(opts.projectId ? { projectId: opts.projectId } : {}),
@@ -173,6 +204,35 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
     ? discovery.sessions.slice(0, opts.limit)
     : discovery.sessions;
   const manualRedactions = loadManualRedactions(path.join(opts.repoRoot, "data", "redactions.json"));
+
+  if (opts.command === "cluster") {
+    const db = openGraphDb(opts.dbPath, opts.repoRoot);
+    try {
+      const parsedSessions: ParsedSession[] = [];
+      for (const session of targetSessions) {
+        const prepared = await prepareRedactedSession(
+          session,
+          opts.repoRoot,
+          manualRedactions,
+          opts.apiUrl,
+          runtime.fetchFn,
+        );
+        if (prepared.leakFindings.length > 0) {
+          throw new Error(`Aborting clustering for session ${prepared.meta.sessionHash}: ${prepared.leakFindings.length} leak(s) detected after redaction.`);
+        }
+        parsedSessions.push({ meta: prepared.meta, turns: prepared.redacted.turns });
+      }
+      const clusters = await clusterSessions(db, parsedSessions, {
+        ...(opts.apiUrl ? { apiUrl: opts.apiUrl } : {}),
+        ...(runtime.fetchFn ? { fetchFn: runtime.fetchFn } : {}),
+      });
+      const commitCount = matchCommitsToFeatures(db, await readGitCommits(opts.repoRoot));
+      console.log(JSON.stringify({ command: "cluster", clusters, commitCount, skipped: discovery.skipped }, null, 2));
+      return 0;
+    } finally {
+      db.close();
+    }
+  }
 
   if (opts.command === "ingest") {
     const db = openGraphDb(opts.dbPath, opts.repoRoot);
