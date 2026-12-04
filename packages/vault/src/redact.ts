@@ -302,12 +302,11 @@ function redactString(text: string, turnId: string, ctx: CompiledContext): Redac
     return { value: text, spans: [] };
   }
 
+  // Every rule runs on every string: a skipped exact rule would hand a known secret format to the
+  // model's judgment as a "random-looking" token.
   const candidates: CandidateMatch[] = [];
-  const hasSlashOrColon = text.includes("/") || text.includes("\\") || text.includes(":");
-  const hasEquals = text.includes("=");
-  const hasAt = text.includes("@");
 
-  if (ctx.repoRegex && hasSlashOrColon) {
+  if (ctx.repoRegex) {
     addRegexMatches(
       text,
       ctx.repoRegex,
@@ -333,271 +332,234 @@ function redactString(text: string, turnId: string, ctx: CompiledContext): Redac
     );
   }
 
-  if (hasSlashOrColon) {
-    addRegexMatches(
-      text,
-      WIN_HOME_PATH_RE,
-      2,
-      (match) => {
-        const { pathPart } = trimTrailingPathPunctuation(match[0]);
-        return {
-          start: match.index,
-          end: match.index + pathPart.length,
-          kind: "path",
-          reason: "Redacted non-repository Windows user path",
-          replacement: REDACTED_PLACEHOLDERS.path,
-        };
-      },
-      candidates,
-    );
-
-    addRegexMatches(
-      text,
-      POSIX_HOME_PATH_RE,
-      2,
-      (match) => {
-        const { pathPart } = trimTrailingPathPunctuation(match[0]);
-        return {
-          start: match.index,
-          end: match.index + pathPart.length,
-          kind: "path",
-          reason: "Redacted non-repository POSIX home path",
-          replacement: REDACTED_PLACEHOLDERS.path,
-        };
-      },
-      candidates,
-    );
-  }
-
-  if (text.includes("-Users-") || text.includes("-home-")) {
-    addRegexMatches(
-      text,
-      DASHED_HOME_PATH_RE,
-      2,
-      (match) => ({
+  addRegexMatches(
+    text,
+    WIN_HOME_PATH_RE,
+    2,
+    (match) => {
+      const { pathPart } = trimTrailingPathPunctuation(match[0]);
+      return {
         start: match.index,
-        end: match.index + match[0].length,
+        end: match.index + pathPart.length,
         kind: "path",
-        reason: "Redacted home path in Claude Code folder-name form",
+        reason: "Redacted non-repository Windows user path",
         replacement: REDACTED_PLACEHOLDERS.path,
-      }),
-      candidates,
-    );
-  }
+      };
+    },
+    candidates,
+  );
 
-  if (text.includes("PRIVATE KEY-----")) {
-    addRegexMatches(
-      text,
-      PEM_KEY_RE,
-      3,
-      (match) => ({
+  addRegexMatches(
+    text,
+    POSIX_HOME_PATH_RE,
+    2,
+    (match) => {
+      const { pathPart } = trimTrailingPathPunctuation(match[0]);
+      return {
         start: match.index,
-        end: match.index + match[0].length,
+        end: match.index + pathPart.length,
+        kind: "path",
+        reason: "Redacted non-repository POSIX home path",
+        replacement: REDACTED_PLACEHOLDERS.path,
+      };
+    },
+    candidates,
+  );
+
+  addRegexMatches(
+    text,
+    DASHED_HOME_PATH_RE,
+    2,
+    (match) => ({
+      start: match.index,
+      end: match.index + match[0].length,
+      kind: "path",
+      reason: "Redacted home path in Claude Code folder-name form",
+      replacement: REDACTED_PLACEHOLDERS.path,
+    }),
+    candidates,
+  );
+
+  addRegexMatches(
+    text,
+    PEM_KEY_RE,
+    3,
+    (match) => ({
+      start: match.index,
+      end: match.index + match[0].length,
+      kind: "secret",
+      reason: "Redacted PEM private key block",
+      replacement: REDACTED_PLACEHOLDERS.secret,
+    }),
+    candidates,
+  );
+
+  addRegexMatches(
+    text,
+    DER_KEY_RE,
+    3,
+    (match) => ({
+      start: match.index,
+      end: match.index + match[0].length,
+      kind: "secret",
+      reason: "Redacted Hedera DER private key",
+      replacement: REDACTED_PLACEHOLDERS.secret,
+    }),
+    candidates,
+  );
+
+  addRegexMatches(
+    text,
+    HEX64_RE,
+    3,
+    (match) => ({
+      start: match.index,
+      end: match.index + match[0].length,
+      kind: "secret",
+      reason: "Redacted 64-hex private key",
+      replacement: REDACTED_PLACEHOLDERS.secret,
+    }),
+    candidates,
+  );
+
+  addRegexMatches(
+    text,
+    API_TOKEN_RE,
+    3,
+    (match) => ({
+      start: match.index,
+      end: match.index + match[0].length,
+      kind: "secret",
+      reason: "Redacted API token",
+      replacement: REDACTED_PLACEHOLDERS.secret,
+    }),
+    candidates,
+  );
+
+  addRegexMatches(
+    text,
+    CREDENTIAL_URL_RE,
+    3,
+    (match) => {
+      const scheme = match[1] ?? "";
+      const creds = match[2] ?? "";
+      return {
+        start: match.index + scheme.length,
+        end: match.index + scheme.length + creds.length,
         kind: "secret",
-        reason: "Redacted PEM private key block",
+        reason: "Redacted URL credentials",
         replacement: REDACTED_PLACEHOLDERS.secret,
-      }),
-      candidates,
-    );
-  }
+      };
+    },
+    candidates,
+  );
 
-  if (text.includes("302e020100") || text.includes("3030020100")) {
-    addRegexMatches(
-      text,
-      DER_KEY_RE,
-      3,
-      (match) => ({
-        start: match.index,
-        end: match.index + match[0].length,
+  addRegexMatches(
+    text,
+    BEARER_RE,
+    3,
+    (match) => {
+      const prefix = match[1] ?? "";
+      const token = match[2] ?? "";
+      return {
+        start: match.index + prefix.length,
+        end: match.index + prefix.length + token.length,
         kind: "secret",
-        reason: "Redacted Hedera DER private key",
+        reason: "Redacted Bearer token",
         replacement: REDACTED_PLACEHOLDERS.secret,
-      }),
-      candidates,
-    );
-  }
+      };
+    },
+    candidates,
+  );
 
-  if (text.includes("0x")) {
-    addRegexMatches(
-      text,
-      HEX64_RE,
-      3,
-      (match) => ({
-        start: match.index,
-        end: match.index + match[0].length,
+  addRegexMatches(
+    text,
+    ENV_SECRET_RE,
+    3,
+    (match) => {
+      const prefix = match[1] ?? "";
+      const value = match[2] ?? "";
+      return {
+        start: match.index + prefix.length,
+        end: match.index + prefix.length + value.length,
         kind: "secret",
-        reason: "Redacted 64-hex private key",
+        reason: "Redacted sensitive environment variable value",
         replacement: REDACTED_PLACEHOLDERS.secret,
-      }),
-      candidates,
-    );
-  }
+      };
+    },
+    candidates,
+  );
 
-  if (
-    text.includes("sk-") ||
-    text.includes("gh") ||
-    text.includes("lin_api_") ||
-    text.includes("AKIA") ||
-    text.includes("AIza") ||
-    text.includes("AQ.")
-  ) {
-    addRegexMatches(
-      text,
-      API_TOKEN_RE,
-      3,
-      (match) => ({
-        start: match.index,
-        end: match.index + match[0].length,
+  addRegexMatches(
+    text,
+    CSRF_TOKEN_RE,
+    3,
+    (match) => {
+      const prefix = match[1] ?? "";
+      const value = match[2] ?? "";
+      return {
+        start: match.index + prefix.length,
+        end: match.index + prefix.length + value.length,
         kind: "secret",
-        reason: "Redacted API token",
+        reason: "Redacted local agent CSRF token",
         replacement: REDACTED_PLACEHOLDERS.secret,
-      }),
-      candidates,
-    );
-  }
+      };
+    },
+    candidates,
+  );
 
-  if (hasAt && text.includes("://")) {
-    addRegexMatches(
-      text,
-      CREDENTIAL_URL_RE,
-      3,
-      (match) => {
-        const scheme = match[1] ?? "";
-        const creds = match[2] ?? "";
-        return {
-          start: match.index + scheme.length,
-          end: match.index + scheme.length + creds.length,
-          kind: "secret",
-          reason: "Redacted URL credentials",
-          replacement: REDACTED_PLACEHOLDERS.secret,
-        };
-      },
-      candidates,
-    );
-  }
+  addRegexMatches(
+    text,
+    LABELED_ACCOUNT_RE,
+    4,
+    (match) => {
+      const prefix = match[1] ?? "";
+      const value = match[2] ?? "";
+      return {
+        start: match.index + prefix.length,
+        end: match.index + prefix.length + value.length,
+        kind: "account_id",
+        reason: "Redacted labeled account identifier",
+        replacement: REDACTED_PLACEHOLDERS.account_id,
+      };
+    },
+    candidates,
+  );
 
-  if (text.includes("Bearer ")) {
-    addRegexMatches(
-      text,
-      BEARER_RE,
-      3,
-      (match) => {
-        const prefix = match[1] ?? "";
-        const token = match[2] ?? "";
-        return {
-          start: match.index + prefix.length,
-          end: match.index + prefix.length + token.length,
-          kind: "secret",
-          reason: "Redacted Bearer token",
-          replacement: REDACTED_PLACEHOLDERS.secret,
-        };
-      },
-      candidates,
-    );
-  }
+  addRegexMatches(
+    text,
+    EMAIL_RE,
+    5,
+    (match) => ({
+      start: match.index,
+      end: match.index + match[0].length,
+      kind: "email",
+      reason: "Redacted email address",
+      replacement: REDACTED_PLACEHOLDERS.email,
+    }),
+    candidates,
+  );
 
-  if (hasEquals) {
-    addRegexMatches(
-      text,
-      ENV_SECRET_RE,
-      3,
-      (match) => {
-        const prefix = match[1] ?? "";
-        const value = match[2] ?? "";
-        return {
-          start: match.index + prefix.length,
-          end: match.index + prefix.length + value.length,
-          kind: "secret",
-          reason: "Redacted sensitive environment variable value",
-          replacement: REDACTED_PLACEHOLDERS.secret,
-        };
-      },
-      candidates,
-    );
-  }
-
-  if (text.includes("csrf") || text.includes("CSRF")) {
-    addRegexMatches(
-      text,
-      CSRF_TOKEN_RE,
-      3,
-      (match) => {
-        const prefix = match[1] ?? "";
-        const value = match[2] ?? "";
-        return {
-          start: match.index + prefix.length,
-          end: match.index + prefix.length + value.length,
-          kind: "secret",
-          reason: "Redacted local agent CSRF token",
-          replacement: REDACTED_PLACEHOLDERS.secret,
-        };
-      },
-      candidates,
-    );
-  }
-
-  if (
-    text.includes("Uuid") ||
-    text.includes("requestId") ||
-    text.includes("request_id")
-  ) {
-    addRegexMatches(
-      text,
-      LABELED_ACCOUNT_RE,
-      4,
-      (match) => {
-        const prefix = match[1] ?? "";
-        const value = match[2] ?? "";
-        return {
-          start: match.index + prefix.length,
-          end: match.index + prefix.length + value.length,
-          kind: "account_id",
-          reason: "Redacted labeled account identifier",
-          replacement: REDACTED_PLACEHOLDERS.account_id,
-        };
-      },
-      candidates,
-    );
-  }
-
-  if (hasAt) {
-    addRegexMatches(
-      text,
-      EMAIL_RE,
-      5,
-      (match) => ({
+  addRegexMatches(
+    text,
+    ENTROPY_TOKEN_RE,
+    6,
+    (match) => {
+      const token = match[1] ?? "";
+      if (!isHighEntropySecretToken(token)) {
+        return null;
+      }
+      return {
         start: match.index,
-        end: match.index + match[0].length,
-        kind: "email",
-        reason: "Redacted email address",
-        replacement: REDACTED_PLACEHOLDERS.email,
-      }),
-      candidates,
-    );
-  }
-
-  if (text.length >= 24) {
-    addRegexMatches(
-      text,
-      ENTROPY_TOKEN_RE,
-      6,
-      (match) => {
-        const token = match[1] ?? "";
-        if (!isHighEntropySecretToken(token)) {
-          return null;
-        }
-        return {
-          start: match.index,
-          end: match.index + token.length,
-          kind: "secret",
-          reason: "Redacted high-entropy secret token",
-          replacement: REDACTED_PLACEHOLDERS.secret,
-          holdable: true,
-        };
-      },
-      candidates,
-    );
-  }
+        end: match.index + token.length,
+        kind: "secret",
+        reason: "Redacted high-entropy secret token",
+        replacement: REDACTED_PLACEHOLDERS.secret,
+        holdable: true,
+      };
+    },
+    candidates,
+  );
 
   const turnManualRules = ctx.manualRulesByTurn.get(turnId);
   const manualRules =

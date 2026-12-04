@@ -207,6 +207,30 @@ test("redact applies manual rules from data/redactions.json and scanForLeaks cat
   }
 });
 
+test("exact rules catch known formats even when no cheap pre-check would match, so the model never judges them", async () => {
+  // No "gh" anywhere and a mixed-case header: both used to skip their exact rule.
+  const pat = "github_pat_11ABCDEFX0123456789_abcdefXhijklmnopqrstuvwxyzABCDEFXHIJ";
+  const turn = makeTurn({
+    id: "t-format",
+    role: "tool_result",
+    text: `Use this token: ${pat}\nX-Antigravity-Csrf-Token: 11111111-2222-3333-4444-555555555555`,
+  });
+
+  const { turns, spans } = redact([turn]);
+  assert.equal(turns[0]?.text, "Use this token: [REDACTED:secret]\nX-Antigravity-Csrf-Token: [REDACTED:secret]");
+  assert.deepEqual(spans.map((s) => s.reason), ["Redacted API token", "Redacted local agent CSRF token"]);
+
+  // Even a model that clears every held token can't bring it back: it was never held.
+  let modelSaw = "";
+  const clearEverything: typeof fetch = async (_url, init) => {
+    modelSaw = String(init?.body);
+    return new Response(chatReply({ findings: [], tokens: [{ id: "T0", verdict: "not_secret", reason: "x" }] }));
+  };
+  const reviewed = await redactWithPii([turn], { apiKey: "test-openai-key", fetchFn: clearEverything });
+  assert.equal(reviewed.turns[0]?.text, turns[0]?.text);
+  assert.doesNotMatch(modelSaw, /⟦T\d/); // the prompt itself mentions ⟦T<n>, so match a real id
+});
+
 test("redact removes local agent CSRF tokens in table output and HTTP headers", () => {
   const turn = makeTurn({
     id: "t-csrf",
