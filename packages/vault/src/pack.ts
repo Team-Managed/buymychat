@@ -41,6 +41,22 @@ export type FeaturePackWithSummaryResult = {
   usage: PackSummaryUsage;
 };
 
+export type PackTokenMetrics = {
+  featureId: string;
+  listing: string | null;
+  synthetic: boolean;
+  nodeCount: number;
+  edgeCount: number;
+  excerptCount: number;
+  jsonChars: number;
+  jsonEstimatedTokens: number;
+  markdownChars: number;
+  markdownEstimatedTokens: number;
+  llmInputTokens: number;
+  llmOutputTokens: number;
+  llmTotalTokens: number;
+};
+
 function nonEmptyString(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
@@ -398,5 +414,35 @@ export async function exportFeaturePackWithSummary(
       outputTokens: response.outputTokens,
       totalTokens: response.inputTokens + response.outputTokens,
     },
+  };
+}
+
+export function estimateTokenCount(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return Math.ceil(trimmed.length / 4);
+}
+
+export function measurePackTokens(
+  pack: FeaturePack,
+  usage?: PackSummaryUsage,
+): PackTokenMetrics {
+  const serializedJson = JSON.stringify(pack);
+  const llmInputTokens = usage?.inputTokens ?? 0;
+  const llmOutputTokens = usage?.outputTokens ?? 0;
+  return {
+    featureId: pack.feature.id,
+    listing: pack.listing,
+    synthetic: pack.feature.synthetic,
+    nodeCount: pack.nodes.length,
+    edgeCount: pack.edges.length,
+    excerptCount: pack.excerpts.length,
+    jsonChars: serializedJson.length,
+    jsonEstimatedTokens: estimateTokenCount(serializedJson),
+    markdownChars: pack.markdown.length,
+    markdownEstimatedTokens: estimateTokenCount(pack.markdown),
+    llmInputTokens,
+    llmOutputTokens,
+    llmTotalTokens: llmInputTokens + llmOutputTokens,
   };
 }

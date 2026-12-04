@@ -2,15 +2,20 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   assertNoPackLeaks,
   callAnthropicMessages,
+  estimateTokenCount,
+  exportFeaturePack,
+  exportFeaturePackWithSummary,
   getFeatureSubgraph,
   getNodeById,
   getProvenanceByNodeIds,
+  measurePackTokens,
   searchNodes,
   type AnthropicClientOptions,
   type GraphNode,
   type GraphSearchHit,
   type NodeType,
   type PackExcerpt,
+  type PackTokenMetrics,
   type ProvenanceRow,
 } from "@buymychat/vault";
 import { DEFAULT_ANSWER_MAX_NODES, DEFAULT_ANSWER_MAX_WORDS, SYNTHESIS_MODEL } from "../constants.ts";
@@ -27,10 +32,23 @@ export type AnswerTokenUsage = {
   total: number;
 };
 
+export type AnswerUsageLog = {
+  featureId: string;
+  listing: string | null;
+  model: string;
+  retrievedNodes: number;
+  citationCount: number;
+  covered: boolean;
+  synthetic: boolean;
+  tokens: AnswerTokenUsage;
+};
+
 export type AnswerQuestionOptions = AnthropicClientOptions & {
   listing?: string | null;
   maxNodes?: number;
   maxTokens?: number;
+  logUsage?: boolean;
+  onUsage?: (log: AnswerUsageLog) => void;
 };
 
 export type CitedAnswerResult = {
@@ -40,6 +58,22 @@ export type CitedAnswerResult = {
   tokens: AnswerTokenUsage;
   synthetic: boolean;
   covered: boolean;
+};
+
+export type FeatureProductTokenReport = {
+  featureId: string;
+  deterministicPack: PackTokenMetrics;
+  synthesizedPack?: PackTokenMetrics;
+  answer: {
+    question: string;
+    listing: string | null;
+    synthetic: boolean;
+    covered: boolean;
+    citationCount: number;
+    answerChars: number;
+    answerEstimatedTokens: number;
+    tokens: AnswerTokenUsage;
+  };
 };
 
 const NODE_PRIORITY: Record<NodeType, number> = {
@@ -173,6 +207,7 @@ export async function answerFeatureQuestion(
       ? nonEmptyString(options.listing)
       : nonEmptyString(feature.data.listing);
 
+  const model = options.model ?? SYNTHESIS_MODEL;
   const maxNodes = Math.max(1, Math.min(options.maxNodes ?? DEFAULT_ANSWER_MAX_NODES, 30));
   const retrieved = retrieveApprovedNodes(db, feature, cleanQuestion, maxNodes);
 
@@ -180,11 +215,26 @@ export async function answerFeatureQuestion(
     const emptyAnswer = feature.synthetic
       ? "[Synthetic] The approved knowledge graph for this feature does not cover this question."
       : "The approved knowledge graph for this feature does not cover this question.";
+    const emptyTokens: AnswerTokenUsage = { input: 0, output: 0, total: 0 };
+    const usageEntry: AnswerUsageLog = {
+      featureId: feature.id,
+      listing,
+      model,
+      retrievedNodes: 0,
+      citationCount: 0,
+      covered: false,
+      synthetic: feature.synthetic,
+      tokens: emptyTokens,
+    };
+    options.onUsage?.(usageEntry);
+    if (options.logUsage) {
+      console.info(JSON.stringify({ event: "answer_usage", ...usageEntry }));
+    }
     return {
       listing,
       answer: emptyAnswer,
       citations: [],
-      tokens: { input: 0, output: 0, total: 0 },
+      tokens: emptyTokens,
       synthetic: feature.synthetic,
       covered: false,
     };
@@ -226,7 +276,7 @@ export async function answerFeatureQuestion(
     },
     {
       ...options,
-      model: options.model ?? SYNTHESIS_MODEL,
+      model,
     },
   );
 
@@ -242,16 +292,79 @@ export async function answerFeatureQuestion(
   const citations = extractValidCitations(answer, retrieved);
   assertNoPackLeaks(featureId, [], [], answer);
 
+  const tokens: AnswerTokenUsage = {
+    input: response.inputTokens,
+    output: response.outputTokens,
+    total: response.inputTokens + response.outputTokens,
+  };
+  const covered = citations.length > 0;
+  const usageEntry: AnswerUsageLog = {
+    featureId: feature.id,
+    listing,
+    model,
+    retrievedNodes: retrieved.length,
+    citationCount: citations.length,
+    covered,
+    synthetic,
+    tokens,
+  };
+  options.onUsage?.(usageEntry);
+  if (options.logUsage) {
+    console.info(JSON.stringify({ event: "answer_usage", ...usageEntry }));
+  }
+
   return {
     listing,
     answer,
     citations,
-    tokens: {
-      input: response.inputTokens,
-      output: response.outputTokens,
-      total: response.inputTokens + response.outputTokens,
-    },
+    tokens,
     synthetic,
-    covered: citations.length > 0,
+    covered,
+  };
+}
+
+export async function measureFeatureProductTokens(
+  db: DatabaseSync,
+  featureId: string,
+  question: string,
+  options: AnswerQuestionOptions & { includePackSummary?: boolean } = {},
+): Promise<FeatureProductTokenReport> {
+  const deterministic = exportFeaturePack(db, featureId, {
+    ...(options.listing !== undefined ? { listing: options.listing } : {}),
+  });
+  const deterministicPack = measurePackTokens(deterministic);
+
+  let synthesizedPack: PackTokenMetrics | undefined;
+  if (options.includePackSummary !== false) {
+    const summarized = await exportFeaturePackWithSummary(db, featureId, {
+      ...(options.listing !== undefined ? { listing: options.listing } : {}),
+      ...(options.apiKey !== undefined ? { apiKey: options.apiKey } : {}),
+      ...(options.apiUrl !== undefined ? { apiUrl: options.apiUrl } : {}),
+      ...(options.model !== undefined ? { model: options.model } : {}),
+      ...(options.maxRetries !== undefined ? { maxRetries: options.maxRetries } : {}),
+      ...(options.retryBaseDelayMs !== undefined
+        ? { retryBaseDelayMs: options.retryBaseDelayMs }
+        : {}),
+      ...(options.fetchFn !== undefined ? { fetchFn: options.fetchFn } : {}),
+    });
+    synthesizedPack = measurePackTokens(summarized.pack, summarized.usage);
+  }
+
+  const answerResult = await answerFeatureQuestion(db, featureId, question, options);
+
+  return {
+    featureId,
+    deterministicPack,
+    ...(synthesizedPack ? { synthesizedPack } : {}),
+    answer: {
+      question: question.trim(),
+      listing: answerResult.listing,
+      synthetic: answerResult.synthetic,
+      covered: answerResult.covered,
+      citationCount: answerResult.citations.length,
+      answerChars: answerResult.answer.length,
+      answerEstimatedTokens: estimateTokenCount(answerResult.answer),
+      tokens: answerResult.tokens,
+    },
   };
 }

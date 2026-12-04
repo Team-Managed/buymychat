@@ -13,9 +13,11 @@ import {
   upsertProvenance,
 } from "../src/db.ts";
 import {
+  estimateTokenCount,
   exportFeaturePack,
   exportFeaturePackJson,
   exportFeaturePackWithSummary,
+  measurePackTokens,
 } from "../src/pack.ts";
 
 function seedFeatureGraph() {
@@ -387,11 +389,21 @@ test("runCli pack exports JSON and Markdown skill files to --out-dir", async (t)
     featureId: string;
     jsonPath: string;
     markdownPath: string;
+    tokens: {
+      jsonEstimatedTokens: number;
+      markdownEstimatedTokens: number;
+      llmInputTokens: number;
+      llmOutputTokens: number;
+    };
   };
   assert.equal(report.command, "pack");
   assert.equal(report.featureId, featId);
   assert.equal(fs.existsSync(report.jsonPath), true);
   assert.equal(fs.existsSync(report.markdownPath), true);
+  assert.ok(report.tokens.jsonEstimatedTokens > 0);
+  assert.ok(report.tokens.markdownEstimatedTokens > 0);
+  assert.equal(report.tokens.llmInputTokens, 0);
+  assert.equal(report.tokens.llmOutputTokens, 0);
 
   const writtenJson = JSON.parse(fs.readFileSync(report.jsonPath, "utf8")) as {
     parent: string;
@@ -400,4 +412,42 @@ test("runCli pack exports JSON and Markdown skill files to --out-dir", async (t)
   assert.equal(writtenJson.parent, "parent.buymychat.eth");
   assert.match(writtenJson.markdown, /^---\n/);
   assert.match(fs.readFileSync(report.markdownPath, "utf8"), /## Decisions/);
+});
+
+test("measurePackTokens reports deterministic and LLM-synthesized pack token counts", async () => {
+  const { db, featId } = seedFeatureGraph();
+  try {
+    assert.equal(estimateTokenCount(""), 0);
+    assert.equal(estimateTokenCount("abcd"), 1);
+    assert.equal(estimateTokenCount("abcde"), 2);
+
+    const deterministicPack = exportFeaturePack(db, featId);
+    const detMetrics = measurePackTokens(deterministicPack);
+    assert.equal(detMetrics.featureId, featId);
+    assert.equal(detMetrics.llmInputTokens, 0);
+    assert.equal(detMetrics.llmOutputTokens, 0);
+    assert.equal(detMetrics.llmTotalTokens, 0);
+    assert.ok(detMetrics.jsonEstimatedTokens > detMetrics.markdownEstimatedTokens);
+    assert.equal(detMetrics.excerptCount, deterministicPack.excerpts.length);
+
+    const { pack: synthPack, usage } = await exportFeaturePackWithSummary(db, featId, {
+      apiKey: "test-key",
+      maxRetries: 0,
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            content: [{ type: "text", text: "## Decisions\n\nUse Blocky402." }],
+            usage: { input_tokens: 350, output_tokens: 40 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    });
+    const synthMetrics = measurePackTokens(synthPack, usage);
+    assert.equal(synthMetrics.llmInputTokens, 350);
+    assert.equal(synthMetrics.llmOutputTokens, 40);
+    assert.equal(synthMetrics.llmTotalTokens, 390);
+    assert.ok(synthMetrics.markdownEstimatedTokens > 0);
+  } finally {
+    db.close();
+  }
 });

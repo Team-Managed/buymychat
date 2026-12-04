@@ -6,7 +6,12 @@ import { DEFAULT_GRAPH_DB_REL, openGraphDb } from "./db.ts";
 import { discoverProjectSessions, type DiscoveredSession } from "./discover.ts";
 import { ingestSessionToDb } from "./extract.ts";
 import { clusterSessions, matchCommitsToFeatures, mergeFeatures, readGitCommits, splitFeature } from "./cluster.ts";
-import { exportFeaturePack, exportFeaturePackWithSummary, slugifyPackName } from "./pack.ts";
+import {
+  exportFeaturePack,
+  exportFeaturePackWithSummary,
+  measurePackTokens,
+  slugifyPackName,
+} from "./pack.ts";
 import { parseSessionWithMeta } from "./parse.ts";
 import {
   loadManualRedactions,
@@ -256,6 +261,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
             nodeCount: result.pack.nodes.length,
             edgeCount: result.pack.edges.length,
             excerptCount: result.pack.excerpts.length,
+            tokens: measurePackTokens(result.pack, result.usage),
             jsonPath,
             markdownPath,
             ...(result.usage ? { usage: result.usage } : {}),

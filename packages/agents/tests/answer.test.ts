@@ -8,7 +8,11 @@ import {
   upsertProvenance,
 } from "@buymychat/vault";
 import { SYNTHESIS_MODEL } from "../src/constants.ts";
-import { answerFeatureQuestion } from "../src/knowledge/answer.ts";
+import {
+  answerFeatureQuestion,
+  measureFeatureProductTokens,
+  type AnswerUsageLog,
+} from "../src/knowledge/answer.ts";
 
 function seedAnswerGraph() {
   const db = openGraphDb(":memory:");
@@ -229,6 +233,69 @@ test("answerFeatureQuestion refuses unapproved features and skips LLM when featu
     assert.equal(emptyResult.covered, false);
     assert.deepEqual(emptyResult.citations, []);
     assert.deepEqual(emptyResult.tokens, { input: 0, output: 0, total: 0 });
+  } finally {
+    db.close();
+  }
+});
+
+test("measureFeatureProductTokens records pack and answer token counts and triggers usage logging", async () => {
+  const { db, featId, fixId } = seedAnswerGraph();
+  try {
+    const usageLogs: AnswerUsageLog[] = [];
+    let callIndex = 0;
+
+    const report = await measureFeatureProductTokens(
+      db,
+      featId,
+      "How do we fix TOKEN_NOT_ASSOCIATED_TO_ACCOUNT?",
+      {
+        apiKey: "test-key",
+        maxRetries: 0,
+        onUsage: (entry) => usageLogs.push(entry),
+        fetchFn: async () => {
+          callIndex++;
+          if (callIndex === 1) {
+            return new Response(
+              JSON.stringify({
+                content: [
+                  {
+                    type: "text",
+                    text: `## Fixes\n\nAssociate HTS USDC before transfers [node:${fixId}].`,
+                  },
+                ],
+                usage: { input_tokens: 380, output_tokens: 32 },
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              content: [
+                {
+                  type: "text",
+                  text: `Run TokenAssociateTransaction on the recipient account [node:${fixId}].`,
+                },
+              ],
+              usage: { input_tokens: 290, output_tokens: 24 },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        },
+      },
+    );
+
+    assert.equal(report.deterministicPack.llmTotalTokens, 0);
+    assert.ok(report.deterministicPack.markdownEstimatedTokens > 0);
+    assert.ok(report.deterministicPack.jsonEstimatedTokens > 0);
+    assert.equal(report.synthesizedPack?.llmInputTokens, 380);
+    assert.equal(report.synthesizedPack?.llmOutputTokens, 32);
+    assert.equal(report.answer.tokens.input, 290);
+    assert.equal(report.answer.tokens.output, 24);
+    assert.equal(report.answer.tokens.total, 314);
+    assert.equal(report.answer.citationCount, 1);
+    assert.equal(usageLogs.length, 1);
+    assert.equal(usageLogs[0]?.featureId, featId);
+    assert.equal(usageLogs[0]?.tokens.total, 314);
   } finally {
     db.close();
   }
