@@ -199,19 +199,42 @@ export function openGraphDb(dbPath?: string, repoRoot: string = process.cwd()): 
   return db;
 }
 
+const txDepth = new WeakMap<DatabaseSync, number>();
+
 export function withTransaction<T>(db: DatabaseSync, fn: () => T): T {
-  db.exec("BEGIN IMMEDIATE;");
+  const depth = txDepth.get(db) ?? 0;
+  if (depth === 0) {
+    db.exec("BEGIN IMMEDIATE;");
+  } else {
+    db.exec(`SAVEPOINT _tx_${depth};`);
+  }
+  txDepth.set(db, depth + 1);
+
   try {
     const result = fn();
-    db.exec("COMMIT;");
+    if (depth === 0) {
+      db.exec("COMMIT;");
+    } else {
+      db.exec(`RELEASE SAVEPOINT _tx_${depth};`);
+    }
     return result;
   } catch (err) {
     try {
-      db.exec("ROLLBACK;");
+      if (depth === 0) {
+        db.exec("ROLLBACK;");
+      } else {
+        db.exec(`ROLLBACK TO SAVEPOINT _tx_${depth}; RELEASE SAVEPOINT _tx_${depth};`);
+      }
     } catch {
       // Ignore rollback error if transaction already closed
     }
     throw err;
+  } finally {
+    if (depth === 0) {
+      txDepth.delete(db);
+    } else {
+      txDepth.set(db, depth);
+    }
   }
 }
 
