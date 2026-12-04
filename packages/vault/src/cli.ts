@@ -20,6 +20,9 @@ type ProcessedSessionReport = {
   meta: RedactedSessionMeta;
   turnCount: number;
   spanCounts: Partial<Record<RedactionKind, number>>;
+  /** Turns the model did not review; they keep the rules-only redaction. */
+  unreviewedTurnCount: number;
+  reviewError?: string;
   leakFindings: string[];
   turns: Turn[];
   spans: RedactionSpan[];
@@ -124,10 +127,18 @@ export async function runCli(argv: string[]): Promise<number> {
     const leakFindings = scanForLeaks(redacted.turns);
     totalLeaks += leakFindings.length;
 
+    if (redacted.reviewError) {
+      console.error(
+        `Warning: ${redacted.unreviewedTurnIds.length} turns of session ${redacted.meta.sessionHash} fell back to rules-only redaction: ${redacted.reviewError}`,
+      );
+    }
+
     reports.push({
       meta: redacted.meta,
       turnCount: redacted.turns.length,
       spanCounts: summarizeSpanKinds(redacted.spans),
+      unreviewedTurnCount: redacted.unreviewedTurnIds.length,
+      ...(redacted.reviewError ? { reviewError: redacted.reviewError } : {}),
       leakFindings,
       turns: redacted.turns,
       spans: redacted.spans,
@@ -144,7 +155,6 @@ export async function runCli(argv: string[]): Promise<number> {
           generatedAt: new Date().toISOString(),
           discoverySource: discovery.source,
           skipped: discovery.skipped,
-          llmPiiApplied: true,
           sessions: reports,
         },
         null,
@@ -160,13 +170,13 @@ export async function runCli(argv: string[]): Promise<number> {
         discoverySource: discovery.source,
         sessionCount: reports.length,
         skippedCount: discovery.skipped.length,
-        llmPiiStatus: "applied",
         sessions: reports.map((r) => ({
           sessionHash: r.meta.sessionHash,
           title: r.meta.title ?? r.meta.summary ?? null,
           synthetic: r.meta.synthetic,
           turnCount: r.turnCount,
           redactions: r.spanCounts,
+          unreviewedTurnCount: r.unreviewedTurnCount,
           leakCount: r.leakFindings.length,
         })),
         skipped: discovery.skipped,

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { EXTRACTION_MODEL, OPENAI_CHAT_URL } from "./constants.ts";
@@ -36,6 +37,7 @@ type CompiledContext = {
   repoRegex: RegExp | null;
   manualRulesByTurn: Map<string, CompiledManualRule[]>;
   globalManualRules: CompiledManualRule[];
+  held?: HeldTokens;
 };
 
 type CandidateMatch = {
@@ -45,7 +47,19 @@ type CandidateMatch = {
   kind: RedactionKind;
   reason: string;
   replacement: string;
+  /** Caught only by the "looks random" rule, so the model may judge it (see redactWithPii). */
+  holdable?: boolean;
 };
+
+// Tokens that only the "looks random" rule caught wait behind a marker until the model, which sees just
+// their context and outline, decides whether they are secrets. The random nonce keeps chat text from
+// ever looking like a marker.
+type HeldTokens = { nonce: string; values: string[] };
+
+function holdToken(held: HeldTokens, value: string): string {
+  held.values.push(value);
+  return `[HELD-${held.nonce}-${held.values.length - 1}]`;
+}
 
 type TextSpan = {
   start: number;
@@ -211,7 +225,7 @@ function buildRepoPathRegex(repoRoot: string): RegExp | null {
   return new RegExp(`(?:file:\\/\\/\\/)?${rootPattern}(?![\\w-]|\\.[\\w-])(${tailPattern})`, flags);
 }
 
-function compileContext(options: RedactOptions): CompiledContext {
+function compileContext(options: RedactOptions, held?: HeldTokens): CompiledContext {
   const repoRegex = options.repoRoot ? buildRepoPathRegex(options.repoRoot) : null;
   const manualRulesByTurn = new Map<string, CompiledManualRule[]>();
   const globalManualRules: CompiledManualRule[] = [];
@@ -234,7 +248,7 @@ function compileContext(options: RedactOptions): CompiledContext {
     }
   }
 
-  return { repoRegex, manualRulesByTurn, globalManualRules };
+  return { repoRegex, manualRulesByTurn, globalManualRules, ...(held ? { held } : {}) };
 }
 
 function addRegexMatches(
@@ -574,6 +588,7 @@ function redactString(text: string, turnId: string, ctx: CompiledContext): Redac
           kind: "secret",
           reason: "Redacted high-entropy secret token",
           replacement: REDACTED_PLACEHOLDERS.secret,
+          holdable: true,
         };
       },
       candidates,
@@ -626,6 +641,12 @@ function redactString(text: string, turnId: string, ctx: CompiledContext): Redac
   const spans: TextSpan[] = [];
   for (const item of accepted) {
     output += text.slice(cursor, item.start);
+    if (item.holdable && ctx.held) {
+      // No span yet: the model's verdict decides whether this becomes a redaction.
+      output += holdToken(ctx.held, text.slice(item.start, item.end));
+      cursor = item.end;
+      continue;
+    }
     const start = output.length;
     output += item.replacement;
     const end = output.length;
@@ -736,8 +757,13 @@ export function loadManualRedactions(
   return rules;
 }
 
+/** Rules-only redaction. It runs on this machine, and is also the fallback when the model can't review. */
 export function redact(turns: Turn[], options: RedactOptions = {}): RedactionResult {
-  const ctx = compileContext(options);
+  return applyRules(turns, options);
+}
+
+function applyRules(turns: Turn[], options: RedactOptions, held?: HeldTokens): RedactionResult {
+  const ctx = compileContext(options, held);
   const spans: RedactionSpan[] = [];
 
   const redactedTurns = turns.map((turn) => {
@@ -790,13 +816,12 @@ type PiiFinding = {
   reason: string;
 };
 
-function parsePiiFindings(rawText: string): PiiFinding[] {
-  const parsed = JSON.parse(rawText) as { findings?: unknown };
-  if (!Array.isArray(parsed.findings)) {
-    return [];
-  }
+type TokenVerdict = { id: number; verdict: "secret" | "not_secret" };
+
+function parseReview(rawText: string): { findings: PiiFinding[]; tokens: TokenVerdict[] } {
+  const parsed = JSON.parse(rawText) as { findings?: unknown; tokens?: unknown };
   const findings: PiiFinding[] = [];
-  for (const item of parsed.findings as unknown[]) {
+  for (const item of Array.isArray(parsed.findings) ? (parsed.findings as unknown[]) : []) {
     if (
       typeof item === "object" &&
       item !== null &&
@@ -819,151 +844,111 @@ function parsePiiFindings(rawText: string): PiiFinding[] {
       });
     }
   }
-  return findings;
+  const tokens: TokenVerdict[] = [];
+  for (const item of Array.isArray(parsed.tokens) ? (parsed.tokens as unknown[]) : []) {
+    if (typeof item === "object" && item !== null && "id" in item && "verdict" in item && typeof item.id === "string") {
+      const id = Number(item.id.replace(/^T/, ""));
+      if (Number.isInteger(id) && (item.verdict === "secret" || item.verdict === "not_secret")) {
+        tokens.push({ id, verdict: item.verdict });
+      }
+    }
+  }
+  return { findings, tokens };
 }
 
-function applyPiiFindingsToTurns(
-  baseResult: RedactionResult,
-  findings: PiiFinding[],
-): RedactionResult {
-  const findingsByTurn = new Map<string, PiiFinding[]>();
-  for (const f of findings) {
-    const list = findingsByTurn.get(f.turnId) ?? [];
-    list.push(f);
-    findingsByTurn.set(f.turnId, list);
-  }
-
-  const nextSpans: RedactionSpan[] = baseResult.spans.map((s) => ({ ...s }));
-  const nextTurns = baseResult.turns.map((turn) => {
-    const turnFindings = findingsByTurn.get(turn.id);
-    if (!turnFindings || turnFindings.length === 0) {
-      return turn;
-    }
-
-    const placeholderIntervals = nextSpans
-      .filter((s) => s.turnId === turn.id && s.end > s.start)
-      .map((s): [number, number] => [s.start, s.end]);
-
-    const matches: Array<{ start: number; end: number; kind: RedactionKind; reason: string; replacement: string }> = [];
-    const intervals = [...placeholderIntervals].sort((a, b) => a[0] - b[0]);
-
-    for (const f of turnFindings) {
-      const regex = new RegExp(escapeRegExp(f.exactSubstring), "g");
-      let m: RegExpExecArray | null;
-      while ((m = regex.exec(turn.text)) !== null) {
-        const start = m.index;
-        const end = start + m[0].length;
-        if (insertDisjointInterval(intervals, start, end)) {
-          const kind: RedactionKind = f.category === "email" ? "email" : "manual";
-          matches.push({
-            start,
-            end,
-            kind,
-            reason: `LLM contextual PII: ${f.category} (${f.reason})`,
-            replacement: kind === "email" ? REDACTED_PLACEHOLDERS.email : REDACTED_PLACEHOLDERS.manual,
-          });
-        }
-      }
-    }
-
-    const toolInput =
-      turn.toolInput === undefined
-        ? undefined
-        : replacePiiInValue(turn.toolInput, "toolInput", turnFindings, turn.id, nextSpans);
-    if (matches.length === 0) {
-      return toolInput === undefined ? turn : { ...turn, toolInput };
-    }
-    matches.sort((a, b) => a.start - b.start);
-
-    // Shift existing text spans for this turn accurately before rebuilding text
-    const existingTextSpans = nextSpans.filter((s) => s.turnId === turn.id && s.end > s.start);
-    let cursor = 0;
-    let output = "";
-    const addedSpans: RedactionSpan[] = [];
-    const originalStarts = existingTextSpans.map((s) => s.start);
-
-    for (const m of matches) {
-      output += turn.text.slice(cursor, m.start);
-      const repStart = output.length;
-      output += m.replacement;
-      const repEnd = output.length;
-      const delta = m.replacement.length - (m.end - m.start);
-
-      for (let i = 0; i < existingTextSpans.length; i++) {
-        if (originalStarts[i]! >= m.end) {
-          existingTextSpans[i]!.start += delta;
-          existingTextSpans[i]!.end += delta;
-        }
-      }
-      addedSpans.push({
-        turnId: turn.id,
-        start: repStart,
-        end: repEnd,
-        kind: m.kind,
-        reason: m.reason,
-      });
-      cursor = m.end;
-    }
-    output += turn.text.slice(cursor);
-
-    nextSpans.push(...addedSpans);
-    return { ...turn, text: output, ...(toolInput !== undefined ? { toolInput } : {}) };
-  });
-
-  return { turns: nextTurns, spans: nextSpans };
+function placeholderFor(category: string): { kind: RedactionKind; replacement: string } {
+  if (category === "email") return { kind: "email", replacement: REDACTED_PLACEHOLDERS.email };
+  if (category === "secret") return { kind: "secret", replacement: REDACTED_PLACEHOLDERS.secret };
+  return { kind: "manual", replacement: REDACTED_PLACEHOLDERS.manual };
 }
 
 const PLACEHOLDER_SPLIT_RE = /(\[REDACTED:[a-z_]+\])/;
 
-// Tool inputs are structured, so spans there carry the field path in `reason` and 0/0 offsets, like redact().
-function replacePiiInValue(
-  value: unknown,
+function replaceNamesInString(
+  value: string,
   fieldPath: string,
   findings: PiiFinding[],
   turnId: string,
   spansOut: RedactionSpan[],
-): unknown {
-  if (typeof value === "string") {
-    let out = value;
-    for (const f of findings) {
-      // Odd indexes are existing [REDACTED:*] placeholders; only the text between them is searched.
-      const parts = out.split(PLACEHOLDER_SPLIT_RE);
-      let hit = false;
-      const kind: RedactionKind = f.category === "email" ? "email" : "manual";
-      for (let i = 0; i < parts.length; i += 2) {
-        if (parts[i]!.includes(f.exactSubstring)) {
-          parts[i] = parts[i]!.split(f.exactSubstring).join(REDACTED_PLACEHOLDERS[kind]);
-          hit = true;
-        }
-      }
-      if (hit) {
-        out = parts.join("");
-        spansOut.push({
-          turnId,
-          start: 0,
-          end: 0,
-          kind,
-          reason: `${fieldPath}: LLM contextual PII: ${f.category} (${f.reason})`,
-        });
+): string {
+  let out = value;
+  for (const f of findings) {
+    // Odd indexes are existing [REDACTED:*] placeholders; only the text between them is searched.
+    const parts = out.split(PLACEHOLDER_SPLIT_RE);
+    let hit = false;
+    const { kind, replacement } = placeholderFor(f.category);
+    for (let i = 0; i < parts.length; i += 2) {
+      if (parts[i]!.includes(f.exactSubstring)) {
+        parts[i] = parts[i]!.split(f.exactSubstring).join(replacement);
+        hit = true;
       }
     }
-    return out;
+    if (hit) {
+      out = parts.join("");
+      spansOut.push({ turnId, start: 0, end: 0, kind, reason: `${fieldPath}: Model: ${f.category} (${f.reason})` });
+    }
+  }
+  return out;
+}
+
+function mapStrings(value: unknown, fieldPath: string, fn: (value: string, fieldPath: string) => string): unknown {
+  if (typeof value === "string") {
+    return fn(value, fieldPath);
   }
   if (Array.isArray(value)) {
-    return value.map((item, idx) => replacePiiInValue(item, `${fieldPath}[${idx}]`, findings, turnId, spansOut));
+    return value.map((item, idx) => mapStrings(item, `${fieldPath}[${idx}]`, fn));
   }
   if (typeof value === "object" && value !== null) {
-    return Object.fromEntries(
-      Object.entries(value).map(([k, v]) => [k, replacePiiInValue(v, `${fieldPath}.${k}`, findings, turnId, spansOut)]),
-    );
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, mapStrings(v, `${fieldPath}.${k}`, fn)]));
   }
   return value;
 }
 
-const PII_SYSTEM_PROMPT =
-  "Identify remaining personal names, client/company names, or email addresses in these pre-redacted coding session items. Each item has a turnId and a text (a message, a tool result, or a tool input as JSON). Ignore technical identifiers, library names, and [REDACTED:*] markers. Give exactSubstring exactly as it appears, and list each distinct value once per turnId. Return an empty findings list if there are none.";
+type TextEdit = { start: number; end: number; replacement: string; kind?: RedactionKind; reason?: string };
 
-const PII_OUTPUT_SCHEMA = {
+// Applies disjoint edits to a turn's text and moves the turn's existing spans to match.
+function applyEdits(
+  text: string,
+  turnId: string,
+  existing: RedactionSpan[],
+  edits: TextEdit[],
+): { text: string; spans: RedactionSpan[] } {
+  edits.sort((a, b) => a.start - b.start);
+  let out = "";
+  let cursor = 0;
+  const added: RedactionSpan[] = [];
+  for (const edit of edits) {
+    out += text.slice(cursor, edit.start);
+    if (edit.kind) {
+      const start = out.length;
+      added.push({ turnId, start, end: start + edit.replacement.length, kind: edit.kind, reason: edit.reason ?? "" });
+    }
+    out += edit.replacement;
+    cursor = edit.end;
+  }
+  out += text.slice(cursor);
+  const moved = existing.map((span) => {
+    const delta = edits
+      .filter((edit) => edit.end <= span.start)
+      .reduce((sum, edit) => sum + edit.replacement.length - (edit.end - edit.start), 0);
+    return { ...span, start: span.start + delta, end: span.end + delta };
+  });
+  return { text: out, spans: [...moved, ...added] };
+}
+
+// Letters become a/A and digits 0: the model sees a token's shape, never its value.
+function tokenOutline(value: string): string {
+  const outline = value.replace(/[a-z]/g, "a").replace(/[A-Z]/g, "A").replace(/[0-9]/g, "0");
+  return outline.length > 40 ? `${outline.slice(0, 40)}…(${value.length} chars)` : outline;
+}
+
+const REVIEW_PROMPT = [
+  "You review coding-session text before it is sold to other developers. Rules have already replaced known keys, emails and home paths with [REDACTED:*] markers. Each item has a turnId and a text (a message, a tool result, or a tool input as JSON).",
+  "findings: list remaining personal names, private client details (a client's or employer's name, customer data), obfuscated email addresses, and secrets written in plain words, such as a password in a sentence. Give exactSubstring exactly as it appears, once per turnId. Do not list public companies, products, open-source projects, technologies, code identifiers, file names, git branch names or URLs.",
+  "tokens: each ⟦T<n> outline⟧ hides a token that only looked random. In the outline, letters are a or A and digits are 0. From the outline and the surrounding text, judge it secret (API key, password, private key, access or session token) or not_secret (git branch, commit, file or package name, slug, public ID, hash, URL part). If unsure, say secret. Give a verdict for every ⟦T<n>⟧ you see, with id \"T<n>\".",
+].join("\n\n");
+
+const REVIEW_SCHEMA = {
   type: "object",
   properties: {
     findings: {
@@ -973,48 +958,62 @@ const PII_OUTPUT_SCHEMA = {
         properties: {
           turnId: { type: "string" },
           exactSubstring: { type: "string" },
-          category: { type: "string", enum: ["person_name", "client_detail", "email"] },
+          category: { type: "string", enum: ["person_name", "client_detail", "email", "secret"] },
           reason: { type: "string" },
         },
         required: ["turnId", "exactSubstring", "category", "reason"],
         additionalProperties: false,
       },
     },
+    tokens: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          verdict: { type: "string", enum: ["secret", "not_secret"] },
+          reason: { type: "string" },
+        },
+        required: ["id", "verdict", "reason"],
+        additionalProperties: false,
+      },
+    },
   },
-  required: ["findings"],
+  required: ["findings", "tokens"],
   additionalProperties: false,
 };
 
 // Batches are sized by characters, not turns: one file read can be larger than forty short messages.
-const PII_CHUNK_CHARS = 20_000;
-const PII_CHUNK_OVERLAP = 200;
-const PII_BATCH_CHARS = 60_000;
-const PII_MAX_TOKENS = 16_000;
+const REVIEW_CHUNK_CHARS = 20_000;
+const REVIEW_CHUNK_OVERLAP = 200;
+const REVIEW_BATCH_CHARS = 60_000;
+const REVIEW_MAX_TOKENS = 16_000;
 
-type PiiItem = { turnId: string; text: string };
+type ReviewItem = { turnId: string; text: string };
 
-function buildPiiBatches(turns: Turn[]): PiiItem[][] {
-  const items: PiiItem[] = [];
+function buildReviewBatches(turns: Turn[], mask: (text: string) => string): ReviewItem[][] {
+  const items: ReviewItem[] = [];
   for (const turn of turns) {
-    for (const text of [turn.text, turn.toolInput === undefined ? "" : JSON.stringify(turn.toolInput)]) {
-      // Overlapping chunks, so a name cut at a chunk edge is still whole in one of them.
-      for (let start = 0; start < text.length; start += PII_CHUNK_CHARS - PII_CHUNK_OVERLAP) {
-        const chunk = text.slice(start, start + PII_CHUNK_CHARS);
+    for (const raw of [turn.text, turn.toolInput === undefined ? "" : JSON.stringify(turn.toolInput)]) {
+      const text = mask(raw);
+      // Overlapping chunks, so a name or token outline cut at a chunk edge is still whole in one of them.
+      for (let start = 0; start < text.length; start += REVIEW_CHUNK_CHARS - REVIEW_CHUNK_OVERLAP) {
+        const chunk = text.slice(start, start + REVIEW_CHUNK_CHARS);
         if (chunk.trim()) {
           items.push({ turnId: turn.id, text: chunk });
         }
-        if (start + PII_CHUNK_CHARS >= text.length) {
+        if (start + REVIEW_CHUNK_CHARS >= text.length) {
           break;
         }
       }
     }
   }
 
-  const batches: PiiItem[][] = [];
-  let current: PiiItem[] = [];
+  const batches: ReviewItem[][] = [];
+  let current: ReviewItem[] = [];
   let size = 0;
   for (const item of items) {
-    if (current.length > 0 && size + item.text.length > PII_BATCH_CHARS) {
+    if (current.length > 0 && size + item.text.length > REVIEW_BATCH_CHARS) {
       batches.push(current);
       current = [];
       size = 0;
@@ -1049,29 +1048,103 @@ async function fetchWithRetry(
   }
 }
 
+// Resolves held tokens (kept or redacted) and applies the model's findings to every field of every turn.
+function finalizeReview(
+  base: RedactionResult,
+  held: HeldTokens,
+  markerRe: RegExp,
+  keepToken: (id: number, turnId: string) => boolean,
+  findings: PiiFinding[],
+): RedactionResult {
+  const findingsByTurn = new Map<string, PiiFinding[]>();
+  for (const f of findings) {
+    findingsByTurn.set(f.turnId, [...(findingsByTurn.get(f.turnId) ?? []), f]);
+  }
+  const heldReason = "Redacted high-entropy secret token";
+  // Field spans (cwdRel, toolInput) carry no offsets, so they pass through unchanged.
+  const spans: RedactionSpan[] = base.spans.filter((s) => s.end === s.start);
+
+  const turns = base.turns.map((turn) => {
+    const turnFindings = findingsByTurn.get(turn.id) ?? [];
+
+    const existing = base.spans.filter((s) => s.turnId === turn.id && s.end > s.start);
+    const taken = existing.map((s): [number, number] => [s.start, s.end]).sort((a, b) => a[0] - b[0]);
+    const edits: TextEdit[] = [];
+    for (const m of turn.text.matchAll(markerRe)) {
+      const id = Number(m[1]);
+      const start = m.index;
+      const end = start + m[0].length;
+      insertDisjointInterval(taken, start, end);
+      edits.push(
+        keepToken(id, turn.id)
+          ? { start, end, replacement: held.values[id]! }
+          : { start, end, replacement: REDACTED_PLACEHOLDERS.secret, kind: "secret", reason: heldReason },
+      );
+    }
+    for (const f of turnFindings) {
+      const { kind, replacement } = placeholderFor(f.category);
+      for (const m of turn.text.matchAll(new RegExp(escapeRegExp(f.exactSubstring), "g"))) {
+        const end = m.index + m[0].length;
+        if (insertDisjointInterval(taken, m.index, end)) {
+          edits.push({ start: m.index, end, replacement, kind, reason: `Model: ${f.category} (${f.reason})` });
+        }
+      }
+    }
+    const rebuilt = applyEdits(turn.text, turn.id, existing, edits);
+    spans.push(...rebuilt.spans);
+
+    const finishField = (value: string, fieldPath: string): string => {
+      const resolved = value.replace(markerRe, (_match, id: string) => {
+        if (keepToken(Number(id), turn.id)) {
+          return held.values[Number(id)]!;
+        }
+        spans.push({ turnId: turn.id, start: 0, end: 0, kind: "secret", reason: `${fieldPath}: ${heldReason}` });
+        return REDACTED_PLACEHOLDERS.secret;
+      });
+      return replaceNamesInString(resolved, fieldPath, turnFindings, turn.id, spans);
+    };
+    const cwdRel = turn.cwdRel === undefined ? undefined : finishField(turn.cwdRel, "cwdRel");
+    const toolInput = turn.toolInput === undefined ? undefined : mapStrings(turn.toolInput, "toolInput", finishField);
+    return {
+      ...turn,
+      text: rebuilt.text,
+      ...(cwdRel !== undefined ? { cwdRel } : {}),
+      ...(toolInput !== undefined ? { toolInput } : {}),
+    };
+  });
+
+  return { turns, spans };
+}
+
+export type ReviewedRedactionResult = RedactionResult & {
+  /** Turns the model did not review (no OPENAI_API_KEY, or its request failed). They keep the rules-only result. */
+  unreviewedTurnIds: string[];
+  reviewError?: string;
+};
+
 /**
- * Post-redaction contextual PII pass using a small OpenAI model (EXTRACTION_MODEL, or OPENAI_MODEL).
- * Always operates strictly on already secret-stripped turns so raw secrets never leave the machine.
+ * Full redaction. Rules run first on this machine, so known keys, emails and paths never leave it.
+ * Then a small OpenAI model (EXTRACTION_MODEL, or OPENAI_MODEL) finds names and client details and judges
+ * the tokens the "looks random" rule held back, from their context and outline only. Whatever the model
+ * does not review keeps the rules-only result.
  */
-export async function redactContextualPii(
-  baseResult: RedactionResult,
-  options: ContextualPiiOptions = {},
-): Promise<RedactionResult> {
+export async function redactWithPii(
+  turns: Turn[],
+  options: RedactOptions & ContextualPiiOptions = {},
+): Promise<ReviewedRedactionResult> {
+  const held: HeldTokens = { nonce: randomBytes(4).toString("hex"), values: [] };
+  const base = applyRules(turns, options, held);
+  const markerRe = new RegExp(`\\[HELD-${held.nonce}-(\\d+)\\]`, "g");
+  const batches = buildReviewBatches(base.turns, (text) =>
+    text.replace(markerRe, (_match, id: string) => `⟦T${id} ${tokenOutline(held.values[Number(id)]!)}⟧`),
+  );
+
   const apiKey = options.apiKey ?? process.env.OPENAI_API_KEY;
-  if (!apiKey) {
-    throw new Error("OPENAI_API_KEY is required for contextual PII redaction.");
-  }
-
-  const batches = buildPiiBatches(baseResult.turns);
-  if (batches.length === 0) {
-    return baseResult;
-  }
-
   const fetchImpl = options.fetchFn ?? fetch;
   const maxRetries = options.maxRetries ?? 3;
   const retryBaseDelayMs = options.retryBaseDelayMs ?? 1000;
 
-  const findPii = async (batch: PiiItem[]): Promise<PiiFinding[]> => {
+  const review = async (batch: ReviewItem[]): Promise<ReturnType<typeof parseReview>> => {
     const response = await fetchWithRetry(
       fetchImpl,
       options.apiUrl ?? OPENAI_CHAT_URL,
@@ -1083,15 +1156,15 @@ export async function redactContextualPii(
         },
         body: JSON.stringify({
           model: options.model ?? process.env.OPENAI_MODEL ?? EXTRACTION_MODEL,
-          // Spotting names is a light task; low effort keeps the model's thinking tokens (billed as output) small.
+          // A light judging task; low effort keeps the model's thinking tokens (billed as output) small.
           reasoning_effort: "low",
-          max_completion_tokens: PII_MAX_TOKENS,
+          max_completion_tokens: REVIEW_MAX_TOKENS,
           response_format: {
             type: "json_schema",
-            json_schema: { name: "pii_findings", strict: true, schema: PII_OUTPUT_SCHEMA },
+            json_schema: { name: "redaction_review", strict: true, schema: REVIEW_SCHEMA },
           },
           messages: [
-            { role: "developer", content: PII_SYSTEM_PROMPT },
+            { role: "developer", content: REVIEW_PROMPT },
             { role: "user", content: JSON.stringify(batch) },
           ],
         }),
@@ -1110,7 +1183,7 @@ export async function redactContextualPii(
       } catch {
         // Ignore unparseable error bodies
       }
-      throw new Error(`Contextual PII pass failed with HTTP ${response.status}${detail}`);
+      throw new Error(`Redaction review failed with HTTP ${response.status}${detail}`);
     }
 
     const payload = (await response.json()) as {
@@ -1118,36 +1191,52 @@ export async function redactContextualPii(
     };
     const choice = payload.choices?.[0];
     if (choice?.finish_reason === "length" && batch.length > 1) {
-      // Too many findings for one reply: split the batch and ask again.
+      // Too much to answer in one reply: split the batch and ask again.
       const half = Math.ceil(batch.length / 2);
-      return [...(await findPii(batch.slice(0, half))), ...(await findPii(batch.slice(half)))];
+      const [first, second] = [await review(batch.slice(0, half)), await review(batch.slice(half))];
+      return { findings: [...first.findings, ...second.findings], tokens: [...first.tokens, ...second.tokens] };
     }
     const content = choice?.message?.content;
     if (choice?.finish_reason !== "stop" || typeof content !== "string" || choice.message?.refusal) {
-      // Fail closed: a cut-off or refused reply could leave names in the output.
       const why = choice?.message?.refusal ? "refusal" : `finish_reason: ${choice?.finish_reason}`;
-      throw new Error(`Contextual PII pass got an incomplete reply (${why})`);
+      throw new Error(`Redaction review got an incomplete reply (${why})`);
     }
-    return parsePiiFindings(content);
+    return parseReview(content);
   };
 
-  const allFindings: PiiFinding[] = [];
+  const verdicts = new Map<number, TokenVerdict["verdict"]>();
+  const findings: PiiFinding[] = [];
+  const unreviewed = new Set<string>();
+  let reviewError: string | undefined;
   for (const batch of batches) {
-    allFindings.push(...(await findPii(batch)));
+    try {
+      if (!apiKey) {
+        throw new Error("OPENAI_API_KEY is not set, so names were not checked and held tokens were redacted");
+      }
+      const result = await review(batch);
+      findings.push(...result.findings);
+      // Only verdicts for tokens this batch showed count; any "secret" verdict wins over "not_secret".
+      const shown = new Set(batch.flatMap((item) => [...item.text.matchAll(/⟦T(\d+) /g)].map((m) => Number(m[1]))));
+      for (const { id, verdict } of result.tokens) {
+        if (shown.has(id) && (verdict === "secret" || !verdicts.has(id))) {
+          verdicts.set(id, verdict);
+        }
+      }
+    } catch (error) {
+      // Fall back to the rules for these turns: their held tokens stay redacted.
+      reviewError ??= error instanceof Error ? error.message : String(error);
+      for (const item of batch) {
+        unreviewed.add(item.turnId);
+      }
+    }
   }
 
-  if (allFindings.length === 0) {
-    return baseResult;
-  }
-  return applyPiiFindingsToTurns(baseResult, allFindings);
-}
-
-export async function redactWithPii(
-  turns: Turn[],
-  options: RedactOptions & ContextualPiiOptions = {},
-): Promise<RedactionResult> {
-  const baseResult = redact(turns, options);
-  return redactContextualPii(baseResult, options);
+  const keepToken = (id: number, turnId: string) => !unreviewed.has(turnId) && verdicts.get(id) === "not_secret";
+  return {
+    ...finalizeReview(base, held, markerRe, keepToken, findings),
+    unreviewedTurnIds: [...unreviewed],
+    ...(reviewError ? { reviewError } : {}),
+  };
 }
 
 /** Session metadata safe to write out: no raw session ids, project ids or file paths. */
@@ -1163,7 +1252,7 @@ export type RedactedSessionMeta = Pick<
 export async function redactSession(
   session: ParsedSession,
   options: RedactOptions & ContextualPiiOptions = {},
-): Promise<RedactionResult & { meta: RedactedSessionMeta }> {
+): Promise<ReviewedRedactionResult & { meta: RedactedSessionMeta }> {
   const { meta } = session;
   const metaId = (field: string) => `${meta.sessionHash}:meta:${field}`;
   const metaTurns: Turn[] = (["title", "summary"] as const).flatMap((field) => {
@@ -1192,6 +1281,8 @@ export async function redactSession(
     },
     turns: result.turns.filter((t) => !isMetaId(t.id)),
     spans: result.spans.filter((s) => !isMetaId(s.turnId)),
+    unreviewedTurnIds: result.unreviewedTurnIds.filter((id) => !isMetaId(id)),
+    ...(result.reviewError ? { reviewError: result.reviewError } : {}),
   };
 }
 

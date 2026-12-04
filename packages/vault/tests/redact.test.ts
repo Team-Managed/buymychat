@@ -7,7 +7,6 @@ import path from "node:path";
 import {
   loadManualRedactions,
   redact,
-  redactContextualPii,
   redactSession,
   redactWithPii,
   scanForLeaks,
@@ -300,7 +299,7 @@ test("redact catches high-entropy unknown tokens while preserving UUIDs, identif
   assert.equal(out.text.slice(spans[0]!.start, spans[0]!.end), "[REDACTED:secret]");
 });
 
-test("redactContextualPii sends only already-redacted turns to LLM endpoint and applies returned spans", async (t) => {
+test("redactWithPii sends only rule-redacted text to the model, applies its findings, and falls back without a key", async (t) => {
   let receivedPayload = "";
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -327,8 +326,7 @@ test("redactContextualPii sends only already-redacted turns to LLM endpoint and 
     id: "t-pii",
     text: "Alice Johnson shared key sk-ant-api03-neverSendRawKey1234",
   });
-  const baseResult = redact([rawTurn]);
-  const finalResult = await redactContextualPii(baseResult, {
+  const finalResult = await redactWithPii([rawTurn], {
     apiKey: "test-openai-key",
     apiUrl: `http://127.0.0.1:${addr.port}/v1/chat/completions`,
   });
@@ -340,16 +338,13 @@ test("redactContextualPii sends only already-redacted turns to LLM endpoint and 
     assert.equal(finalResult.turns[0]?.text.slice(span.start, span.end), `[REDACTED:${span.kind}]`);
   }
 
-  await assert.rejects(
-    () => redactContextualPii(baseResult, { apiKey: "" }),
-    /OPENAI_API_KEY/i,
-  );
+  assert.deepEqual(finalResult.unreviewedTurnIds, []);
 
-  const combined = await redactWithPii([rawTurn], {
-    apiKey: "test-openai-key",
-    apiUrl: `http://127.0.0.1:${addr.port}/v1/chat/completions`,
-  });
-  assert.equal(combined.turns[0]?.text, "[REDACTED:manual] shared key [REDACTED:secret]");
+  // Without a key the rules still run; the turn is reported as not reviewed by the model.
+  const fallback = await redactWithPii([rawTurn], { apiKey: "" });
+  assert.equal(fallback.turns[0]?.text, "Alice Johnson shared key [REDACTED:secret]");
+  assert.deepEqual(fallback.unreviewedTurnIds, ["t-pii"]);
+  assert.match(fallback.reviewError ?? "", /OPENAI_API_KEY/);
 });
 
 test("redact removes AIza and AQ. provider API keys", () => {
@@ -365,7 +360,7 @@ test("redact removes AIza and AQ. provider API keys", () => {
   assert.equal(spans.length, 2);
 });
 
-test("redactContextualPii retries transient HTTP 503 responses and succeeds", async (t) => {
+test("redactWithPii retries transient HTTP 503 responses and succeeds", async (t) => {
   let attempts = 0;
   const server = http.createServer((_req, res) => {
     attempts++;
@@ -425,7 +420,7 @@ test("redact removes SEPOLIA_RPC_URL, PEM private keys, AWS AKIA keys, credentia
   assert.deepEqual(scanForLeaks(turns), []);
 });
 
-test("redactContextualPii sizes batches, splits a batch when the reply is cut off, covers tool inputs, and fails closed", async (t) => {
+test("redactWithPii sizes batches, splits a batch when the reply is cut off, covers tool inputs, and falls back on a refusal", async (t) => {
   const bodies: Array<{ max_completion_tokens: number; response_format?: unknown; items: Array<{ turnId: string; text: string }> }> = [];
   let replyWith = "split-first";
   const server = http.createServer((req, res) => {
@@ -484,7 +479,10 @@ test("redactContextualPii sizes batches, splits a batch when the reply is cut of
   assert.ok(bodies.every((b) => b.max_completion_tokens === 16_000 && b.response_format !== undefined));
 
   replyWith = "refusal";
-  await assert.rejects(() => redactWithPii([turns[0]!], apiOptions), /incomplete reply \(refusal\)/);
+  const refused = await redactWithPii([turns[0]!], apiOptions);
+  assert.equal(refused.turns[0]?.text, "Pairing with Alice Johnson today"); // rules-only: names unchecked
+  assert.deepEqual(refused.unreviewedTurnIds, ["t-text"]);
+  assert.match(refused.reviewError ?? "", /incomplete reply \(refusal\)/);
 });
 
 test("redactSession redacts the title and summary and drops raw session ids and paths", async (t) => {
@@ -535,4 +533,65 @@ test("redactSession redacts the title and summary and drops raw session ids and 
   assert.deepEqual(result.turns.map((turn) => turn.id), ["u1"]);
   assert.ok(result.spans.every((span) => span.turnId === "u1"));
   assert.equal(JSON.stringify(result).includes("raw-"), false);
+});
+
+test("redactWithPii lets the model judge random-looking tokens it sees only as outlines, and redacts the rest", async (t) => {
+  const branch = "kunal/bmc-10-parse-claude-code-transcripts-into-clean";
+  const apiSecret = "K9mP2xQ8vR4zL7wN1cB6yT3jH5fD0g";
+  const unjudged = "Zq8Rt5Wm2Kp9Lx4Nv7Bc1Hd6Fg3Js0";
+  const sent: string[] = [];
+  let fail = false;
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks).toString("utf8");
+      sent.push(body);
+      if (fail) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "bad request" } }));
+        return;
+      }
+      const items = JSON.parse(JSON.parse(body).messages.at(-1).content) as Array<{ turnId: string; text: string }>;
+      const ids = items.flatMap((item) => [...item.text.matchAll(/⟦(T\d+) ([^⟧]*)⟧/g)].map((m) => [m[1]!, m[2]!] as const));
+      // Like the real model: slug-shaped outlines are not secrets, mixed-case noise is; the third token gets no verdict.
+      const tokens = ids
+        .filter(([, outline]) => !outline.startsWith("Aa0AA"))
+        .map(([id, outline]) => ({ id, verdict: outline.includes("/") ? "not_secret" : "secret", reason: "outline" }));
+      tokens.push({ id: "T999", verdict: "not_secret", reason: "not shown, must be ignored" });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(chatReply({ findings: [], tokens }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  t.after(() => server.close());
+  const addr = server.address();
+  assert.ok(addr && typeof addr === "object");
+  const apiOptions = { apiKey: "test-openai-key", apiUrl: `http://127.0.0.1:${addr.port}/v1/chat/completions` };
+
+  const turns = [
+    makeTurn({ id: "t-tokens", role: "tool_result", text: `"gitBranchName":"${branch}" token: ${apiSecret} id ${unjudged}` }),
+    makeTurn({ id: "t-tool", role: "assistant", toolName: "Bash", toolInput: { command: `git push origin ${branch}` } }),
+  ];
+  const result = await redactWithPii(turns, apiOptions);
+
+  for (const raw of [branch, apiSecret, unjudged]) {
+    assert.equal(sent.some((body) => body.includes(raw)), false, `${raw} was sent to the model`);
+  }
+  assert.equal(
+    result.turns[0]?.text,
+    `"gitBranchName":"${branch}" token: [REDACTED:secret] id [REDACTED:secret]`,
+  );
+  assert.deepEqual(result.turns[1]?.toolInput, { command: `git push origin ${branch}` });
+  for (const span of result.spans.filter((s) => s.end > s.start)) {
+    assert.equal(result.turns[0]?.text.slice(span.start, span.end), `[REDACTED:${span.kind}]`);
+  }
+  assert.deepEqual(result.unreviewedTurnIds, []);
+
+  // If the model can't answer, every held token falls back to the rules and is redacted.
+  fail = true;
+  const fallback = await redactWithPii(turns, apiOptions);
+  assert.equal(fallback.turns[0]?.text, `"gitBranchName":"[REDACTED:secret]" token: [REDACTED:secret] id [REDACTED:secret]`);
+  assert.deepEqual(fallback.turns[1]?.toolInput, { command: "git push origin [REDACTED:secret]" });
+  assert.deepEqual(fallback.unreviewedTurnIds.sort(), ["t-tokens", "t-tool"]);
 });
