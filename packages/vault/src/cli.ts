@@ -65,6 +65,19 @@ function parseCliArgs(argv: string[]): CliOptions {
   return opts;
 }
 
+// The repo's package name, or its folder name: the project's own name is public and never redacted.
+function readProjectName(repoRoot: string): string {
+  try {
+    const name: unknown = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8")).name;
+    if (typeof name === "string" && name) {
+      return name;
+    }
+  } catch {
+    // No package.json: fall back to the folder name.
+  }
+  return path.basename(repoRoot);
+}
+
 function summarizeSpanKinds(spans: RedactionSpan[]): Partial<Record<RedactionKind, number>> {
   const counts: Partial<Record<RedactionKind, number>> = {};
   for (const span of spans) {
@@ -99,6 +112,7 @@ export async function runCli(argv: string[]): Promise<number> {
         });
 
   const manualRedactions = loadManualRedactions(path.join(opts.repoRoot, "data", "redactions.json"));
+  const projectName = readProjectName(opts.repoRoot);
   const reports: ProcessedSessionReport[] = [];
   let totalLeaks = 0;
 
@@ -122,6 +136,7 @@ export async function runCli(argv: string[]): Promise<number> {
     const redacted = await redactSession(parsed, {
       repoRoot: opts.repoRoot,
       manualRedactions,
+      projectName,
     });
 
     const leakFindings = scanForLeaks(redacted.turns);

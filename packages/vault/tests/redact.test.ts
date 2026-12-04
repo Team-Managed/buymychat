@@ -311,6 +311,7 @@ test("redactWithPii sends only rule-redacted text to the model, applies its find
         chatReply({
           findings: [
             { turnId: "t-pii", exactSubstring: "Alice Johnson", category: "person_name", reason: "individual name" },
+            { turnId: "t-pii", exactSubstring: "BuyMyChat", category: "client_detail", reason: "project name" },
           ],
         }),
       );
@@ -324,15 +325,18 @@ test("redactWithPii sends only rule-redacted text to the model, applies its find
 
   const rawTurn = makeTurn({
     id: "t-pii",
-    text: "Alice Johnson shared key sk-ant-api03-neverSendRawKey1234",
+    text: "Alice Johnson shared the BuyMyChat key sk-ant-api03-neverSendRawKey1234",
   });
   const finalResult = await redactWithPii([rawTurn], {
     apiKey: "test-openai-key",
     apiUrl: `http://127.0.0.1:${addr.port}/v1/chat/completions`,
+    projectName: "buymychat",
   });
 
   assert.equal(receivedPayload.includes("neverSendRawKey1234"), false);
-  assert.equal(finalResult.turns[0]?.text, "[REDACTED:manual] shared key [REDACTED:secret]");
+  assert.match(receivedPayload, /project \\"buymychat\\"/);
+  // The project's own name stays even though the model listed it.
+  assert.equal(finalResult.turns[0]?.text, "[REDACTED:manual] shared the BuyMyChat key [REDACTED:secret]");
   assert.ok(finalResult.spans.some((s) => s.kind === "manual" && s.reason.includes("person_name")));
   for (const span of finalResult.spans) {
     assert.equal(finalResult.turns[0]?.text.slice(span.start, span.end), `[REDACTED:${span.kind}]`);
@@ -342,7 +346,7 @@ test("redactWithPii sends only rule-redacted text to the model, applies its find
 
   // Without a key the rules still run; the turn is reported as not reviewed by the model.
   const fallback = await redactWithPii([rawTurn], { apiKey: "" });
-  assert.equal(fallback.turns[0]?.text, "Alice Johnson shared key [REDACTED:secret]");
+  assert.equal(fallback.turns[0]?.text, "Alice Johnson shared the BuyMyChat key [REDACTED:secret]");
   assert.deepEqual(fallback.unreviewedTurnIds, ["t-pii"]);
   assert.match(fallback.reviewError ?? "", /OPENAI_API_KEY/);
 });

@@ -25,6 +25,8 @@ export type ContextualPiiOptions = {
   maxRetries?: number;
   retryBaseDelayMs?: number;
   fetchFn?: typeof fetch;
+  /** The creator's own project name. It is public, so the model is told so and it is never redacted. */
+  projectName?: string;
 };
 
 type CompiledManualRule = {
@@ -1140,6 +1142,11 @@ export async function redactWithPii(
   );
 
   const apiKey = options.apiKey ?? process.env.OPENAI_API_KEY;
+  const ownName = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const projectName = options.projectName ? ownName(options.projectName) : "";
+  const prompt = options.projectName
+    ? `${REVIEW_PROMPT}\n\nThis session is from the project "${options.projectName}". Its name is public: do not list it.`
+    : REVIEW_PROMPT;
   const fetchImpl = options.fetchFn ?? fetch;
   const maxRetries = options.maxRetries ?? 3;
   const retryBaseDelayMs = options.retryBaseDelayMs ?? 1000;
@@ -1164,7 +1171,7 @@ export async function redactWithPii(
             json_schema: { name: "redaction_review", strict: true, schema: REVIEW_SCHEMA },
           },
           messages: [
-            { role: "developer", content: REVIEW_PROMPT },
+            { role: "developer", content: prompt },
             { role: "user", content: JSON.stringify(batch) },
           ],
         }),
@@ -1214,7 +1221,8 @@ export async function redactWithPii(
         throw new Error("OPENAI_API_KEY is not set, so names were not checked and held tokens were redacted");
       }
       const result = await review(batch);
-      findings.push(...result.findings);
+      // The model sometimes still lists the project's own name; it is public, so drop those findings.
+      findings.push(...result.findings.filter((f) => !projectName || ownName(f.exactSubstring) !== projectName));
       // Only verdicts for tokens this batch showed count; any "secret" verdict wins over "not_secret".
       const shown = new Set(batch.flatMap((item) => [...item.text.matchAll(/⟦T(\d+) /g)].map((m) => Number(m[1]))));
       for (const { id, verdict } of result.tokens) {
