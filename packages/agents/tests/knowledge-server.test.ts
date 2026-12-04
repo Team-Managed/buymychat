@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   deterministicNodeId,
   openGraphDb,
+  upsertEdge,
   upsertNode,
 } from "@buymychat/vault";
 import { createKnowledgeAgentApp, startKnowledgeAgentServer } from "../server.ts";
@@ -98,6 +99,53 @@ test("GET /listings returns only ENS listings backed by approved features", asyn
     assert.equal(body[0]?.synthetic, false);
     assert.equal(typeof body[0]?.tokenEstimate, "number");
     assert.ok(Number(body[0]?.tokenEstimate) > 0);
+  } finally {
+    db.close();
+  }
+});
+
+test("GET /preview is free, titles-only, and limited to approved feature nodes", async () => {
+  const db = openGraphDb(":memory:");
+  const featureId = deterministicNodeId("feature", "Feature", "preview");
+  const approvedId = deterministicNodeId("decision", "Approved decision", featureId);
+  const proposedId = deterministicNodeId("decision", "Proposed secret", featureId);
+  upsertNode(db, {
+    id: featureId,
+    type: "feature",
+    title: "Feature",
+    body: "private feature body",
+    status: "approved",
+  });
+  upsertNode(db, {
+    id: approvedId,
+    type: "decision",
+    title: "Approved decision",
+    body: "private approved body",
+    status: "approved",
+  });
+  upsertNode(db, {
+    id: proposedId,
+    type: "decision",
+    title: "Proposed secret",
+    body: "must never be previewed",
+    status: "proposed",
+  });
+  upsertEdge(db, { src: approvedId, dst: featureId, type: "DECIDED_FOR" });
+  upsertEdge(db, { src: proposedId, dst: featureId, type: "DECIDED_FOR" });
+  try {
+    const app = createKnowledgeAgentApp({ db, ens: "kunal.buymychat.eth" });
+    const response = await app.request(`/preview/${featureId}`);
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as {
+      feature: { id: string; title: string; synthetic: boolean };
+      nodes: Array<{ id: string; type: string; title: string }>;
+      edges: unknown[];
+    };
+    assert.deepEqual(body.feature, { id: featureId, title: "Feature", synthetic: false });
+    assert.deepEqual(new Set(body.nodes.map((node) => node.id)), new Set([featureId, approvedId]));
+    assert.equal(JSON.stringify(body).includes("private feature body"), false);
+    assert.equal(JSON.stringify(body).includes("must never be previewed"), false);
+    assert.equal(body.edges.length, 1);
   } finally {
     db.close();
   }

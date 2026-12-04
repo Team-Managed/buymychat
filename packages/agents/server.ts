@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { serve, type ServerType } from "@hono/node-server";
 import { Hono } from "hono";
-import { exportFeaturePack, getNodeById, measurePackTokens, openGraphDb } from "@buymychat/vault";
+import { exportFeaturePack, getFeatureSubgraph, getNodeById, measurePackTokens, openGraphDb } from "@buymychat/vault";
 import { loadEnvDefaultsFromAncestors, readEnvSetting } from "./src/env.ts";
 import { DEFAULT_ENS_PARENT_NAME, listListings as readEnsListings, type EnsListingRecord } from "./src/ens.ts";
 
@@ -77,6 +77,21 @@ export function createKnowledgeAgentApp(config: KnowledgeAgentConfig = {}): Hono
       });
     }
     return c.json(listings);
+  });
+
+  app.get("/preview/:featureId", (c) => {
+    const featureId = c.req.param("featureId");
+    const feature = getNodeById(db, featureId);
+    if (!feature || feature.type !== "feature" || feature.status !== "approved") {
+      return c.json({ error: "Approved feature not found." }, 404);
+    }
+    const subgraph = getFeatureSubgraph(db, featureId, { status: "approved" });
+    const synthetic = feature.synthetic || subgraph.nodes.some((node) => node.synthetic);
+    return c.json({
+      feature: { id: feature.id, title: feature.title, synthetic },
+      nodes: subgraph.nodes.map(({ id, type, title }) => ({ id, type, title })),
+      edges: subgraph.edges,
+    });
   });
 
   return app;
