@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
-import { discoverProjectSessions } from "./discover.ts";
+import { discoverClaudeCodeSessions, discoverProjectSessions } from "./discover.ts";
 import { parseSessionWithMeta } from "./parse.ts";
 import {
   loadManualRedactions,
@@ -12,6 +12,7 @@ import {
 import type { RedactionKind, RedactionSpan, SessionMetadata, Turn } from "./types.ts";
 
 type CliOptions = {
+  source: SessionMetadata["source"];
   repoRoot: string;
   projectId?: string;
   conversationIds: string[];
@@ -30,6 +31,7 @@ type ProcessedSessionReport = {
 
 function parseCliArgs(argv: string[]): CliOptions {
   const opts: CliOptions = {
+    source: "claude-code",
     repoRoot: process.cwd(),
     conversationIds: [],
     files: [],
@@ -38,7 +40,13 @@ function parseCliArgs(argv: string[]): CliOptions {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "ingest-parse") continue;
-    if (arg === "--repo" && argv[i + 1]) {
+    if (arg === "--source" && argv[i + 1]) {
+      const source = argv[++i];
+      if (source !== "claude-code" && source !== "local-agent") {
+        throw new Error(`Unknown --source ${source}; use claude-code or local-agent`);
+      }
+      opts.source = source;
+    } else if (arg === "--repo" && argv[i + 1]) {
       opts.repoRoot = path.resolve(argv[++i]!);
     } else if (arg === "--project-id" && argv[i + 1]) {
       opts.projectId = argv[++i]!;
@@ -50,7 +58,7 @@ function parseCliArgs(argv: string[]): CliOptions {
       opts.outPath = argv[++i]!;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: vault ingest-parse [--repo <dir>] [--project-id <id>] [--conversation <id>] [--file <path>] [--out <data/out.json>]",
+        "Usage: vault ingest-parse [--source claude-code|local-agent] [--repo <dir>] [--project-id <id>] [--conversation <id>] [--file <path>] [--out <data/out.json>]",
       );
       process.exit(0);
     }
@@ -78,12 +86,18 @@ export async function runCli(argv: string[]): Promise<number> {
     }
   }
 
-  const discovery = await discoverProjectSessions({
-    repoRoot: opts.repoRoot,
-    ...(opts.projectId ? { projectId: opts.projectId } : {}),
+  const explicit = {
     ...(opts.conversationIds.length > 0 ? { conversationIds: opts.conversationIds } : {}),
     ...(opts.files.length > 0 ? { files: opts.files } : {}),
-  });
+  };
+  const discovery =
+    opts.source === "claude-code"
+      ? discoverClaudeCodeSessions({ repoRoot: opts.repoRoot, ...explicit })
+      : await discoverProjectSessions({
+          repoRoot: opts.repoRoot,
+          ...(opts.projectId ? { projectId: opts.projectId } : {}),
+          ...explicit,
+        });
 
   const manualRedactions = loadManualRedactions(path.join(opts.repoRoot, "data", "redactions.json"));
   const reports: ProcessedSessionReport[] = [];
@@ -103,7 +117,7 @@ export async function runCli(argv: string[]): Promise<number> {
       ...(session.rootConversationId ? { rootConversationId: session.rootConversationId } : {}),
       repoRoot: opts.repoRoot,
       synthetic: false,
-      source: "local-agent",
+      source: opts.source,
     });
 
     const redacted = await redactWithPii(parsed.turns, {
