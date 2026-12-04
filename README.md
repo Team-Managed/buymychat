@@ -10,7 +10,7 @@ Built for [ETHGlobal Agentic Markets](https://ethglobal.com/events/agenticmarket
 
 ## What we sell
 
-Only this project's own build chats, starting with the conversation that planned it. Where the demo needs more (a third creator, the Review Panel personas), we use dummy chats, and every one of them is marked **synthetic** in its ENS records and in the UI. No personal or company chats are listed.
+BuyMyChat is an open market: any creator can sell sessions from projects they own. Each project is an ENS name that teammates can publish into under their own names, and each is paid for their own work. This week our own listings are only this project's build chats, starting with the conversation that planned it. Where the demo needs more (a third creator, the Review Panel personas), we use dummy chats, and every one of them is marked **synthetic** in its ENS records and in the UI. No personal or company chats are listed.
 
 ## How it works
 
@@ -18,22 +18,30 @@ Only this project's own build chats, starting with the conversation that planned
 flowchart LR
   subgraph S["Creator laptop"]
     T["Claude Code transcripts"] --> V["Vault: parse, redact, extract"]
-    V --> G[("Graph, SQLite")]
+    V --> G[("Working graph, SQLite")]
     G --> R{"Creator approves"}
-    R --> N["Knowledge agent /ask /pack"]
+    R --> P["vault publish, signed"]
   end
-  N -. "listing records" .-> E["ENS subnames"]
-  B["Buyer agent + BuyMyChat MCP"] -- "question, x402 payment" --> K["Broker agent"]
+  subgraph C["Vercel: one Next.js app"]
+    M["/api/model: gpt-6-luna"]
+    A["Knowledge routes /api/l/name"]
+    K["Broker /api/broker"]
+  end
+  V -. "rule-redacted text, not stored" .-> M
+  P -- "POST /api/publish: approved nodes, edges, quotes" --> D[("Neon Postgres")]
+  D --> A
+  P -. "listing and fork records" .-> E["ENS subnames"]
+  B["Buyer agent + BuyMyChat MCP"] -- "question, x402 payment" --> K
   K -- "find listings" --> E
-  K -- "buy slices, x402" --> N
+  K -- "buy slices, x402" --> A
   K -- "earn and spend entries" --> L[("HCS ledger topic")]
-  N -- "30% royalty, same transfer" --> U["Upstream creator"]
-  N -. "fork parent link" .-> P[("HCS lineage topic")]
+  A -- "fork sales: 30% upstream via split contract" --> U["Upstream creator"]
+  P -. "fork parent link" .-> H[("HCS lineage topic")]
 ```
 
-- **Vault** reads Claude Code transcripts, strips account IDs, paths and secrets, and extracts features, decisions, dead ends and fixes into a graph. Every node keeps a link to the message it came from. Nothing is listed until the creator approves it.
-- **Knowledge agent** (one per creator) answers questions from its own approved graph and sells feature packs behind x402. Raw transcripts never leave the creator's machine.
-- **Broker agent** takes a buyer's question, buys only the slices it needs from knowledge agents, and returns one cited answer. It has its own Hedera account and books every earning and spend to an HCS topic.
+- **Vault** reads Claude Code transcripts, strips account IDs, paths and secrets, and extracts features, decisions, dead ends and fixes into a graph. Every node keeps a link to the message it came from. Nothing is listed until the creator approves it, and `vault publish` sends only approved content, signed with the creator's key. Model calls for redaction and extraction go through our API (BMC-47), so creators don't need their own API key.
+- **Knowledge agent** (one identity per creator: an ENS name and a payout account) answers questions and sells feature packs behind x402 from the hosted API, which reads published content from Neon. A listing stays buyable when the creator's laptop is off. Raw transcripts never leave the creator's machine.
+- **Broker agent** takes a buyer's question, buys only the slices it needs from knowledge agents, and returns one cited answer. It has its own Hedera account and books every earning and spend to an HCS topic. It runs in the same hosted app.
 - **ENS**: each creator is a subname of `buymychat.eth` and each feature is a subname under that, with its endpoint, price and payout account in text records.
 - **Buyer MCP**: one command gives any agent `search`, `ask`, `buy_pack` and `run_panel`, with a spend cap.
 
@@ -41,10 +49,10 @@ flowchart LR
 
 | Path | What's in it |
 | --- | --- |
-| `packages/vault` | Transcript parser, redaction, graph extraction |
-| `packages/agents` | Knowledge agent, broker agent, x402, HCS ledgers |
+| `packages/vault` | Transcript parser, redaction, graph extraction, `vault publish` |
+| `packages/agents` | Knowledge agent, broker agent, x402, HCS ledgers, the server-only Neon store, hosted model calls |
 | `packages/mcp` | Buyer MCP server |
-| `apps/web` | Graph explorer, market page, ledger view (Next.js, added Friday) |
+| `apps/web` | Next.js on Vercel: market, listing and agent pages, and the public API under `/api` |
 | `docs/PLAN.md` | Design, prize strategy and risks |
 
 ## Getting started

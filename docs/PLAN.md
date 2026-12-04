@@ -14,7 +14,9 @@ Two references cover half each. Kernal by Andes turns conversations into a revie
 
 ## What we sell
 
-Only this project's own build chats, plus dummy chats marked **synthetic** where the demo needs them. No personal or company chats.
+BuyMyChat is an open market. Any creator can sell sessions from projects they own, as listings under their own ENS name. A **project** is an ENS name too (by default `<package>.<owner>`, for example `buymychat.kunal.buymychat.eth`), so it's unique across the market. Teammates listed in its `eth.buymychat.members` record publish into it under their own names, and each is paid for their own work. One project holds many sessions from many creators and tools.
+
+This week our own listings are only this project's build chats, plus dummy chats marked **synthetic** where the demo needs them. No personal or company chats.
 
 | Tier | Buyer gets | Price range |
 | --- | --- | --- |
@@ -35,6 +37,8 @@ Only this project's own build chats, plus dummy chats marked **synthetic** where
 
 The broker is the agent we submit for Hedera's Most Profitable Agent prize. Its on-chain input is the slices it buys. Paying for inference on Hedera is unverified, so inference stays an off-chain cost line in the ledger.
 
+Selling is hosted, so each listing's payout account comes from its ENS records. A fork's payout account is planned to be a split contract on Hedera EVM that passes 30% upstream, with a platform royalty account as the fallback (BMC-30).
+
 ## The graph
 
 | Node | Holds | Key edges |
@@ -49,6 +53,22 @@ The broker is the agent we submit for Hedera's Most Profitable Agent prize. Its 
 | Pack | A sellable bundle | `DERIVED_FROM` Pack |
 
 Storage is SQLite with `nodes`, `edges` and `provenance` tables, plus FTS5 for search. Every node points back to its session and message. Nodes start as proposed, and only the creator can approve them.
+
+That SQLite graph is the creator's working copy. `vault publish <featureId>` sends one feature's approved nodes, the edges between them and their short quotes to the cloud store, signed with the creator's EVM key. The cloud store is Neon Postgres behind our API on Vercel, with Postgres full-text search. Buyers are served from there, so a listing stays buyable when its creator's laptop is off (BMC-47, BMC-48).
+
+### Where data lives
+
+| Place | What it holds | Who writes it |
+| --- | --- | --- |
+| Creator laptop | Transcripts, the working graph (`data/graph.sqlite`), redaction rules and keep list, the creator's keys | The vault, locally |
+| Cloud store (Neon) | Published features: approved nodes, edges between approved nodes, their redacted quotes | Only `POST /api/publish`, with a signature from a key that holds the creator's ENS subtree rights |
+| Our API (Vercel) | No request text is stored from model calls, only token counts per creator. Redaction and extraction pass rule-redacted text to the model and return the result | Server only. The OpenAI key and the database URL live in Vercel env |
+| ENS (Sepolia) | Listings, prices, payout account, API URL | The creator |
+| HCS | Earn and spend ledger, fork lineage | The broker (ledger) and the forking creator (lineage) |
+
+### How it runs
+
+One Next.js app on Vercel serves the pages and the public API under `/api`: publish, model calls, knowledge routes and the broker. The CLI, the buyer MCP, other teams' agents and the browser all call that API. Only our server touches the database and holds the keys (OpenAI, broker). The product makes no Anthropic API calls.
 
 ### Redaction
 
@@ -65,6 +85,7 @@ Storage is SQLite with `nodes`, `edges` and `provenance` tables, plus FTS5 for s
 buymychat.eth                          parent, Sepolia (mainnet if available)
 ├── broker.buymychat.eth               broker agent · ERC-8004 / HCS-14 identity · MCP endpoint
 ├── kunal.buymychat.eth                knowledge agent · payout account (ENSIP-31) · accounts (ENSIP-28)
+│   ├── buymychat.kunal.buymychat.eth  project · eth.buymychat.members lists teammates who may publish into it
 │   ├── <feature>.kunal.buymychat.eth  listing · summary, price, /ask URL, tags (ENSIP-26)
 │   └── x402-hedera.kunal.buymychat.eth
 ├── teammate.buymychat.eth
@@ -73,7 +94,7 @@ buymychat.eth                          parent, Sepolia (mainnet if available)
 └── reviewer.buymychat.eth             Review Panel persona, synthetic
 ```
 
-Enhanced Access Control lets each knowledge agent edit only its own records. ENSIP-25 links each name to its ERC-8004 registry entry.
+Enhanced Access Control lets each creator's key edit only its own records. ENSIP-25 links each name to its ERC-8004 registry entry.
 
 ## Prizes
 
@@ -92,7 +113,7 @@ Outside revenue is the hard part. Our first listing is "x402 on Hedera with Bloc
 
 ## Web app
 
-What judges see: a landing page (`/`), the market (`/market`), a page for every listing and agent name (`/l/<name>`, `/a/<name>`), a fork tree (`/l/<name>/lineage`), and buying from the browser. A local-only creator studio (`/studio`) covers picking sessions, reviewing redactions, approving and publishing. Everything is built from one shared UI kit. The route map and data sources are in the Linear Agent context doc, section 7.12.
+What judges see: a landing page (`/`), the market (`/market`), a page for every listing and agent name (`/l/<name>`, `/a/<name>`), a fork tree (`/l/<name>/lineage`), and buying from the browser. A local-only creator studio (`/studio`) covers picking sessions, reviewing redactions, approving and publishing. Everything is built from one shared UI kit. One Next.js app on Vercel serves these pages and the public API under `/api`, which the CLI, the buyer MCP, the broker and other teams' agents all call. Deployed pages read titles through the shared free functions, never node bodies. The route map and data sources are in the Linear Agent context doc, sections 7.4 and 7.12.
 
 ## ETHGlobal rules we build around
 
@@ -105,7 +126,7 @@ What judges see: a landing page (`/`), the market (`/market`), a page for every 
 ## Not building this week
 
 - Claude.ai, ChatGPT and Cursor importers. Only the parser changes per source.
-- A graph database. SQLite plus FTS5 is enough.
+- A graph database. SQLite with FTS5 on the laptop and Postgres full-text search in the cloud are enough.
 - Encryption, TEEs, refunds, disputes.
 - Bulk data sales to model labs.
 - An interview pipeline for real expert personas.
@@ -114,8 +135,10 @@ What judges see: a landing page (`/`), the market (`/market`), a page for every 
 
 | Risk | Mitigation |
 | --- | --- |
-| For real users, most sessions are employer or client code | This week we list only our own chats. Later: opt in per repo, deny by default, ownership check, redaction |
+| Creators publish sessions they don't own (employer or client code) | Publishing is opt-in per feature, needs approval and redaction, and is signed with the creator's ENS key, which is their statement that they have the right to sell. This week we list only our own chats. Later: per-repo opt-in, deny by default, ownership checks |
 | Transcripts contain secrets | Scanner plus human review. Nothing is published automatically |
+| Node bodies leak from the cloud copy | Bodies come only from paid handlers after x402 verification. The store module is server-only, the database URL lives only in Vercel env, and a test checks every free route |
+| Our hosted model calls get abused | Only signed requests from creators with ENS rights, a daily token cap per creator, and the server holds the prompts, so the routes can't be used as a general OpenAI proxy |
 | Selling chat logs to labs for training may conflict with model providers' terms | Lead with agents using the knowledge directly. Lab sales only after legal review |
 | No outside buyers by Sunday | First listing is useful to other teams now. Recruit Saturday morning |
 | The agent's inference can't be paid on Hedera | The broker's on-chain input is the slices it buys |
