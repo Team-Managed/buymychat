@@ -14,6 +14,7 @@ import {
   buildDeployUserRegistryCalldata,
   buildListingRecordsPreview,
   buildRecordsBatchCalls,
+  buildSeedTreePlan,
   createEnsReadCache,
   decodeEnsip31PaymentPreference,
   deriveDeterministicSalt,
@@ -293,4 +294,94 @@ test("buildListingRecordsPreview, listingInputFromFeatureNode, mergeListingsInde
     data: batchCalls[0]!,
   });
   assert.equal(firstCall.functionName, "setText");
+});
+
+test("buildSeedTreePlan builds broker, tyra, kunal, minal, and reviewer agents, unwraps JSON titles, and refuses missing prices", () => {
+  const plan = buildSeedTreePlan({
+    parentName: "buymychat.eth",
+    brokerUrl: "https://broker.buymychat.example",
+    brokerHederaAccountId: "0.0.11702582",
+    kunalUrl: "https://kunal.buymychat.example",
+    kunalHederaAccountId: "0.0.11712677",
+    tyraUrl: "https://tyra.buymychat.example",
+    minalUrl: "https://minal.buymychat.example",
+    reviewerUrl: "https://reviewer.buymychat.example",
+    mcpEndpoint: "https://mcp.buymychat.example/mcp",
+    listings: [
+      {
+        id: "a5be3ce3ecb5",
+        type: "feature",
+        title: '{ "feature": "BMC 10 thread testing and stitcher use cases" }',
+        body: "",
+        status: "approved",
+        synthetic: false,
+        data: {},
+      },
+    ],
+    listingOverrides: {
+      priceUsd: "0.01",
+      packPriceUsd: "0.25",
+      tags: ["stitcher", "testing"],
+    },
+  });
+
+  assert.equal(plan.parentName, "buymychat.eth");
+  assert.deepEqual(
+    plan.agents.map((a) => a.ens),
+    [
+      "broker.buymychat.eth",
+      "tyra.buymychat.eth",
+      "kunal.buymychat.eth",
+      "minal.buymychat.eth",
+      "reviewer.buymychat.eth",
+    ],
+  );
+
+  const byEns = new Map(plan.agents.map((a) => [a.ens, a]));
+  assert.equal(byEns.get("broker.buymychat.eth")?.texts[ENS_TEXT_KEYS.synthetic], "false");
+  assert.equal(byEns.get("broker.buymychat.eth")?.texts[ENS_TEXT_KEYS.hederaAccount], "0.0.11702582");
+  assert.equal(byEns.get("broker.buymychat.eth")?.texts[ENS_TEXT_KEYS.mcpEndpoint], "https://mcp.buymychat.example/mcp");
+  assert.ok(byEns.get("broker.buymychat.eth")?.datas["payment-preference"]);
+
+  assert.equal(byEns.get("kunal.buymychat.eth")?.dedicatedResolver, true);
+  assert.equal(byEns.get("kunal.buymychat.eth")?.createSubregistry, true);
+  assert.equal(byEns.get("tyra.buymychat.eth")?.dedicatedResolver, true);
+  assert.equal(byEns.get("tyra.buymychat.eth")?.createSubregistry, true);
+  assert.equal(byEns.get("tyra.buymychat.eth")?.texts[ENS_TEXT_KEYS.synthetic], "false");
+  assert.equal(byEns.get("minal.buymychat.eth")?.dedicatedResolver, true);
+  assert.equal(byEns.get("minal.buymychat.eth")?.createSubregistry, true);
+  assert.equal(byEns.get("minal.buymychat.eth")?.texts[ENS_TEXT_KEYS.synthetic], "false");
+  assert.equal(byEns.get("reviewer.buymychat.eth")?.texts[ENS_TEXT_KEYS.synthetic], "true");
+
+  assert.equal(plan.listings.length, 1);
+  assert.equal(
+    plan.listings[0]!.ens,
+    "bmc-10-thread-testing-and-stitcher-use-cases.kunal.buymychat.eth",
+  );
+  assert.equal(plan.listings[0]!.texts[ENS_TEXT_KEYS.feature], "a5be3ce3ecb5");
+  assert.equal(plan.listings[0]!.texts[ENS_TEXT_KEYS.price], "0.01");
+  assert.equal(plan.listings[0]!.texts[ENS_TEXT_KEYS.packPrice], "0.25");
+  assert.equal(
+    plan.listings[0]!.texts[ENS_TEXT_KEYS.description],
+    "BMC 10 thread testing and stitcher use cases",
+  );
+
+  assert.throws(
+    () =>
+      buildSeedTreePlan({
+        parentName: "buymychat.eth",
+        listings: [
+          {
+            id: "a5be3ce3ecb5",
+            type: "feature",
+            title: "No price feature",
+            body: "Missing explicit price",
+            status: "approved",
+            synthetic: false,
+            data: {},
+          },
+        ],
+      }),
+    /priceUsd is required/i,
+  );
 });
