@@ -17,7 +17,7 @@ export type DiscoveredSession = {
 };
 
 export type DiscoveryResult = {
-  source: "conversation-service" | "allowlist" | "explicit";
+  source: "claude-code" | "conversation-service" | "allowlist" | "explicit";
   sessions: DiscoveredSession[];
   skipped: Array<{ id: string; reason: string }>;
 };
@@ -56,6 +56,58 @@ type RawConversation = {
     updateTime?: unknown;
   };
 };
+
+/** Claude Code files sessions under ~/.claude/projects/<repo path, every non-alphanumeric character as "-">. */
+export function claudeCodeProjectDir(repoRoot: string = process.cwd()): string {
+  const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
+  return path.join(configDir, "projects", path.resolve(repoRoot).replace(/[^A-Za-z0-9]/g, "-"));
+}
+
+/**
+ * Lists this repo's Claude Code sessions. Claude Code keeps one folder per repo, so that folder is the
+ * project boundary: explicit ids or files outside it are skipped, never read.
+ */
+export function discoverClaudeCodeSessions(
+  options: { repoRoot?: string; projectDir?: string; conversationIds?: string[]; files?: string[] } = {},
+): DiscoveryResult {
+  const projectDir = path.resolve(options.projectDir ?? claudeCodeProjectDir(options.repoRoot));
+  if (!fs.existsSync(projectDir)) {
+    throw new Error(
+      `No Claude Code sessions for this repo at ${projectDir}. Start Claude Code from the repo root.`,
+    );
+  }
+  const requested = [
+    ...(options.conversationIds ?? []).map((id) => path.join(projectDir, `${id}.jsonl`)),
+    ...(options.files ?? []).map((file) => path.resolve(file)),
+  ];
+  const explicit = requested.length > 0;
+  const files = explicit
+    ? requested
+    : fs
+        .readdirSync(projectDir)
+        .filter((name) => name.endsWith(".jsonl"))
+        .sort()
+        .map((name) => path.join(projectDir, name));
+
+  const sessions: DiscoveredSession[] = [];
+  const skipped: Array<{ id: string; reason: string }> = [];
+  for (const file of files) {
+    const sessionId = path.basename(file, ".jsonl");
+    if (path.dirname(file) !== projectDir || !file.endsWith(".jsonl")) {
+      skipped.push({ id: sessionId, reason: "Not a session file in this repo's Claude Code folder" });
+    } else if (!fs.existsSync(file)) {
+      skipped.push({ id: sessionId, reason: "Transcript file not found" });
+    } else {
+      sessions.push({
+        sessionId,
+        sessionHash: hashSessionId(sessionId),
+        projectId: path.basename(projectDir),
+        transcriptPath: file,
+      });
+    }
+  }
+  return { source: explicit ? "explicit" : "claude-code", sessions, skipped };
+}
 
 export function defaultAppDataDir(): string {
   return process.env.ANTIGRAVITY_APP_DATA_DIR || path.join(os.homedir(), ".gemini", "antigravity");
