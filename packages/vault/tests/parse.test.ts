@@ -182,11 +182,11 @@ test("parseSession derives conversation ID from session transcript path", (t) =>
     "utf8",
   );
 
-  const turns = parseSession(filePath);
+  const turns = parseSession(filePath, { source: "local-agent" });
   assert.equal(turns.length, 1);
   assert.equal(turns[0]?.sessionHash, hashSessionId(convId));
 
-  const parsed = parseSessionWithMeta(filePath);
+  const parsed = parseSessionWithMeta(filePath, { source: "local-agent" });
   assert.equal(parsed.meta.sessionId, convId);
   assert.equal(parsed.meta.source, "local-agent");
   assert.equal(parsed.meta.synthetic, false);

@@ -103,6 +103,7 @@ export async function runCli(argv: string[]): Promise<number> {
       ...(session.rootConversationId ? { rootConversationId: session.rootConversationId } : {}),
       repoRoot: opts.repoRoot,
       synthetic: false,
+      source: "local-agent",
     });
 
     const redacted = await redactWithPii(parsed.turns, {
