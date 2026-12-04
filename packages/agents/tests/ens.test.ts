@@ -10,11 +10,18 @@ import {
   REGISTRY_ROLES,
   RESOLVER_ROLES,
   SEPOLIA_ENS_CONTRACTS,
+  SUBTREE_REGISTRY_DELEGATION_ROLES,
+  buildAddressSetterPayload,
+  buildDataSetterPayload,
+  buildDelegateResolverCalls,
   buildDeployPermissionedResolverCalldata,
   buildDeployUserRegistryCalldata,
   buildListingRecordsPreview,
   buildRecordsBatchCalls,
   buildSeedTreePlan,
+  buildTextSetterPayload,
+  computeResolverCoinTypeResource,
+  computeResolverKeyResource,
   createEnsReadCache,
   decodeEnsip31PaymentPreference,
   deriveDeterministicSalt,
@@ -384,4 +391,84 @@ test("buildSeedTreePlan builds broker, tyra, kunal, minal, and reviewer agents, 
       }),
     /priceUsd is required/i,
   );
+});
+
+test("EAC delegation helpers encode least-privilege resolver setters, resources, and subtree registry roles", () => {
+  const delegate = "0x1234567890123456789012345678901234567890" as const;
+
+  assert.equal(
+    (SUBTREE_REGISTRY_DELEGATION_ROLES & REGISTRY_ROLES.ROLE_REGISTRAR) !== 0n,
+    true,
+  );
+  assert.equal(
+    (SUBTREE_REGISTRY_DELEGATION_ROLES & REGISTRY_ROLES.ROLE_RENEW) !== 0n,
+    true,
+  );
+  assert.equal(
+    (SUBTREE_REGISTRY_DELEGATION_ROLES & REGISTRY_ROLES.ROLE_SET_RESOLVER) !== 0n,
+    true,
+  );
+  assert.equal(
+    (SUBTREE_REGISTRY_DELEGATION_ROLES & REGISTRY_ROLES.ROLE_CAN_TRANSFER_ADMIN) === 0n,
+    true,
+  );
+  assert.equal(
+    (SUBTREE_REGISTRY_DELEGATION_ROLES & REGISTRY_ROLES.ROLE_SET_PARENT) === 0n,
+    true,
+  );
+
+  const priceResource = computeResolverKeyResource(ENS_TEXT_KEYS.price);
+  const ethCoinResource = computeResolverCoinTypeResource(60n);
+  assert.ok(priceResource > 0n);
+  assert.ok(ethCoinResource > 0n);
+  assert.notEqual(priceResource, ethCoinResource);
+
+  const textSetter = buildTextSetterPayload(ENS_TEXT_KEYS.price);
+  const decodedTextSetter = decodeFunctionData({
+    abi: parseAbi(["function setText(bytes name, string key, string value)"]),
+    data: textSetter,
+  });
+  assert.equal(decodedTextSetter.functionName, "setText");
+  assert.equal(decodedTextSetter.args[1], ENS_TEXT_KEYS.price);
+
+  const dataSetter = buildDataSetterPayload("payment-preference");
+  const decodedDataSetter = decodeFunctionData({
+    abi: parseAbi(["function setData(bytes name, string key, bytes value)"]),
+    data: dataSetter,
+  });
+  assert.equal(decodedDataSetter.functionName, "setData");
+  assert.equal(decodedDataSetter.args[1], "payment-preference");
+
+  const addrSetter = buildAddressSetterPayload(60n);
+  const decodedAddrSetter = decodeFunctionData({
+    abi: parseAbi(["function setAddress(bytes name, uint256 coinType, bytes addressBytes)"]),
+    data: addrSetter,
+  });
+  assert.equal(decodedAddrSetter.functionName, "setAddress");
+  assert.equal(decodedAddrSetter.args[1], 60n);
+
+  const calls = buildDelegateResolverCalls(delegate, {
+    textKeys: [ENS_TEXT_KEYS.price, ENS_TEXT_KEYS.url, ENS_TEXT_KEYS.price],
+    dataKeys: ["payment-preference"],
+    coinTypes: [60n],
+  });
+  assert.equal(calls.length, 4);
+  const firstGrant = decodeFunctionData({
+    abi: parseAbi(["function grantSetterRoles(bytes setter, address account) returns (bool)"]),
+    data: calls[0]!,
+  });
+  assert.equal(firstGrant.functionName, "grantSetterRoles");
+  assert.equal(firstGrant.args[1], delegate);
+
+  const rootCalls = buildDelegateResolverCalls(delegate, { mode: "root" });
+  assert.equal(rootCalls.length, 1);
+  const rootGrant = decodeFunctionData({
+    abi: parseAbi(["function grantRootRoles(uint256 roleBitmap, address account) returns (bool)"]),
+    data: rootCalls[0]!,
+  });
+  assert.equal(rootGrant.functionName, "grantRootRoles");
+  assert.equal(rootGrant.args[1], delegate);
+  assert.equal((rootGrant.args[0] & RESOLVER_ROLES.ROLE_SET_TEXT) !== 0n, true);
+  assert.equal((rootGrant.args[0] & RESOLVER_ROLES.ROLE_SET_DATA) !== 0n, true);
+  assert.equal((rootGrant.args[0] & RESOLVER_ROLES.ROLE_SET_TEXT_ADMIN) === 0n, true);
 });

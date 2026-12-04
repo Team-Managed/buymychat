@@ -152,6 +152,8 @@ const REGISTRY_WRITE_ABI = parseAbi([
   "function setParent(address parent, string label)",
   "function grantRoles(uint256 anyId, uint256 roleBitmap, address account) returns (bool)",
   "function grantRootRoles(uint256 roleBitmap, address account) returns (bool)",
+  "function revokeRoles(uint256 anyId, uint256 roleBitmap, address account) returns (bool)",
+  "function revokeRootRoles(uint256 roleBitmap, address account) returns (bool)",
 ]);
 
 const VERIFIABLE_FACTORY_ABI = parseAbi([
@@ -167,6 +169,8 @@ const PERMISSIONED_RESOLVER_ABI = parseAbi([
   "function multicall(bytes[] calls) returns (bytes[])",
   "function grantSetterRoles(bytes setter, address account) returns (bool)",
   "function grantRootRoles(uint256 roleBitmap, address account) returns (bool)",
+  "function revokeRoles(uint256 resource, uint256 roleBitmap, address account) returns (bool)",
+  "function revokeRootRoles(uint256 roleBitmap, address account) returns (bool)",
   "function hasRoles(uint256 resource, uint256 roleBitmap, address account) view returns (bool)",
   "function hasRootRoles(uint256 roleBitmap, address account) view returns (bool)",
 ]);
@@ -2556,5 +2560,617 @@ export async function seedBuymychatEnsTree(
     agents: agentOutcomes,
     listings: listingOutcomes,
     txHashes,
+  };
+}
+
+export const SUBTREE_REGISTRY_DELEGATION_ROLES =
+  REGISTRY_ROLES.ROLE_REGISTRAR |
+  REGISTRY_ROLES.ROLE_RENEW |
+  REGISTRY_ROLES.ROLE_SET_RESOLVER |
+  REGISTRY_ROLES.ROLE_UNREGISTER;
+
+export const DEFAULT_DELEGATED_RESOLVER_ROOT_ROLES =
+  RESOLVER_ROLES.ROLE_SET_ADDRESS |
+  RESOLVER_ROLES.ROLE_SET_TEXT |
+  RESOLVER_ROLES.ROLE_SET_DATA;
+
+export const DEFAULT_DELEGATED_DATA_KEYS: readonly string[] = [
+  "payment-preference",
+  formatEnsip28AccountKey(HEDERA_TESTNET_EVM_CHAIN_ID, 0),
+];
+
+export type BuildDelegateResolverCallsOptions = {
+  mode?: "scoped" | "root";
+  rootRoleBitmap?: bigint;
+  textKeys?: readonly string[];
+  dataKeys?: readonly string[];
+  coinTypes?: readonly bigint[];
+};
+
+export type DelegateSubtreeAccessOptions = EnsWriteOptions &
+  BuildDelegateResolverCallsOptions & {
+    parentName?: string;
+    includeSubregistry?: boolean;
+    registryRoleBitmap?: bigint;
+  };
+
+export type DelegateSubtreeAccessResult = {
+  agentName: string;
+  delegatee: Address;
+  resolver: Address;
+  subregistry: Address | null;
+  mode: "scoped" | "root";
+  resolverTxHash: Hex | null;
+  subregistryTxHash: Hex | null;
+  txHashes: Hex[];
+};
+
+export type RevokeSubtreeAccessResult = {
+  agentName: string;
+  delegatee: Address;
+  resolver: Address;
+  subregistry: Address | null;
+  resolverTxHash: Hex | null;
+  subregistryTxHash: Hex | null;
+  txHashes: Hex[];
+};
+
+export type SubtreePermissionsReport = {
+  agentName: string;
+  account: Address;
+  resolver: Address | null;
+  subregistry: Address | null;
+  hasRootResolverAccess: boolean;
+  textPermissions: Record<string, boolean>;
+  dataPermissions: Record<string, boolean>;
+  addressPermission: boolean;
+  subregistryRolesGranted: boolean | null;
+};
+
+export function computeResolverKeyResource(key: string): bigint {
+  if (!key.trim()) {
+    throw new Error("ENS resolver key must not be empty.");
+  }
+  return BigInt(keccak256(toBytes(key)));
+}
+
+export function computeResolverCoinTypeResource(coinType: bigint = ETH_COIN_TYPE): bigint {
+  if (coinType < 0n) {
+    throw new Error(`Coin type must be non-negative, got ${coinType}`);
+  }
+  const encoded = `0x${coinType.toString(16).padStart(64, "0")}` as Hex;
+  return BigInt(keccak256(hexToBytes(encoded)));
+}
+
+export function buildTextSetterPayload(key: string): Hex {
+  if (!key.trim()) {
+    throw new Error("ENS text key must not be empty.");
+  }
+  return encodeFunctionData({
+    abi: PERMISSIONED_RESOLVER_ABI,
+    functionName: "setText",
+    args: ["0x00", key, ""],
+  });
+}
+
+export function buildDataSetterPayload(key: string): Hex {
+  if (!key.trim()) {
+    throw new Error("ENS data key must not be empty.");
+  }
+  return encodeFunctionData({
+    abi: PERMISSIONED_RESOLVER_ABI,
+    functionName: "setData",
+    args: ["0x00", key, "0x"],
+  });
+}
+
+export function buildAddressSetterPayload(coinType: bigint = ETH_COIN_TYPE): Hex {
+  if (coinType < 0n) {
+    throw new Error(`Coin type must be non-negative, got ${coinType}`);
+  }
+  return encodeFunctionData({
+    abi: PERMISSIONED_RESOLVER_ABI,
+    functionName: "setAddress",
+    args: ["0x00", coinType, zeroAddress],
+  });
+}
+
+function dedupeStringsPreserveOrder(items: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of items) {
+    if (!item.trim() || seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+  }
+  return out;
+}
+
+function dedupeCoinTypesPreserveOrder(items: readonly bigint[]): bigint[] {
+  const seen = new Set<bigint>();
+  const out: bigint[] = [];
+  for (const item of items) {
+    if (seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+  }
+  return out;
+}
+
+export function buildDelegateResolverCalls(
+  delegatee: Address,
+  options: BuildDelegateResolverCallsOptions = {},
+): Hex[] {
+  const account = getAddress(delegatee);
+  if (options.mode === "root") {
+    return [
+      encodeFunctionData({
+        abi: PERMISSIONED_RESOLVER_ABI,
+        functionName: "grantRootRoles",
+        args: [options.rootRoleBitmap ?? DEFAULT_DELEGATED_RESOLVER_ROOT_ROLES, account],
+      }),
+    ];
+  }
+
+  const textKeys = dedupeStringsPreserveOrder(options.textKeys ?? STANDARD_READ_KEYS);
+  const dataKeys = dedupeStringsPreserveOrder(options.dataKeys ?? DEFAULT_DELEGATED_DATA_KEYS);
+  const coinTypes = dedupeCoinTypesPreserveOrder(options.coinTypes ?? [ETH_COIN_TYPE]);
+
+  const calls: Hex[] = [];
+  for (const key of textKeys) {
+    calls.push(
+      encodeFunctionData({
+        abi: PERMISSIONED_RESOLVER_ABI,
+        functionName: "grantSetterRoles",
+        args: [buildTextSetterPayload(key), account],
+      }),
+    );
+  }
+  for (const key of dataKeys) {
+    calls.push(
+      encodeFunctionData({
+        abi: PERMISSIONED_RESOLVER_ABI,
+        functionName: "grantSetterRoles",
+        args: [buildDataSetterPayload(key), account],
+      }),
+    );
+  }
+  for (const coinType of coinTypes) {
+    calls.push(
+      encodeFunctionData({
+        abi: PERMISSIONED_RESOLVER_ABI,
+        functionName: "grantSetterRoles",
+        args: [buildAddressSetterPayload(coinType), account],
+      }),
+    );
+  }
+  return calls;
+}
+
+async function resolveIsolatedAgentTargets(
+  publicClient: PublicClient<Transport, Chain>,
+  agentName: string,
+  rootParentName?: string,
+): Promise<{
+  normalizedAgent: string;
+  rootName: string;
+  resolver: Address;
+  subregistry: Address | null;
+}> {
+  const normalizedAgent = normalizeEnsName(agentName);
+  const rootName = normalizeEnsName(
+    cleanText(rootParentName) ??
+      cleanText(process.env.ENS_PARENT_NAME) ??
+      DEFAULT_ENS_PARENT_NAME,
+  );
+  if (normalizedAgent === rootName) {
+    throw new Error(
+      `Refusing subtree delegation on root domain "${rootName}"; target an agent subname instead.`,
+    );
+  }
+
+  const [agentResolver, rootResolver, agentSubregistry, rootSubregistry] = await Promise.all([
+    readResolverAddress(normalizedAgent, { client: publicClient }),
+    readResolverAddress(rootName, { client: publicClient }),
+    resolveSubregistryAddress(normalizedAgent, { client: publicClient }),
+    resolveSubregistryAddress(rootName, { client: publicClient }),
+  ]);
+
+  if (!agentResolver) {
+    throw new Error(`Agent "${normalizedAgent}" has no resolver deployed.`);
+  }
+  if (rootResolver && agentResolver.toLowerCase() === rootResolver.toLowerCase()) {
+    throw new Error(
+      `Refusing EAC delegation: "${normalizedAgent}" shares resolver ${agentResolver} with "${rootName}". Deploy a dedicated PermissionedResolver first.`,
+    );
+  }
+  if (
+    agentSubregistry &&
+    rootSubregistry &&
+    agentSubregistry.toLowerCase() === rootSubregistry.toLowerCase()
+  ) {
+    throw new Error(
+      `Refusing EAC delegation: "${normalizedAgent}" shares UserRegistry ${agentSubregistry} with "${rootName}".`,
+    );
+  }
+
+  return {
+    normalizedAgent,
+    rootName,
+    resolver: agentResolver,
+    subregistry: agentSubregistry,
+  };
+}
+
+export async function delegateSubtreeAccess(
+  agentName: string,
+  delegatee: Address,
+  options: DelegateSubtreeAccessOptions = {},
+): Promise<DelegateSubtreeAccessResult> {
+  const account = getAddress(delegatee);
+  const publicClient = createEnsPublicClient(options);
+  const walletClient = createEnsWalletClient(options);
+  const { normalizedAgent, resolver, subregistry } = await resolveIsolatedAgentTargets(
+    publicClient,
+    agentName,
+    options.parentName,
+  );
+
+  const mode = options.mode ?? "scoped";
+  const txHashes: Hex[] = [];
+  let resolverTxHash: Hex | null = null;
+
+  if (mode === "root") {
+    const roleBitmap = options.rootRoleBitmap ?? DEFAULT_DELEGATED_RESOLVER_ROOT_ROLES;
+    const alreadyRoot = await publicClient.readContract({
+      address: resolver,
+      abi: PERMISSIONED_RESOLVER_ABI,
+      functionName: "hasRootRoles",
+      args: [roleBitmap, account],
+    });
+    if (!alreadyRoot) {
+      const calls = buildDelegateResolverCalls(account, {
+        mode: "root",
+        rootRoleBitmap: roleBitmap,
+      });
+      resolverTxHash = await sendAndConfirm(publicClient, walletClient, {
+        address: resolver,
+        abi: PERMISSIONED_RESOLVER_ABI,
+        functionName: "multicall",
+        args: [calls],
+      });
+      txHashes.push(resolverTxHash);
+    }
+  } else {
+    const textKeys = dedupeStringsPreserveOrder(options.textKeys ?? STANDARD_READ_KEYS);
+    const dataKeys = dedupeStringsPreserveOrder(options.dataKeys ?? DEFAULT_DELEGATED_DATA_KEYS);
+    const coinTypes = dedupeCoinTypesPreserveOrder(options.coinTypes ?? [ETH_COIN_TYPE]);
+
+    const [textChecks, dataChecks, coinChecks] = await Promise.all([
+      Promise.all(
+        textKeys.map(async (key) => ({
+          key,
+          granted: await publicClient.readContract({
+            address: resolver,
+            abi: PERMISSIONED_RESOLVER_ABI,
+            functionName: "hasRoles",
+            args: [computeResolverKeyResource(key), RESOLVER_ROLES.ROLE_SET_TEXT, account],
+          }),
+        })),
+      ),
+      Promise.all(
+        dataKeys.map(async (key) => ({
+          key,
+          granted: await publicClient.readContract({
+            address: resolver,
+            abi: PERMISSIONED_RESOLVER_ABI,
+            functionName: "hasRoles",
+            args: [computeResolverKeyResource(key), RESOLVER_ROLES.ROLE_SET_DATA, account],
+          }),
+        })),
+      ),
+      Promise.all(
+        coinTypes.map(async (coinType) => ({
+          coinType,
+          granted: await publicClient.readContract({
+            address: resolver,
+            abi: PERMISSIONED_RESOLVER_ABI,
+            functionName: "hasRoles",
+            args: [
+              computeResolverCoinTypeResource(coinType),
+              RESOLVER_ROLES.ROLE_SET_ADDRESS,
+              account,
+            ],
+          }),
+        })),
+      ),
+    ]);
+
+    const calls = buildDelegateResolverCalls(account, {
+      mode: "scoped",
+      textKeys: textChecks.filter((c) => !c.granted).map((c) => c.key),
+      dataKeys: dataChecks.filter((c) => !c.granted).map((c) => c.key),
+      coinTypes: coinChecks.filter((c) => !c.granted).map((c) => c.coinType),
+    });
+
+    if (calls.length > 0) {
+      resolverTxHash = await sendAndConfirm(publicClient, walletClient, {
+        address: resolver,
+        abi: PERMISSIONED_RESOLVER_ABI,
+        functionName: "multicall",
+        args: [calls],
+      });
+      txHashes.push(resolverTxHash);
+    }
+  }
+
+  let subregistryTxHash: Hex | null = null;
+  if (options.includeSubregistry !== false && subregistry) {
+    const registryRoles = options.registryRoleBitmap ?? SUBTREE_REGISTRY_DELEGATION_ROLES;
+    const alreadyRegistry = await publicClient.readContract({
+      address: subregistry,
+      abi: REGISTRY_READ_ABI,
+      functionName: "hasRootRoles",
+      args: [registryRoles, account],
+    });
+    if (!alreadyRegistry) {
+      subregistryTxHash = await sendAndConfirm(publicClient, walletClient, {
+        address: subregistry,
+        abi: REGISTRY_WRITE_ABI,
+        functionName: "grantRootRoles",
+        args: [registryRoles, account],
+      });
+      txHashes.push(subregistryTxHash);
+    }
+  }
+
+  return {
+    agentName: normalizedAgent,
+    delegatee: account,
+    resolver,
+    subregistry,
+    mode,
+    resolverTxHash,
+    subregistryTxHash,
+    txHashes,
+  };
+}
+
+export async function revokeSubtreeAccess(
+  agentName: string,
+  delegatee: Address,
+  options: DelegateSubtreeAccessOptions = {},
+): Promise<RevokeSubtreeAccessResult> {
+  const account = getAddress(delegatee);
+  const publicClient = createEnsPublicClient(options);
+  const walletClient = createEnsWalletClient(options);
+  const { normalizedAgent, resolver, subregistry } = await resolveIsolatedAgentTargets(
+    publicClient,
+    agentName,
+    options.parentName,
+  );
+
+  const txHashes: Hex[] = [];
+  const calls: Hex[] = [];
+
+  if (options.mode === "root") {
+    const roleBitmap = options.rootRoleBitmap ?? DEFAULT_DELEGATED_RESOLVER_ROOT_ROLES;
+    const held = await publicClient.readContract({
+      address: resolver,
+      abi: PERMISSIONED_RESOLVER_ABI,
+      functionName: "hasRootRoles",
+      args: [roleBitmap, account],
+    });
+    if (held) {
+      calls.push(
+        encodeFunctionData({
+          abi: PERMISSIONED_RESOLVER_ABI,
+          functionName: "revokeRootRoles",
+          args: [roleBitmap, account],
+        }),
+      );
+    }
+  } else {
+    const textKeys = dedupeStringsPreserveOrder(options.textKeys ?? STANDARD_READ_KEYS);
+    const dataKeys = dedupeStringsPreserveOrder(options.dataKeys ?? DEFAULT_DELEGATED_DATA_KEYS);
+    const coinTypes = dedupeCoinTypesPreserveOrder(options.coinTypes ?? [ETH_COIN_TYPE]);
+
+    for (const key of textKeys) {
+      const resource = computeResolverKeyResource(key);
+      const held = await publicClient.readContract({
+        address: resolver,
+        abi: PERMISSIONED_RESOLVER_ABI,
+        functionName: "hasRoles",
+        args: [resource, RESOLVER_ROLES.ROLE_SET_TEXT, account],
+      });
+      if (held) {
+        calls.push(
+          encodeFunctionData({
+            abi: PERMISSIONED_RESOLVER_ABI,
+            functionName: "revokeRoles",
+            args: [resource, RESOLVER_ROLES.ROLE_SET_TEXT, account],
+          }),
+        );
+      }
+    }
+
+    for (const key of dataKeys) {
+      const resource = computeResolverKeyResource(key);
+      const held = await publicClient.readContract({
+        address: resolver,
+        abi: PERMISSIONED_RESOLVER_ABI,
+        functionName: "hasRoles",
+        args: [resource, RESOLVER_ROLES.ROLE_SET_DATA, account],
+      });
+      if (held) {
+        calls.push(
+          encodeFunctionData({
+            abi: PERMISSIONED_RESOLVER_ABI,
+            functionName: "revokeRoles",
+            args: [resource, RESOLVER_ROLES.ROLE_SET_DATA, account],
+          }),
+        );
+      }
+    }
+
+    for (const coinType of coinTypes) {
+      const resource = computeResolverCoinTypeResource(coinType);
+      const held = await publicClient.readContract({
+        address: resolver,
+        abi: PERMISSIONED_RESOLVER_ABI,
+        functionName: "hasRoles",
+        args: [resource, RESOLVER_ROLES.ROLE_SET_ADDRESS, account],
+      });
+      if (held) {
+        calls.push(
+          encodeFunctionData({
+            abi: PERMISSIONED_RESOLVER_ABI,
+            functionName: "revokeRoles",
+            args: [resource, RESOLVER_ROLES.ROLE_SET_ADDRESS, account],
+          }),
+        );
+      }
+    }
+  }
+
+  let resolverTxHash: Hex | null = null;
+  if (calls.length > 0) {
+    resolverTxHash = await sendAndConfirm(publicClient, walletClient, {
+      address: resolver,
+      abi: PERMISSIONED_RESOLVER_ABI,
+      functionName: "multicall",
+      args: [calls],
+    });
+    txHashes.push(resolverTxHash);
+  }
+
+  let subregistryTxHash: Hex | null = null;
+  if (options.includeSubregistry !== false && subregistry) {
+    const registryRoles = options.registryRoleBitmap ?? SUBTREE_REGISTRY_DELEGATION_ROLES;
+    const held = await publicClient.readContract({
+      address: subregistry,
+      abi: REGISTRY_READ_ABI,
+      functionName: "hasRootRoles",
+      args: [registryRoles, account],
+    });
+    if (held) {
+      subregistryTxHash = await sendAndConfirm(publicClient, walletClient, {
+        address: subregistry,
+        abi: REGISTRY_WRITE_ABI,
+        functionName: "revokeRootRoles",
+        args: [registryRoles, account],
+      });
+      txHashes.push(subregistryTxHash);
+    }
+  }
+
+  return {
+    agentName: normalizedAgent,
+    delegatee: account,
+    resolver,
+    subregistry,
+    resolverTxHash,
+    subregistryTxHash,
+    txHashes,
+  };
+}
+
+export async function verifySubtreePermissions(
+  agentName: string,
+  account: Address,
+  options: EnsClientOptions & BuildDelegateResolverCallsOptions & { registryRoleBitmap?: bigint } = {},
+): Promise<SubtreePermissionsReport> {
+  const normalizedAgent = normalizeEnsName(agentName);
+  const target = getAddress(account);
+  const client = createEnsPublicClient(options);
+
+  const [resolver, subregistry] = await Promise.all([
+    readResolverAddress(normalizedAgent, { client }),
+    resolveSubregistryAddress(normalizedAgent, { client }),
+  ]);
+
+  const textKeys = dedupeStringsPreserveOrder(options.textKeys ?? STANDARD_READ_KEYS);
+  const dataKeys = dedupeStringsPreserveOrder(options.dataKeys ?? DEFAULT_DELEGATED_DATA_KEYS);
+  const textPermissions: Record<string, boolean> = {};
+  const dataPermissions: Record<string, boolean> = {};
+
+  if (!resolver) {
+    for (const k of textKeys) textPermissions[k] = false;
+    for (const k of dataKeys) dataPermissions[k] = false;
+    return {
+      agentName: normalizedAgent,
+      account: target,
+      resolver: null,
+      subregistry,
+      hasRootResolverAccess: false,
+      textPermissions,
+      dataPermissions,
+      addressPermission: false,
+      subregistryRolesGranted: subregistry ? false : null,
+    };
+  }
+
+  const rootRoleBitmap = options.rootRoleBitmap ?? DEFAULT_DELEGATED_RESOLVER_ROOT_ROLES;
+  const registryRoles = options.registryRoleBitmap ?? SUBTREE_REGISTRY_DELEGATION_ROLES;
+
+  const [hasRootResolverAccess, textResults, dataResults, addressPermission, subregistryRolesGranted] =
+    await Promise.all([
+      client.readContract({
+        address: resolver,
+        abi: PERMISSIONED_RESOLVER_ABI,
+        functionName: "hasRootRoles",
+        args: [rootRoleBitmap, target],
+      }),
+      Promise.all(
+        textKeys.map(async (key) => [
+          key,
+          await client.readContract({
+            address: resolver,
+            abi: PERMISSIONED_RESOLVER_ABI,
+            functionName: "hasRoles",
+            args: [computeResolverKeyResource(key), RESOLVER_ROLES.ROLE_SET_TEXT, target],
+          }),
+        ] as const),
+      ),
+      Promise.all(
+        dataKeys.map(async (key) => [
+          key,
+          await client.readContract({
+            address: resolver,
+            abi: PERMISSIONED_RESOLVER_ABI,
+            functionName: "hasRoles",
+            args: [computeResolverKeyResource(key), RESOLVER_ROLES.ROLE_SET_DATA, target],
+          }),
+        ] as const),
+      ),
+      client.readContract({
+        address: resolver,
+        abi: PERMISSIONED_RESOLVER_ABI,
+        functionName: "hasRoles",
+        args: [computeResolverCoinTypeResource(ETH_COIN_TYPE), RESOLVER_ROLES.ROLE_SET_ADDRESS, target],
+      }),
+      subregistry
+        ? client.readContract({
+            address: subregistry,
+            abi: REGISTRY_READ_ABI,
+            functionName: "hasRootRoles",
+            args: [registryRoles, target],
+          })
+        : Promise.resolve(null),
+    ]);
+
+  for (const [k, ok] of textResults) textPermissions[k] = ok;
+  for (const [k, ok] of dataResults) dataPermissions[k] = ok;
+
+  return {
+    agentName: normalizedAgent,
+    account: target,
+    resolver,
+    subregistry,
+    hasRootResolverAccess,
+    textPermissions,
+    dataPermissions,
+    addressPermission,
+    subregistryRolesGranted,
   };
 }
