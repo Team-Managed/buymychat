@@ -44,9 +44,11 @@ Specs, prompts and planning artifacts belong in the repo (`docs/specs/`, BMC-45)
 
 | Path | What's in it |
 | --- | --- |
-| `packages/vault` | Transcript parser, redaction, graph extraction (SQLite in `data/`, gitignored) |
-| `packages/agents` | Knowledge agent, broker, x402, Hedera, HCS ledgers, ENS helpers |
+| `packages/vault` | Transcript parser, redaction, graph extraction, `vault publish` (working graph in `data/graph.sqlite`, gitignored) |
+| `packages/agents` | Knowledge agent, broker, x402, Hedera, HCS ledgers, ENS helpers, the server-only Neon store (`import "server-only"`), hosted model calls |
 | `packages/mcp` | Buyer MCP server |
-| `apps/web` | Next.js: local graph explorer and the deployed market (added in BMC-17) |
+| `apps/web` | Next.js on Vercel: pages and the public API under `/api`; local graph explorer and studio |
+
+The published copy of each listing lives in Neon Postgres, and only `POST /api/publish` writes it. No database credentials or OpenAI key ever go on a creator's laptop.
 
 Requires Node 22 or later and pnpm. Run `pnpm install`, copy `.env.example` to `.env`, and fill it in locally. Each package adds its own `tsconfig.json` (extending `../../tsconfig.base.json`) and its `typecheck` and `test` scripts. Tests use `node:test`.
