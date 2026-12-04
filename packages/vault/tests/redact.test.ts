@@ -15,6 +15,13 @@ import {
 import { hashSessionId } from "../src/parse.ts";
 import type { Turn } from "../src/types.ts";
 
+// An OpenAI Chat Completions reply carrying a JSON-schema answer.
+function chatReply(answer: unknown, finishReason = "stop"): string {
+  return JSON.stringify({
+    choices: [{ finish_reason: finishReason, message: { content: JSON.stringify(answer), refusal: null } }],
+  });
+}
+
 function makeTurn(overrides: Partial<Turn>): Turn {
   return {
     id: "abcd1234abcd1234:step-0",
@@ -302,22 +309,9 @@ test("redactContextualPii sends only already-redacted turns to LLM endpoint and 
       receivedPayload = Buffer.concat(chunks).toString("utf8");
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
-        JSON.stringify({
-          stop_reason: "end_turn",
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                findings: [
-                  {
-                    turnId: "t-pii",
-                    exactSubstring: "Alice Johnson",
-                    category: "person_name",
-                    reason: "individual name",
-                  },
-                ],
-              }),
-            },
+        chatReply({
+          findings: [
+            { turnId: "t-pii", exactSubstring: "Alice Johnson", category: "person_name", reason: "individual name" },
           ],
         }),
       );
@@ -335,8 +329,8 @@ test("redactContextualPii sends only already-redacted turns to LLM endpoint and 
   });
   const baseResult = redact([rawTurn]);
   const finalResult = await redactContextualPii(baseResult, {
-    apiKey: "test-anthropic-key",
-    apiUrl: `http://127.0.0.1:${addr.port}/v1/messages`,
+    apiKey: "test-openai-key",
+    apiUrl: `http://127.0.0.1:${addr.port}/v1/chat/completions`,
   });
 
   assert.equal(receivedPayload.includes("neverSendRawKey1234"), false);
@@ -348,12 +342,12 @@ test("redactContextualPii sends only already-redacted turns to LLM endpoint and 
 
   await assert.rejects(
     () => redactContextualPii(baseResult, { apiKey: "" }),
-    /ANTHROPIC_API_KEY/i,
+    /OPENAI_API_KEY/i,
   );
 
   const combined = await redactWithPii([rawTurn], {
-    apiKey: "test-anthropic-key",
-    apiUrl: `http://127.0.0.1:${addr.port}/v1/messages`,
+    apiKey: "test-openai-key",
+    apiUrl: `http://127.0.0.1:${addr.port}/v1/chat/completions`,
   });
   assert.equal(combined.turns[0]?.text, "[REDACTED:manual] shared key [REDACTED:secret]");
 });
@@ -382,10 +376,7 @@ test("redactContextualPii retries transient HTTP 503 responses and succeeds", as
     }
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(
-      JSON.stringify({
-        stop_reason: "end_turn",
-        content: [{ type: "text", text: JSON.stringify({ findings: [] }) }],
-      }),
+      chatReply({ findings: [] }),
     );
   });
 
@@ -395,8 +386,8 @@ test("redactContextualPii retries transient HTTP 503 responses and succeeds", as
   assert.ok(addr && typeof addr === "object");
 
   const res = await redactWithPii([makeTurn({ id: "t-retry", text: "Safe technical text" })], {
-    apiKey: "test-anthropic-key",
-    apiUrl: `http://127.0.0.1:${addr.port}/v1/messages`,
+    apiKey: "test-openai-key",
+    apiUrl: `http://127.0.0.1:${addr.port}/v1/chat/completions`,
     retryBaseDelayMs: 5,
   });
 
@@ -434,37 +425,37 @@ test("redact removes SEPOLIA_RPC_URL, PEM private keys, AWS AKIA keys, credentia
   assert.deepEqual(scanForLeaks(turns), []);
 });
 
-test("redactContextualPii sizes batches, splits a batch on max_tokens, covers tool inputs, and fails closed", async (t) => {
-  const bodies: Array<{ max_tokens: number; output_config?: unknown; items: Array<{ turnId: string; text: string }> }> = [];
+test("redactContextualPii sizes batches, splits a batch when the reply is cut off, covers tool inputs, and fails closed", async (t) => {
+  const bodies: Array<{ max_completion_tokens: number; response_format?: unknown; items: Array<{ turnId: string; text: string }> }> = [];
   let replyWith = "split-first";
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
     req.on("end", () => {
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      const items = JSON.parse(body.messages[0].content) as Array<{ turnId: string; text: string }>;
-      bodies.push({ max_tokens: body.max_tokens, output_config: body.output_config, items });
+      const items = JSON.parse(body.messages.at(-1).content) as Array<{ turnId: string; text: string }>;
+      bodies.push({ max_completion_tokens: body.max_completion_tokens, response_format: body.response_format, items });
       res.writeHead(200, { "Content-Type": "application/json" });
       if (replyWith === "refusal") {
-        res.end(JSON.stringify({ stop_reason: "refusal", content: [] }));
+        res.end(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: null, refusal: "No." } }] }));
         return;
       }
       if (replyWith === "split-first" && items.length > 1) {
         replyWith = "ok";
-        res.end(JSON.stringify({ stop_reason: "max_tokens", content: [{ type: "text", text: '{"findings":[{"tu' }] }));
+        res.end(JSON.stringify({ choices: [{ finish_reason: "length", message: { content: '{"findings":[{"tu' } }] }));
         return;
       }
       const findings = items
         .filter((item) => item.text.includes("Alice Johnson"))
         .map((item) => ({ turnId: item.turnId, exactSubstring: "Alice Johnson", category: "person_name", reason: "name" }));
-      res.end(JSON.stringify({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ findings }) }] }));
+      res.end(chatReply({ findings }));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   t.after(() => server.close());
   const addr = server.address();
   assert.ok(addr && typeof addr === "object");
-  const apiOptions = { apiKey: "test-anthropic-key", apiUrl: `http://127.0.0.1:${addr.port}/v1/messages` };
+  const apiOptions = { apiKey: "test-openai-key", apiUrl: `http://127.0.0.1:${addr.port}/v1/chat/completions` };
 
   const turns = [
     makeTurn({ id: "t-text", text: "Pairing with Alice Johnson today" }),
@@ -486,14 +477,14 @@ test("redactContextualPii sizes batches, splits a batch on max_tokens, covers to
   assert.ok(result.turns[2]?.text.endsWith("[REDACTED:manual]"));
   assert.ok(result.spans.some((s) => s.turnId === "t-tool" && s.reason.startsWith("toolInput.command:")));
 
-  // The 90k-char turn is chunked, no request is over the batch size, and the first batch was split after max_tokens.
+  // The 90k-char turn is chunked, no request is over the batch size, and the first batch was split after a cut-off reply.
   assert.ok(bodies.every((b) => b.items.every((item) => item.text.length <= 20_000)));
   assert.ok(bodies.every((b) => b.items.reduce((n, item) => n + item.text.length, 0) <= 60_000));
   assert.equal(bodies[0]!.items.length, bodies[1]!.items.length + bodies[2]!.items.length);
-  assert.ok(bodies.every((b) => b.max_tokens === 16_000 && b.output_config !== undefined));
+  assert.ok(bodies.every((b) => b.max_completion_tokens === 16_000 && b.response_format !== undefined));
 
   replyWith = "refusal";
-  await assert.rejects(() => redactWithPii([turns[0]!], apiOptions), /incomplete reply \(stop_reason: refusal\)/);
+  await assert.rejects(() => redactWithPii([turns[0]!], apiOptions), /incomplete reply \(refusal\)/);
 });
 
 test("redactSession redacts the title and summary and drops raw session ids and paths", async (t) => {
@@ -501,12 +492,12 @@ test("redactSession redacts the title and summary and drops raw session ids and 
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
     req.on("end", () => {
-      const items = JSON.parse(JSON.parse(Buffer.concat(chunks).toString("utf8")).messages[0].content) as Array<{ turnId: string; text: string }>;
+      const items = JSON.parse(JSON.parse(Buffer.concat(chunks).toString("utf8")).messages.at(-1).content) as Array<{ turnId: string; text: string }>;
       const findings = items
         .filter((item) => item.text.includes("Alice Johnson"))
         .map((item) => ({ turnId: item.turnId, exactSubstring: "Alice Johnson", category: "person_name", reason: "name" }));
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ findings }) }] }));
+      res.end(chatReply({ findings }));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
@@ -530,7 +521,7 @@ test("redactSession redacts the title and summary and drops raw session ids and 
       },
       turns: [makeTurn({ id: "u1", sessionHash, text: "Hello" })],
     },
-    { apiKey: "test-anthropic-key", apiUrl: `http://127.0.0.1:${addr.port}/v1/messages` },
+    { apiKey: "test-openai-key", apiUrl: `http://127.0.0.1:${addr.port}/v1/chat/completions` },
   );
 
   assert.deepEqual(result.meta, {

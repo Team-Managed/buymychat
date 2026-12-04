@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { ANTHROPIC_API_URL, EXTRACTION_MODEL } from "./constants.ts";
+import { EXTRACTION_MODEL, OPENAI_CHAT_URL } from "./constants.ts";
 import { hashSessionId } from "./parse.ts";
 import type {
   ManualRedactionRule,
@@ -1050,16 +1050,16 @@ async function fetchWithRetry(
 }
 
 /**
- * Post-redaction contextual PII pass using Claude Haiku.
+ * Post-redaction contextual PII pass using a small OpenAI model (EXTRACTION_MODEL, or OPENAI_MODEL).
  * Always operates strictly on already secret-stripped turns so raw secrets never leave the machine.
  */
 export async function redactContextualPii(
   baseResult: RedactionResult,
   options: ContextualPiiOptions = {},
 ): Promise<RedactionResult> {
-  const apiKey = options.apiKey ?? process.env.ANTHROPIC_API_KEY;
+  const apiKey = options.apiKey ?? process.env.OPENAI_API_KEY;
   if (!apiKey) {
-    throw new Error("ANTHROPIC_API_KEY is required for contextual PII redaction.");
+    throw new Error("OPENAI_API_KEY is required for contextual PII redaction.");
   }
 
   const batches = buildPiiBatches(baseResult.turns);
@@ -1074,20 +1074,26 @@ export async function redactContextualPii(
   const findPii = async (batch: PiiItem[]): Promise<PiiFinding[]> => {
     const response = await fetchWithRetry(
       fetchImpl,
-      options.apiUrl ?? ANTHROPIC_API_URL,
+      options.apiUrl ?? OPENAI_CHAT_URL,
       {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-api-key": apiKey,
-          "anthropic-version": "2023-06-01",
+          Authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify({
-          model: options.model ?? EXTRACTION_MODEL,
-          max_tokens: PII_MAX_TOKENS,
-          system: PII_SYSTEM_PROMPT,
-          output_config: { format: { type: "json_schema", schema: PII_OUTPUT_SCHEMA } },
-          messages: [{ role: "user", content: JSON.stringify(batch) }],
+          model: options.model ?? process.env.OPENAI_MODEL ?? EXTRACTION_MODEL,
+          // Spotting names is a light task; low effort keeps the model's thinking tokens (billed as output) small.
+          reasoning_effort: "low",
+          max_completion_tokens: PII_MAX_TOKENS,
+          response_format: {
+            type: "json_schema",
+            json_schema: { name: "pii_findings", strict: true, schema: PII_OUTPUT_SCHEMA },
+          },
+          messages: [
+            { role: "developer", content: PII_SYSTEM_PROMPT },
+            { role: "user", content: JSON.stringify(batch) },
+          ],
         }),
       },
       maxRetries,
@@ -1108,20 +1114,21 @@ export async function redactContextualPii(
     }
 
     const payload = (await response.json()) as {
-      stop_reason?: string;
-      content?: Array<{ type?: string; text?: string }>;
+      choices?: Array<{ finish_reason?: string; message?: { content?: string | null; refusal?: string | null } }>;
     };
-    if (payload.stop_reason === "max_tokens" && batch.length > 1) {
+    const choice = payload.choices?.[0];
+    if (choice?.finish_reason === "length" && batch.length > 1) {
       // Too many findings for one reply: split the batch and ask again.
       const half = Math.ceil(batch.length / 2);
       return [...(await findPii(batch.slice(0, half))), ...(await findPii(batch.slice(half)))];
     }
-    const textBlock = payload.content?.find((b) => b.type === "text" && typeof b.text === "string")?.text;
-    if (payload.stop_reason !== "end_turn" || textBlock === undefined) {
+    const content = choice?.message?.content;
+    if (choice?.finish_reason !== "stop" || typeof content !== "string" || choice.message?.refusal) {
       // Fail closed: a cut-off or refused reply could leave names in the output.
-      throw new Error(`Contextual PII pass got an incomplete reply (stop_reason: ${payload.stop_reason})`);
+      const why = choice?.message?.refusal ? "refusal" : `finish_reason: ${choice?.finish_reason}`;
+      throw new Error(`Contextual PII pass got an incomplete reply (${why})`);
     }
-    return parsePiiFindings(textBlock);
+    return parsePiiFindings(content);
   };
 
   const allFindings: PiiFinding[] = [];
