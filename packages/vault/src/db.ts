@@ -24,7 +24,6 @@ export type UpsertNodeInput = {
   synthetic?: boolean;
   data?: Record<string, unknown>;
   createdAt?: string;
-  preserveStatus?: boolean;
 };
 
 export type ListNodesFilter = {
@@ -289,7 +288,6 @@ export function getNodeById(db: DatabaseSync, id: string): GraphNode | undefined
 
 export function upsertNode(db: DatabaseSync, input: UpsertNodeInput): GraphNode {
   const existing = getNodeById(db, input.id);
-  const preserveStatus = input.preserveStatus ?? true;
 
   if (!existing) {
     const status = input.status ?? "proposed";
@@ -324,7 +322,12 @@ export function upsertNode(db: DatabaseSync, input: UpsertNodeInput): GraphNode 
     };
   }
 
-  const nextStatus = preserveStatus ? existing.status : (input.status ?? existing.status);
+  // Once the creator approves or rejects a node, ingest never changes it: the machine proposes, the
+  // creator decides. Status changes only through setNodeStatus().
+  if (existing.status !== "proposed") {
+    return existing;
+  }
+
   const nextBody = mergeBodies(existing.body, input.body ?? "");
   const nextSynthetic = existing.synthetic || Boolean(input.synthetic);
   const nextData = mergeDataRecords(existing.data, input.data ?? {});
@@ -332,12 +335,11 @@ export function upsertNode(db: DatabaseSync, input: UpsertNodeInput): GraphNode 
 
   db.prepare(
     `UPDATE nodes
-     SET title = ?, body = ?, status = ?, synthetic = ?, data = ?
+     SET title = ?, body = ?, synthetic = ?, data = ?
      WHERE id = ?`,
   ).run(
     nextTitle,
     nextBody,
-    nextStatus,
     nextSynthetic ? 1 : 0,
     JSON.stringify(nextData),
     existing.id,
@@ -347,7 +349,6 @@ export function upsertNode(db: DatabaseSync, input: UpsertNodeInput): GraphNode 
     ...existing,
     title: nextTitle,
     body: nextBody,
-    status: nextStatus,
     synthetic: nextSynthetic,
     data: nextData,
   };

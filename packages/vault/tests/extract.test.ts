@@ -147,6 +147,7 @@ test("ingestSessionToDb chunks, asks for the extraction schema, dedupes, persist
   const session = makeSession();
   const requests: Array<{ model?: string; schemaName?: string }> = [];
   let callIndex = 0;
+  let round = 1; // the second ingest words the decision differently and cites another message
 
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -167,8 +168,11 @@ test("ingestSessionToDb chunks, asks for the extraction schema, dedupes, persist
                   title: "Use node:sqlite",
                   chosen: "node:sqlite DatabaseSync",
                   rejected: "better-sqlite3",
-                  why: "No C++ build toolchain needed on Windows",
-                  messageIds: ["sess1234abcd5678:step-1"],
+                  why:
+                    round === 1
+                      ? "No C++ build toolchain needed on Windows"
+                      : "Unreviewed wording: the client said Acme pays for it",
+                  messageIds: [round === 1 ? "sess1234abcd5678:step-1" : "sess1234abcd5678:step-0"],
                   quote: "switched to node:sqlite",
                 },
               ],
@@ -268,8 +272,9 @@ test("ingestSessionToDb chunks, asks for the extraction schema, dedupes, persist
   const edges = listEdges(db);
   assert.equal(edges.length, 5);
 
-  // Approve decision, re-run ingest: count stays 6, approved status preserved
+  // Approve decision, re-run ingest: count stays 6, and the approved node keeps its exact text and sources
   assert.equal(setNodeStatus(db, decision.id, "approved"), true);
+  round = 2;
 
   await ingestSessionToDb(db, session, {
     apiKey: "test-openai-key",
@@ -281,6 +286,10 @@ test("ingestSessionToDb chunks, asks for the extraction schema, dedupes, persist
   const approvedSearch = searchNodes(db, "Windows toolchain WAL", { status: "approved" });
   assert.equal(approvedSearch.length, 1);
   assert.equal(approvedSearch[0]?.id, decision.id);
+  const reloaded = listNodes(db, { type: "decision" })[0]!;
+  assert.equal(reloaded.body, decision.body);
+  assert.equal(reloaded.body.includes("Acme"), false);
+  assert.equal(getProvenanceForNode(db, decision.id).length, 2);
 });
 
 test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs token usage", async (t) => {

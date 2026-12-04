@@ -729,8 +729,15 @@ export async function ingestSessionToDb(
       edgesWritten++;
     }
 
+    // Approved or rejected nodes stay exactly as the creator saw them, quotes included.
+    const frozen = new Set(
+      [storedSession, ...storedNodes].filter((node) => node.status !== "proposed").map((node) => node.id),
+    );
     let provenanceWritten = 0;
     for (const row of extraction.provenance) {
+      if (frozen.has(row.nodeId)) {
+        continue;
+      }
       upsertProvenance(db, row);
       provenanceWritten++;
     }

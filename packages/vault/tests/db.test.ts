@@ -60,7 +60,7 @@ test("openGraphDb runs schema migration once and enforces foreign keys", () => {
   }
 });
 
-test("upsertNode uses deterministic IDs, merges evidence, and preserves creator approval status", () => {
+test("upsertNode uses deterministic IDs, merges evidence while proposed, and never changes approved nodes", () => {
   const db = openGraphDb(":memory:");
   try {
     const id1 = deterministicNodeId("decision", "  Use `node:sqlite` + FTS5  ", "feat-1");
@@ -78,23 +78,31 @@ test("upsertNode uses deterministic IDs, merges evidence, and preserves creator 
     });
     assert.equal(created.status, "proposed");
 
-    assert.equal(setNodeStatus(db, id1, "approved"), true);
-
-    const updated = upsertNode(db, {
+    // While proposed, new evidence merges in.
+    const merged = upsertNode(db, {
       id: id1,
       type: "decision",
       title: "Use node:sqlite + FTS5",
       body: "Why: ships zero extra native bindings.",
       data: { messageIds: ["m1", "m2"] },
     });
+    assert.match(merged.body, /Chosen: node:sqlite built-in/);
+    assert.match(merged.body, /Why: ships zero extra native bindings/);
+    assert.deepEqual(merged.data.messageIds, ["m1", "m2"]);
 
-    assert.equal(updated.status, "approved");
-    assert.match(updated.body, /Chosen: node:sqlite built-in/);
-    assert.match(updated.body, /Why: ships zero extra native bindings/);
-    assert.deepEqual(updated.data.messageIds, ["m1", "m2"]);
-
-    const loaded = getNodeById(db, id1);
-    assert.equal(loaded?.status, "approved");
+    // Once approved, ingest can't change it: the creator approved exactly this text.
+    assert.equal(setNodeStatus(db, id1, "approved"), true);
+    const afterApproval = upsertNode(db, {
+      id: id1,
+      type: "decision",
+      title: "Use node:sqlite + FTS5",
+      body: "Unreviewed: the client said Acme pays for it.",
+      data: { messageIds: ["m3"] },
+    });
+    assert.equal(afterApproval.status, "approved");
+    assert.equal(afterApproval.body, merged.body);
+    assert.deepEqual(afterApproval.data.messageIds, ["m1", "m2"]);
+    assert.deepEqual(getNodeById(db, id1), afterApproval);
   } finally {
     db.close();
   }
