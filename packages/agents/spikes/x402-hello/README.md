@@ -1,6 +1,8 @@
 # x402 on Hedera Testnet with Blocky402 (`BMC-11`)
 
-Minimal runnable spike proving an end-to-end x402 HTTP payment on Hedera testnet through Blocky402.
+Client utilities and recorded verification for the BMC-11 x402 payment proof on Hedera testnet through Blocky402.
+
+The BMC-14 knowledge agent is the only HTTP server, implemented at `packages/agents/server.ts`. It exposes `/health`, `/listings`, `/preview`, `/ask`, and `/pack`; use `pnpm --filter @buymychat/agents start:knowledge` to run it. This folder keeps only the x402 buyer client and the original settlement notes.
 
 ## Verified Configuration
 
@@ -8,7 +10,7 @@ Minimal runnable spike proving an end-to-end x402 HTTP payment on Hedera testnet
 | --- | --- |
 | Facilitator URL (`X402_FACILITATOR_URL`) | `https://api.testnet.blocky402.com` |
 | Network identifier (CAIP-2) | `hedera:testnet` |
-| Live-settled asset | HBAR (`"0.0.0"`, `8` decimals / tinybars; default route charge `100000` tinybars = `0.001` HBAR) |
+| Live-settled asset | HBAR (`"0.0.0"`, `8` decimals / tinybars; the original smoke test charged `100000` tinybars = `0.001` HBAR; knowledge agent prices come from ENS USD records and a cached HBAR/USD quote) |
 | Default `@x402/hedera` testnet asset | USDC (`"0.0.429274"`, `6` decimals; requires buyer & recipient HTS association + testnet USDC) |
 | Hedera network fee payer | Blocky402 facilitator (`0.0.7162784`), not the buyer (`payer`) |
 | Supported transfer methods | `["cryptoTransfer", "transferExecutor"]` (client `ExactHederaScheme` uses `cryptoTransfer`) |
@@ -27,20 +29,32 @@ Minimal runnable spike proving an end-to-end x402 HTTP payment on Hedera testnet
 
 ## How to Run
 
-Fill `.env` from `.env.example` with `CREATOR_ACCOUNT_ID`, `BUYER_ACCOUNT_ID`, `BUYER_PRIVATE_KEY`, and `X402_FACILITATOR_URL=https://api.testnet.blocky402.com`.
+Fill `.env` from `.env.example` with `CREATOR_ACCOUNT_ID`, `BUYER_ACCOUNT_ID`, `BUYER_PRIVATE_KEY`, `KNOWLEDGE_AGENT_ENS`, and `X402_FACILITATOR_URL=https://api.testnet.blocky402.com`.
 
-Single command (starts an ephemeral server on `127.0.0.1:0`, pays `/paid`, prints settlement + HashScan URL, and closes):
-
-```powershell
-pnpm --filter @buymychat/agents exec node spikes/x402-hello/client.ts --self
-```
-
-Two-terminal mode (to inspect the initial `402` response separately):
+Start the knowledge agent in one terminal:
 
 ```powershell
-pnpm --filter @buymychat/agents exec node spikes/x402-hello/server.ts
-pnpm --filter @buymychat/agents exec node spikes/x402-hello/client.ts http://127.0.0.1:4021/paid
+pnpm --filter @buymychat/agents start:knowledge
 ```
+
+The existing buyer client submits a real Hedera testnet payment after the first `402`; it retries the request and prints its settlement and HashScan URL. Do not run it to buy from this project: `AGENTS.md` prohibits funding or paying anyone to buy from us. The knowledge agent’s USD prices are converted to HBAR, so current listing prices may also exceed the client’s default 1 HBAR spend cap. A `402` challenge is the safe manual check for route pricing and payout details; a paid success response requires a separately approved external buyer.
+
+```powershell
+pnpm --filter @buymychat/agents exec node spikes/x402-hello/client.ts http://127.0.0.1:4022/pack/FEATURE_ID
+```
+
+For manual checks without submitting payment, start the server and query `/health`, `/listings`, and `/preview/:featureId` normally. Call `/pack/:featureId` with `curl.exe -i`, or `/ask` with `curl.exe -i -X POST`, and inspect the `payment-required` header on the expected `402` response. These checks verify the challenge, not a successful paid response.
+
+## BMC-14 runtime and verification notes
+
+- **One server:** the only HTTP server is `packages/agents/server.ts`, started with `pnpm --filter @buymychat/agents start:knowledge`. The x402 spike keeps the buyer client and historical settlement notes; it no longer starts a second server.
+- **Why the first health check was misleading:** the package script starts Node with `packages/agents` as its working directory. The relative `KNOWLEDGE_GRAPH_DB_PATH=data/test-bmc25.sqlite` was therefore opened under that package, where SQLite created an empty database. `/health` only checks that the selected database can answer `SELECT 1`; it cannot prove that the expected approved graph was loaded. The server now resolves configured relative DB paths from the repository root, and the manual `/listings` and `/preview` checks returned the seeded approved feature after restart.
+- **Paid-response test approach:** keep request-shape, amount-conversion, 402 headers, and payment-gating checks in automated tests with an in-memory graph and mock facilitator. To test the post-payment response without a transaction, add an explicit test-only payment verifier/settler seam and exercise it locally; never accept an unverified payment header in production. A real settlement test needs an independent buyer and must follow the project’s no-self-purchase rule.
+- **Inference:** production `/ask` uses the Anthropic-backed `answerFeatureQuestion` helper required by BMC-14. Local Gemini can support development experiments, but the API contract and recorded implementation remain Anthropic-backed; no live paid answer was claimed in manual verification.
+
+## AI assistance
+
+Codex helped implement and review `packages/agents/server.ts` (routing, ENS lookup, pricing, and x402 integration), `packages/agents/tests/knowledge-server.test.ts` (route and payment-challenge checks), and `scripts/start-knowledge-tunnel.ps1` plus `packages/agents/src/knowledge/update-listing-url.ts` (quick tunnel startup and ENS URL update). Tyra manually exercised the public tunnel’s health, listings, preview, and 402 responses, and confirmed the seeded listing and graph data.
 
 Tests:
 
