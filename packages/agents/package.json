@@ -15,7 +15,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/*.test.ts"
+    "test": "node --test tests/*.test.ts",
+    "seed:ens": "node src/seed-ens.ts"
   },
   "dependencies": {
     "@buymychat/vault": "workspace:*",

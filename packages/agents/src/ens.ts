@@ -729,6 +729,9 @@ export async function resolveSubregistryAddress(
   return registry;
 }
 
+const LOG_LOOKBACK_BLOCKS = 4_000n;
+const LOG_CHUNK_SIZE_BLOCKS = 4_000n;
+
 async function readRegisteredLabelsFromRegistry(
   client: PublicClient<Transport, Chain>,
   registry: Address,
@@ -740,18 +743,41 @@ async function readRegisteredLabelsFromRegistry(
   );
   if (!event) return [];
   const latestBlock = await client.getBlockNumber();
-  const startBlock = fromBlock ?? (latestBlock > 40_000n ? latestBlock - 40_000n : 0n);
-  const logs = await client.getLogs({
-    address: registry,
-    event,
-    fromBlock: startBlock,
-    toBlock: latestBlock,
-  });
+  const safeEndBlock = latestBlock > 2n ? latestBlock - 2n : latestBlock;
+  const startBlock =
+    fromBlock !== undefined
+      ? fromBlock <= safeEndBlock
+        ? fromBlock
+        : safeEndBlock
+      : safeEndBlock > LOG_LOOKBACK_BLOCKS
+        ? safeEndBlock - LOG_LOOKBACK_BLOCKS
+        : 0n;
+
+  const chunks: Array<{ from: bigint; to: bigint | "latest" }> = [];
+  for (let cursor = startBlock; cursor <= safeEndBlock; cursor += LOG_CHUNK_SIZE_BLOCKS) {
+    const nextEnd = cursor + LOG_CHUNK_SIZE_BLOCKS - 1n;
+    const isLast = nextEnd >= safeEndBlock;
+    chunks.push({ from: cursor, to: isLast ? "latest" : nextEnd });
+  }
+
+  const chunkLogs = await Promise.all(
+    chunks.map((chunk) =>
+      client.getLogs({
+        address: registry,
+        event,
+        fromBlock: chunk.from,
+        toBlock: chunk.to,
+      }),
+    ),
+  );
+
   const labels = new Set<string>();
-  for (const log of logs) {
-    const label = log.args.label;
-    if (typeof label === "string" && label.trim().length > 0) {
-      labels.add(label.trim());
+  for (const logs of chunkLogs) {
+    for (const log of logs) {
+      const label = log.args.label;
+      if (typeof label === "string" && label.trim().length > 0) {
+        labels.add(label.trim());
+      }
     }
   }
   return [...labels];
@@ -762,37 +788,45 @@ export async function discoverSubnames(
   options: EnsClientOptions & { fromBlock?: bigint; recursive?: boolean } = {},
 ): Promise<string[]> {
   const client = createEnsPublicClient(options);
-  const parent = normalizeEnsName(parentName);
+  const visited = new Set<string>();
   const discovered = new Set<string>();
 
-  const indexed = parseCommaList(
-    await readTextRecord(parent, ENS_TEXT_KEYS.listings, { client, cache: false }).catch(() => null),
-  );
-  for (const candidate of indexed) {
-    discovered.add(normalizeEnsName(candidate));
-  }
+  async function visit(name: string): Promise<void> {
+    const parent = normalizeEnsName(name);
+    if (visited.has(parent)) return;
+    visited.add(parent);
 
-  const subregistry = await resolveSubregistryAddress(parent, { client }).catch(() => null);
-  if (subregistry) {
-    const labels = await readRegisteredLabelsFromRegistry(client, subregistry, options.fromBlock).catch(
-      () => [],
-    );
-    for (const label of labels) {
-      const child = normalizeEnsName(`${label}.${parent}`);
+    const resolver = await readResolverAddress(parent, { client });
+    const indexedRaw = resolver
+      ? await readTextRecord(parent, ENS_TEXT_KEYS.listings, { client, cache: false })
+      : null;
+    const indexed = parseCommaList(indexedRaw);
+    for (const candidate of indexed) {
+      const child = normalizeEnsName(candidate);
       discovered.add(child);
-      if (options.recursive !== false) {
-        const nested = await discoverSubnames(child, {
-          client,
-          fromBlock: options.fromBlock,
-          recursive: true,
-        });
-        for (const nestedName of nested) {
-          discovered.add(nestedName);
+      if (options.recursive !== false && child !== parent) {
+        await visit(child);
+      }
+    }
+
+    const subregistry = await resolveSubregistryAddress(parent, { client });
+    if (subregistry) {
+      const labels = await readRegisteredLabelsFromRegistry(
+        client,
+        subregistry,
+        options.fromBlock,
+      );
+      for (const label of labels) {
+        const child = normalizeEnsName(`${label}.${parent}`);
+        discovered.add(child);
+        if (options.recursive !== false) {
+          await visit(child);
         }
       }
     }
   }
 
+  await visit(parentName);
   return [...discovered].sort();
 }
 
@@ -958,6 +992,35 @@ async function resolveRegistryLocation(
   };
 }
 
+async function sleepMs(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForRpcBlock(
+  publicClient: PublicClient<Transport, Chain>,
+  minBlockNumber: bigint,
+  maxAttempts = 10,
+): Promise<void> {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const current = await publicClient.getBlockNumber();
+    if (current >= minBlockNumber) return;
+    await sleepMs(750);
+  }
+}
+
+async function waitForContractCode(
+  publicClient: PublicClient<Transport, Chain>,
+  address: Address,
+  maxAttempts = 12,
+): Promise<void> {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const code = await publicClient.getCode({ address });
+    if (code && code !== "0x") return;
+    await sleepMs(1000);
+  }
+  throw new Error(`Deployed contract code not visible yet at ${address}`);
+}
+
 async function sendAndConfirm(
   publicClient: PublicClient<Transport, Chain>,
   walletClient: WalletClient<Transport, Chain, PrivateKeyAccount>,
@@ -968,6 +1031,7 @@ async function sendAndConfirm(
   if (receipt.status !== "success") {
     throw new Error(`Sepolia transaction reverted: ${hash}`);
   }
+  await waitForRpcBlock(publicClient, receipt.blockNumber);
   return hash;
 }
 
@@ -1019,13 +1083,23 @@ export async function ensureUserRegistry(
         ],
       }),
     );
+    await waitForContractCode(publicClient, predicted);
   }
 
-  const [currentParent] = await publicClient.readContract({
-    address: predicted,
-    abi: REGISTRY_READ_ABI,
-    functionName: "getParent",
-  });
+  let currentParent = zeroAddress as Address;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      [currentParent] = await publicClient.readContract({
+        address: predicted,
+        abi: REGISTRY_READ_ABI,
+        functionName: "getParent",
+      });
+      break;
+    } catch (err) {
+      if (attempt === 5) throw err;
+      await sleepMs(1000);
+    }
+  }
   if (currentParent === zeroAddress) {
     txHashes.push(
       await sendAndConfirm(publicClient, walletClient, {
@@ -1105,6 +1179,7 @@ export async function ensurePermissionedResolver(
         ],
       }),
     );
+    await waitForContractCode(publicClient, predicted);
   }
 
   return {
@@ -1257,12 +1332,17 @@ export async function createSubname(
     }),
   );
 
-  const tokenId = await publicClient.readContract({
-    address: parentSubregistry,
-    abi: REGISTRY_READ_ABI,
-    functionName: "findTokenId",
-    args: [label],
-  });
+  let tokenId = 0n;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    tokenId = await publicClient.readContract({
+      address: parentSubregistry,
+      abi: REGISTRY_READ_ABI,
+      functionName: "findTokenId",
+      args: [label],
+    });
+    if (tokenId !== 0n || attempt === 5) break;
+    await sleepMs(1000);
+  }
 
   if (options.setAddress !== false) {
     txHashes.push(
@@ -1458,6 +1538,21 @@ function isFeatureNodeLike(
   return "type" in value && !("featureId" in value);
 }
 
+function unwrapFeatureTitle(rawTitle: string): string {
+  const trimmed = rawTitle.trim();
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const parsed = JSON.parse(trimmed) as { feature?: unknown };
+      if (typeof parsed.feature === "string" && parsed.feature.trim()) {
+        return parsed.feature.trim();
+      }
+    } catch {
+      // Keep original string when title is not valid JSON.
+    }
+  }
+  return trimmed;
+}
+
 export function listingInputFromFeatureNode(
   feature: FeatureNodeLike,
   overrides: PublishListingOverrides = {},
@@ -1509,19 +1604,22 @@ export function listingInputFromFeatureNode(
     overrides.hederaAccountId !== undefined
       ? cleanText(overrides.hederaAccountId)
       : dataStringField(feature.data, "hederaAccountId") ??
-        cleanText(process.env.CREATOR_HEDERA_ACCOUNT_ID);
+        cleanText(process.env.CREATOR_HEDERA_ACCOUNT_ID) ??
+        cleanText(process.env.CREATOR_ACCOUNT_ID);
 
   const hederaAssetId =
     overrides.hederaAssetId !== undefined
       ? cleanText(overrides.hederaAssetId)
       : dataStringField(feature.data, "hederaAssetId");
 
+  const resolvedTitle = unwrapFeatureTitle(feature.title) || featureId;
+
   return {
     featureId,
-    title: feature.title.trim() || featureId,
-    summary: cleanText(overrides.description) ?? cleanText(feature.body) ?? feature.title.trim(),
+    title: resolvedTitle,
+    summary: cleanText(overrides.description) ?? cleanText(feature.body) ?? resolvedTitle,
     agentEns,
-    label: cleanText(overrides.label) ?? ensureValidSubnameLabel(slugifyPackName(feature.title)),
+    label: cleanText(overrides.label) ?? ensureValidSubnameLabel(slugifyPackName(resolvedTitle)),
     priceUsd,
     packPriceUsd,
     url,
@@ -1891,10 +1989,15 @@ export async function publishListing(
     const parentIndexName = normalizeEnsName(
       options.parentListingsIndexName ?? preview.parentAgentEns,
     );
-    const existingIndex = await readTextRecord(parentIndexName, ENS_TEXT_KEYS.listings, {
+    const existingIndexResolver = await readResolverAddress(parentIndexName, {
       client: publicClient,
-      cache: false,
-    }).catch(() => null);
+    });
+    const existingIndex = existingIndexResolver
+      ? await readTextRecord(parentIndexName, ENS_TEXT_KEYS.listings, {
+          client: publicClient,
+          cache: false,
+        })
+      : null;
     const nextIndex = mergeListingsIndex(existingIndex, preview.ens);
     if (nextIndex !== (existingIndex?.trim() ?? "")) {
       const idxResult = await setRecord(
@@ -1942,4 +2045,516 @@ export async function listListings(
     (rec): rec is EnsListingRecord =>
       rec !== null && (rec.featureId !== null || rec.priceUsd !== null || rec.packPriceUsd !== null),
   );
+}
+
+export type SeedAgentSpec = {
+  label: string;
+  ens: string;
+  dedicatedResolver: boolean;
+  createSubregistry: boolean;
+  synthetic: boolean;
+  owner?: Address;
+  texts: Record<string, string>;
+  datas: Record<string, Hex>;
+  address: Address | null;
+};
+
+export type SeedTreePlan = {
+  parentName: string;
+  agents: SeedAgentSpec[];
+  listings: ListingRecordsPreview[];
+};
+
+export type SeedTreePlanOptions = {
+  parentName?: string;
+  brokerUrl?: string;
+  brokerAgentContext?: string;
+  mcpEndpoint?: string;
+  brokerHederaAccountId?: string | null;
+  brokerOwner?: Address;
+  kunalUrl?: string;
+  kunalAgentContext?: string;
+  kunalHederaAccountId?: string | null;
+  kunalOwner?: Address;
+  tyraUrl?: string;
+  tyraAgentContext?: string;
+  tyraHederaAccountId?: string | null;
+  tyraOwner?: Address;
+  minalUrl?: string;
+  minalAgentContext?: string;
+  minalHederaAccountId?: string | null;
+  minalOwner?: Address;
+  reviewerUrl?: string;
+  reviewerHederaAccountId?: string | null;
+  reviewerOwner?: Address;
+  paymentChainId?: number;
+  listings?: Array<FeatureNodeLike | PublishListingInput>;
+  listingOverrides?: PublishListingOverrides;
+};
+
+export type SeedEnsTreeOptions = EnsWriteOptions &
+  SeedTreePlanOptions & {
+    forceRecords?: boolean;
+  };
+
+export type SeededAgentOutcome = {
+  ens: string;
+  created: boolean;
+  resolver: Address;
+  subregistry: Address | null;
+  updatedTexts: string[];
+  updatedDatas: string[];
+  txHashes: Hex[];
+};
+
+export type SeedEnsTreeResult = {
+  parentName: string;
+  parentSubregistry: Address;
+  agents: SeededAgentOutcome[];
+  listings: PublishListingResult[];
+  txHashes: Hex[];
+};
+
+function buildSeedAgentSpec(input: {
+  label: string;
+  parentName: string;
+  description: string;
+  url: string;
+  agentContext?: string | null;
+  mcpEndpoint?: string | null;
+  a2aEndpoint?: string | null;
+  synthetic: boolean;
+  dedicatedResolver: boolean;
+  createSubregistry: boolean;
+  hederaAccountId?: string | null;
+  hederaAssetId?: string | null;
+  owner?: Address;
+  paymentChainId: number;
+}): SeedAgentSpec {
+  const label = ensureValidSubnameLabel(input.label);
+  const ens = normalizeEnsName(`${label}.${input.parentName}`);
+  const validatedUrl = validateHttpUrl(input.url, `${ens} url`);
+
+  const texts: Record<string, string> = {
+    [ENS_TEXT_KEYS.description]: input.description.trim(),
+    [ENS_TEXT_KEYS.url]: validatedUrl,
+    [ENS_TEXT_KEYS.synthetic]: input.synthetic ? "true" : "false",
+  };
+
+  const agentContext = cleanText(input.agentContext);
+  if (agentContext !== null) {
+    texts[ENS_TEXT_KEYS.agentContext] = validateHttpUrl(agentContext, `${ens} agent-context`);
+  }
+
+  const mcpEndpoint = cleanText(input.mcpEndpoint);
+  if (mcpEndpoint !== null) {
+    texts[ENS_TEXT_KEYS.mcpEndpoint] = validateHttpUrl(
+      mcpEndpoint,
+      `${ens} agent-endpoint[mcp]`,
+    );
+  }
+
+  const a2aEndpoint = cleanText(input.a2aEndpoint);
+  if (a2aEndpoint !== null) {
+    texts[ENS_TEXT_KEYS.a2aEndpoint] = validateHttpUrl(
+      a2aEndpoint,
+      `${ens} agent-endpoint[a2a]`,
+    );
+  }
+
+  const hederaAccountId = cleanText(input.hederaAccountId);
+  let resolvedAddress: Address | null = input.owner ? getAddress(input.owner) : null;
+  if (hederaAccountId !== null) {
+    const derived = hederaEntityToEvmAddress(hederaAccountId);
+    if (!resolvedAddress) resolvedAddress = derived;
+    texts[ENS_TEXT_KEYS.hederaAccount] = hederaAccountId;
+  }
+
+  const hederaAssetId = cleanText(input.hederaAssetId);
+  if (hederaAssetId !== null) {
+    texts[ENS_TEXT_KEYS.hederaAsset] = hederaAssetId;
+  }
+
+  const datas: Record<string, Hex> = {};
+  if (hederaAccountId !== null) {
+    const payAddr = hederaEntityToEvmAddress(hederaAccountId);
+    datas["payment-preference"] = encodeEnsip31PaymentPreference([
+      { chainId: input.paymentChainId, address: payAddr },
+    ]);
+    datas[formatEnsip28AccountKey(input.paymentChainId, 0)] = payAddr.toLowerCase() as Hex;
+  } else if (resolvedAddress) {
+    datas["payment-preference"] = encodeEnsip31PaymentPreference([
+      { chainId: input.paymentChainId, address: resolvedAddress },
+    ]);
+    datas[formatEnsip28AccountKey(input.paymentChainId, 0)] =
+      resolvedAddress.toLowerCase() as Hex;
+  }
+
+  return {
+    label,
+    ens,
+    dedicatedResolver: input.dedicatedResolver,
+    createSubregistry: input.createSubregistry,
+    synthetic: input.synthetic,
+    owner: input.owner,
+    texts,
+    datas,
+    address: resolvedAddress,
+  };
+}
+
+export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePlan {
+  const parentName = normalizeEnsName(
+    cleanText(options.parentName) ??
+      cleanText(process.env.ENS_PARENT_NAME) ??
+      DEFAULT_ENS_PARENT_NAME,
+  );
+  const paymentChainId = options.paymentChainId ?? HEDERA_TESTNET_EVM_CHAIN_ID;
+
+  const brokerUrl =
+    cleanText(options.brokerUrl) ??
+    cleanText(process.env.BUYMYCHAT_BROKER_URL) ??
+    `https://broker.${parentName}`;
+  const kunalUrl =
+    cleanText(options.kunalUrl) ??
+    cleanText(process.env.BUYMYCHAT_KUNAL_URL) ??
+    cleanText(process.env.BUYMYCHAT_AGENT_PUBLIC_URL) ??
+    `https://kunal.${parentName}`;
+  const tyraUrl =
+    cleanText(options.tyraUrl) ??
+    cleanText(process.env.BUYMYCHAT_TYRA_URL) ??
+    `https://tyra.${parentName}`;
+  const minalUrl =
+    cleanText(options.minalUrl) ??
+    cleanText(process.env.BUYMYCHAT_MINAL_URL) ??
+    `https://minal.${parentName}`;
+  const reviewerUrl =
+    cleanText(options.reviewerUrl) ?? `https://reviewer.${parentName}`;
+
+  const brokerHederaAccountId =
+    options.brokerHederaAccountId !== undefined
+      ? cleanText(options.brokerHederaAccountId)
+      : cleanText(process.env.BROKER_ACCOUNT_ID);
+  const kunalHederaAccountId =
+    options.kunalHederaAccountId !== undefined
+      ? cleanText(options.kunalHederaAccountId)
+      : cleanText(process.env.CREATOR_HEDERA_ACCOUNT_ID) ??
+        cleanText(process.env.CREATOR_ACCOUNT_ID);
+  const tyraHederaAccountId =
+    options.tyraHederaAccountId !== undefined
+      ? cleanText(options.tyraHederaAccountId)
+      : cleanText(process.env.TYRA_ACCOUNT_ID);
+  const minalHederaAccountId =
+    options.minalHederaAccountId !== undefined
+      ? cleanText(options.minalHederaAccountId)
+      : cleanText(process.env.MINAL_ACCOUNT_ID);
+
+  const agents: SeedAgentSpec[] = [
+    buildSeedAgentSpec({
+      label: "broker",
+      parentName,
+      description:
+        "BuyMyChat discovery and escrow broker coordinator on Hedera testnet",
+      url: brokerUrl,
+      agentContext:
+        cleanText(options.brokerAgentContext) ?? `${brokerUrl.replace(/\/+$/, "")}/agent-context.json`,
+      mcpEndpoint:
+        cleanText(options.mcpEndpoint) ??
+        cleanText(process.env.BUYMYCHAT_MCP_ENDPOINT) ??
+        `${brokerUrl.replace(/\/+$/, "")}/mcp`,
+      synthetic: false,
+      dedicatedResolver: true,
+      createSubregistry: false,
+      hederaAccountId: brokerHederaAccountId,
+      owner: options.brokerOwner,
+      paymentChainId,
+    }),
+    buildSeedAgentSpec({
+      label: "tyra",
+      parentName,
+      description:
+        "Knowledge agent serving Tyra's approved engineering sessions and feature packs",
+      url: tyraUrl,
+      agentContext:
+        cleanText(options.tyraAgentContext) ??
+        `${tyraUrl.replace(/\/+$/, "")}/agent-context.json`,
+      synthetic: false,
+      dedicatedResolver: true,
+      createSubregistry: true,
+      hederaAccountId: tyraHederaAccountId,
+      owner: options.tyraOwner,
+      paymentChainId,
+    }),
+    buildSeedAgentSpec({
+      label: "kunal",
+      parentName,
+      description:
+        "Knowledge agent serving Kunal's approved engineering sessions and feature packs",
+      url: kunalUrl,
+      agentContext:
+        cleanText(options.kunalAgentContext) ?? `${kunalUrl.replace(/\/+$/, "")}/agent-context.json`,
+      synthetic: false,
+      dedicatedResolver: true,
+      createSubregistry: true,
+      hederaAccountId: kunalHederaAccountId,
+      owner: options.kunalOwner,
+      paymentChainId,
+    }),
+    buildSeedAgentSpec({
+      label: "minal",
+      parentName,
+      description:
+        "Knowledge agent serving Minal's approved engineering sessions and feature packs",
+      url: minalUrl,
+      agentContext:
+        cleanText(options.minalAgentContext) ??
+        `${minalUrl.replace(/\/+$/, "")}/agent-context.json`,
+      synthetic: false,
+      dedicatedResolver: true,
+      createSubregistry: true,
+      hederaAccountId: minalHederaAccountId,
+      owner: options.minalOwner,
+      paymentChainId,
+    }),
+    buildSeedAgentSpec({
+      label: "reviewer",
+      parentName,
+      description:
+        "[SYNTHETIC] Demo reviewer agent seeded from synthetic hackathon fixtures",
+      url: reviewerUrl,
+      synthetic: true,
+      dedicatedResolver: true,
+      createSubregistry: false,
+      hederaAccountId: options.reviewerHederaAccountId,
+      owner: options.reviewerOwner,
+      paymentChainId,
+    }),
+  ];
+
+  const kunalEns = normalizeEnsName(`kunal.${parentName}`);
+  const listings: ListingRecordsPreview[] = [];
+  for (const item of options.listings ?? []) {
+    const input = isFeatureNodeLike(item)
+      ? listingInputFromFeatureNode(item, {
+          agentEns: kunalEns,
+          url: kunalUrl,
+          hederaAccountId: kunalHederaAccountId ?? undefined,
+          ...options.listingOverrides,
+        })
+      : item;
+    listings.push(buildListingRecordsPreview(input));
+  }
+
+  return {
+    parentName,
+    agents,
+    listings,
+  };
+}
+
+function diffTextRecords(
+  existing: Record<string, string | null>,
+  desired: Record<string, string>,
+  force?: boolean,
+): Record<string, string> {
+  if (force) return { ...desired };
+  const dirty: Record<string, string> = {};
+  for (const [key, value] of Object.entries(desired)) {
+    if (existing[key] !== value) {
+      dirty[key] = value;
+    }
+  }
+  return dirty;
+}
+
+function diffDataRecords(
+  existing: Record<string, Hex | null> | undefined,
+  desired: Record<string, Hex>,
+  force?: boolean,
+): Record<string, Hex> {
+  if (force) return { ...desired };
+  const dirty: Record<string, Hex> = {};
+  for (const [key, value] of Object.entries(desired)) {
+    const current = existing?.[key]?.toLowerCase() ?? null;
+    if (current !== value.toLowerCase()) {
+      dirty[key] = value;
+    }
+  }
+  return dirty;
+}
+
+export async function seedBuymychatEnsTree(
+  options: SeedEnsTreeOptions = {},
+): Promise<SeedEnsTreeResult> {
+  const plan = buildSeedTreePlan(options);
+  const publicClient = createEnsPublicClient(options);
+  const walletClient = createEnsWalletClient(options);
+  const txHashes: Hex[] = [];
+
+  const parentReg = await ensureUserRegistry(plan.parentName, {
+    ...options,
+    client: publicClient,
+    walletClient,
+  });
+  txHashes.push(...parentReg.txHashes);
+
+  const agentOutcomes: SeededAgentOutcome[] = [];
+  for (const agent of plan.agents) {
+    const agentTxHashes: Hex[] = [];
+    const sub = await createSubname(agent.ens, {
+      ...options,
+      client: publicClient,
+      walletClient,
+      owner: agent.owner,
+      dedicatedResolver: agent.dedicatedResolver,
+      setAddress: true,
+    });
+    agentTxHashes.push(...sub.txHashes);
+
+    let subregistryAddress: Address | null = null;
+    if (agent.createSubregistry) {
+      const subreg = await ensureUserRegistry(agent.ens, {
+        ...options,
+        client: publicClient,
+        walletClient,
+      });
+      subregistryAddress = subreg.registryAddress;
+      agentTxHashes.push(...subreg.txHashes);
+    }
+
+    const textKeys = Object.keys(agent.texts);
+    const dataKeys = Object.keys(agent.datas);
+    const existing = await readRawRecords(agent.ens, textKeys, {
+      client: publicClient,
+      dataKeys,
+      useCache: false,
+    });
+
+    const dirtyTexts = diffTextRecords(existing.texts, agent.texts, options.forceRecords);
+    const dirtyDatas = diffDataRecords(existing.datas, agent.datas, options.forceRecords);
+    const updatedTexts = Object.keys(dirtyTexts);
+    const updatedDatas = Object.keys(dirtyDatas);
+
+    if (updatedTexts.length > 0 || updatedDatas.length > 0) {
+      const batch = await setRecordsBatch(
+        agent.ens,
+        { texts: dirtyTexts, datas: dirtyDatas },
+        { client: publicClient, walletClient, resolver: sub.resolver },
+      );
+      if (batch.txHash) {
+        agentTxHashes.push(batch.txHash);
+      }
+    }
+
+    txHashes.push(...agentTxHashes);
+    agentOutcomes.push({
+      ens: agent.ens,
+      created: sub.created,
+      resolver: sub.resolver,
+      subregistry: subregistryAddress,
+      updatedTexts,
+      updatedDatas,
+      txHashes: agentTxHashes,
+    });
+  }
+
+  const listingOutcomes: PublishListingResult[] = [];
+  for (const listing of plan.listings) {
+    const listingTxHashes: Hex[] = [];
+    const sub = await createSubname(listing.ens, {
+      ...options,
+      client: publicClient,
+      walletClient,
+      setAddress: true,
+    });
+    listingTxHashes.push(...sub.txHashes);
+
+    const textKeys = Object.keys(listing.texts);
+    const dataKeys = Object.keys(listing.datas);
+    const existing = await readRawRecords(listing.ens, textKeys, {
+      client: publicClient,
+      dataKeys,
+      useCache: false,
+    });
+
+    const dirtyTexts = diffTextRecords(existing.texts, listing.texts, options.forceRecords);
+    const dirtyDatas = diffDataRecords(existing.datas, listing.datas, options.forceRecords);
+
+    let recordsTxHash: Hex | null = null;
+    if (Object.keys(dirtyTexts).length > 0 || Object.keys(dirtyDatas).length > 0) {
+      const batch = await setRecordsBatch(
+        listing.ens,
+        { texts: dirtyTexts, datas: dirtyDatas },
+        { client: publicClient, walletClient, resolver: sub.resolver },
+      );
+      recordsTxHash = batch.txHash;
+      if (recordsTxHash) listingTxHashes.push(recordsTxHash);
+    }
+
+    const existingIndexResolver = await readResolverAddress(listing.parentAgentEns, {
+      client: publicClient,
+    });
+    const existingIndex = existingIndexResolver
+      ? await readTextRecord(listing.parentAgentEns, ENS_TEXT_KEYS.listings, {
+          client: publicClient,
+          cache: false,
+        })
+      : null;
+    const nextIndex = mergeListingsIndex(existingIndex, listing.ens);
+    let parentIndexTxHash: Hex | null = null;
+    if (nextIndex !== (existingIndex?.trim() ?? "")) {
+      const idxResult = await setRecord(
+        listing.parentAgentEns,
+        ENS_TEXT_KEYS.listings,
+        nextIndex,
+        { client: publicClient, walletClient },
+      );
+      parentIndexTxHash = idxResult.txHash;
+      listingTxHashes.push(parentIndexTxHash);
+    }
+
+    txHashes.push(...listingTxHashes);
+    listingOutcomes.push({
+      ens: listing.ens,
+      parentAgentEns: listing.parentAgentEns,
+      subname: sub,
+      preview: listing,
+      recordsTxHash,
+      parentIndexTxHash,
+      txHashes: listingTxHashes,
+    });
+  }
+
+  const creatorAgents = plan.agents.filter((a) => a.createSubregistry).map((a) => a.ens);
+  if (creatorAgents.length > 0) {
+    const parentResolver = await readResolverAddress(plan.parentName, { client: publicClient });
+    if (parentResolver) {
+      let nextParentIndex =
+        (await readTextRecord(plan.parentName, ENS_TEXT_KEYS.listings, {
+          client: publicClient,
+          cache: false,
+        })) ?? "";
+      const initialNormalized = nextParentIndex.trim();
+      for (const agentEns of creatorAgents) {
+        nextParentIndex = mergeListingsIndex(nextParentIndex, agentEns);
+      }
+      if (nextParentIndex !== initialNormalized) {
+        const idxRes = await setRecord(
+          plan.parentName,
+          ENS_TEXT_KEYS.listings,
+          nextParentIndex,
+          { client: publicClient, walletClient, resolver: parentResolver },
+        );
+        txHashes.push(idxRes.txHash);
+      }
+    }
+  }
+
+  return {
+    parentName: plan.parentName,
+    parentSubregistry: parentReg.registryAddress,
+    agents: agentOutcomes,
+    listings: listingOutcomes,
+    txHashes,
+  };
 }
