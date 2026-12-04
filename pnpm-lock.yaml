@@ -15,7 +15,11 @@ importers:
         specifier: ^7.0.2
         version: 7.0.2
 
-  packages/agents: {}
+  packages/agents:
+    dependencies:
+      '@buymychat/vault':
+        specifier: workspace:*
+        version: link:../vault
 
   packages/mcp: {}
 
