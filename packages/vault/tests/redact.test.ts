@@ -8,9 +8,11 @@ import {
   loadManualRedactions,
   redact,
   redactContextualPii,
+  redactSession,
   redactWithPii,
   scanForLeaks,
 } from "../src/redact.ts";
+import { hashSessionId } from "../src/parse.ts";
 import type { Turn } from "../src/types.ts";
 
 function makeTurn(overrides: Partial<Turn>): Turn {
@@ -470,4 +472,54 @@ test("redactContextualPii sizes batches, splits a batch on max_tokens, covers to
 
   replyWith = "refusal";
   await assert.rejects(() => redactWithPii([turns[0]!], apiOptions), /incomplete reply \(stop_reason: refusal\)/);
+});
+
+test("redactSession redacts the title and summary and drops raw session ids and paths", async (t) => {
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const items = JSON.parse(JSON.parse(Buffer.concat(chunks).toString("utf8")).messages[0].content) as Array<{ turnId: string; text: string }>;
+      const findings = items
+        .filter((item) => item.text.includes("Alice Johnson"))
+        .map((item) => ({ turnId: item.turnId, exactSubstring: "Alice Johnson", category: "person_name", reason: "name" }));
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ findings }) }] }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  t.after(() => server.close());
+  const addr = server.address();
+  assert.ok(addr && typeof addr === "object");
+
+  const sessionHash = hashSessionId("raw-session-id");
+  const result = await redactSession(
+    {
+      meta: {
+        sessionId: "raw-session-id",
+        sessionHash,
+        projectId: "-Users-demo-buymychat",
+        title: "Fix /Users/demo/notes.md for Alice Johnson",
+        summary: "Asked alice@example.com",
+        parentConversationId: "raw-parent-id",
+        transcriptPath: "/Users/demo/.claude/projects/-Users-demo-buymychat/raw-session-id.jsonl",
+        source: "claude-code",
+        synthetic: false,
+      },
+      turns: [makeTurn({ id: "u1", sessionHash, text: "Hello" })],
+    },
+    { apiKey: "test-anthropic-key", apiUrl: `http://127.0.0.1:${addr.port}/v1/messages` },
+  );
+
+  assert.deepEqual(result.meta, {
+    sessionHash,
+    source: "claude-code",
+    synthetic: false,
+    title: "Fix [REDACTED:path] for [REDACTED:manual]",
+    summary: "Asked [REDACTED:email]",
+    parentSessionHash: hashSessionId("raw-parent-id"),
+  });
+  assert.deepEqual(result.turns.map((turn) => turn.id), ["u1"]);
+  assert.ok(result.spans.every((span) => span.turnId === "u1"));
+  assert.equal(JSON.stringify(result).includes("raw-"), false);
 });

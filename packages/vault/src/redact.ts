@@ -1,11 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ANTHROPIC_API_URL, EXTRACTION_MODEL } from "./constants.ts";
+import { hashSessionId } from "./parse.ts";
 import type {
   ManualRedactionRule,
+  ParsedSession,
   RedactionKind,
   RedactionResult,
   RedactionSpan,
+  SessionMetadata,
   Turn,
 } from "./types.ts";
 
@@ -1117,6 +1120,51 @@ export async function redactWithPii(
 ): Promise<RedactionResult> {
   const baseResult = redact(turns, options);
   return redactContextualPii(baseResult, options);
+}
+
+/** Session metadata safe to write out: no raw session ids, project ids or file paths. */
+export type RedactedSessionMeta = Pick<
+  SessionMetadata,
+  "sessionHash" | "source" | "synthetic" | "title" | "summary" | "createTime" | "updateTime"
+> & { parentSessionHash?: string; rootSessionHash?: string };
+
+/**
+ * Redacts a parsed session for output. The agent writes the title and summary from the chat itself,
+ * so they go through the same redaction as the turns; raw conversation ids are replaced by their hashes.
+ */
+export async function redactSession(
+  session: ParsedSession,
+  options: RedactOptions & ContextualPiiOptions = {},
+): Promise<RedactionResult & { meta: RedactedSessionMeta }> {
+  const { meta } = session;
+  const metaId = (field: string) => `${meta.sessionHash}:meta:${field}`;
+  const metaTurns: Turn[] = (["title", "summary"] as const).flatMap((field) => {
+    const text = meta[field];
+    return text
+      ? [{ id: metaId(field), parentId: null, sessionHash: meta.sessionHash, role: "assistant" as const, text, timestamp: "" }]
+      : [];
+  });
+
+  const result = await redactWithPii([...session.turns, ...metaTurns], options);
+  const isMetaId = (id: string) => id.startsWith(metaId(""));
+  const title = result.turns.find((t) => t.id === metaId("title"))?.text;
+  const summary = result.turns.find((t) => t.id === metaId("summary"))?.text;
+
+  return {
+    meta: {
+      sessionHash: meta.sessionHash,
+      source: meta.source,
+      synthetic: meta.synthetic,
+      ...(title ? { title } : {}),
+      ...(summary ? { summary } : {}),
+      ...(meta.createTime ? { createTime: meta.createTime } : {}),
+      ...(meta.updateTime ? { updateTime: meta.updateTime } : {}),
+      ...(meta.parentConversationId ? { parentSessionHash: hashSessionId(meta.parentConversationId) } : {}),
+      ...(meta.rootConversationId ? { rootSessionHash: hashSessionId(meta.rootConversationId) } : {}),
+    },
+    turns: result.turns.filter((t) => !isMetaId(t.id)),
+    spans: result.spans.filter((s) => !isMetaId(s.turnId)),
+  };
 }
 
 const LEAK_CHECKS: Array<{ label: string; regex: RegExp }> = [

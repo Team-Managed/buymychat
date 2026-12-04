@@ -4,11 +4,7 @@ import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 import { discoverClaudeCodeSessions, discoverProjectSessions } from "./discover.ts";
 import { parseSessionWithMeta } from "./parse.ts";
-import {
-  loadManualRedactions,
-  redactWithPii,
-  scanForLeaks,
-} from "./redact.ts";
+import { loadManualRedactions, redactSession, scanForLeaks, type RedactedSessionMeta } from "./redact.ts";
 import type { RedactionKind, RedactionSpan, SessionMetadata, Turn } from "./types.ts";
 
 type CliOptions = {
@@ -21,7 +17,7 @@ type CliOptions = {
 };
 
 type ProcessedSessionReport = {
-  meta: SessionMetadata;
+  meta: RedactedSessionMeta;
   turnCount: number;
   spanCounts: Partial<Record<RedactionKind, number>>;
   leakFindings: string[];
@@ -120,7 +116,7 @@ export async function runCli(argv: string[]): Promise<number> {
       source: opts.source,
     });
 
-    const redacted = await redactWithPii(parsed.turns, {
+    const redacted = await redactSession(parsed, {
       repoRoot: opts.repoRoot,
       manualRedactions,
     });
@@ -129,10 +125,7 @@ export async function runCli(argv: string[]): Promise<number> {
     totalLeaks += leakFindings.length;
 
     reports.push({
-      meta: {
-        ...parsed.meta,
-        transcriptPath: path.basename(parsed.meta.transcriptPath),
-      },
+      meta: redacted.meta,
       turnCount: redacted.turns.length,
       spanCounts: summarizeSpanKinds(redacted.spans),
       leakFindings,
