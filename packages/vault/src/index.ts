@@ -7,3 +7,4 @@ export * from "./discover.ts";
 export * from "./db.ts";
 export * from "./extract.ts";
 export * from "./cluster.ts";
+export * from "./pack.ts";
