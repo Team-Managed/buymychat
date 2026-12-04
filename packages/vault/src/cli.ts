@@ -6,6 +6,7 @@ import { DEFAULT_GRAPH_DB_REL, openGraphDb } from "./db.ts";
 import { discoverProjectSessions, type DiscoveredSession } from "./discover.ts";
 import { ingestSessionToDb } from "./extract.ts";
 import { clusterSessions, matchCommitsToFeatures, mergeFeatures, readGitCommits, splitFeature } from "./cluster.ts";
+import { exportFeaturePack, exportFeaturePackWithSummary, slugifyPackName } from "./pack.ts";
 import { parseSessionWithMeta } from "./parse.ts";
 import {
   loadManualRedactions,
@@ -24,7 +25,7 @@ import type {
   Turn,
 } from "./types.ts";
 
-type CliCommand = "ingest" | "ingest-parse" | "cluster" | "feature";
+type CliCommand = "ingest" | "ingest-parse" | "cluster" | "feature" | "pack";
 
 export type CliRuntimeOptions = {
   fetchFn?: typeof fetch;
@@ -36,9 +37,13 @@ type CliOptions = {
   dbPath: string;
   projectId?: string;
   featureId?: string;
+  listing?: string;
+  parent?: string;
+  summarize: boolean;
   conversationIds: string[];
   files: string[];
   outPath?: string;
+  outDir?: string;
   limit?: number;
   apiUrl?: string;
   featureAction?: "merge" | "split";
@@ -59,6 +64,7 @@ function parseCliArgs(argv: string[]): CliOptions {
     command: "ingest",
     repoRoot: process.cwd(),
     dbPath: DEFAULT_GRAPH_DB_REL,
+    summarize: false,
     conversationIds: [],
     files: [],
     featureArgs: [],
@@ -73,6 +79,13 @@ function parseCliArgs(argv: string[]): CliOptions {
         opts.featureAction = next;
         i++;
       }
+    } else if (arg === "pack") {
+      opts.command = "pack";
+      const next = argv[i + 1];
+      if (next && !next.startsWith("-") && !opts.featureId) {
+        opts.featureId = next;
+        i++;
+      }
     } else if (arg === "ingest" || arg === "ingest-parse" || arg === "cluster") {
       opts.command = arg;
     } else if (arg === "--repo" && argv[i + 1]) {
@@ -83,12 +96,20 @@ function parseCliArgs(argv: string[]): CliOptions {
       opts.projectId = argv[++i]!;
     } else if (arg === "--feature-id" && argv[i + 1]) {
       opts.featureId = argv[++i]!;
+    } else if (arg === "--listing" && argv[i + 1]) {
+      opts.listing = argv[++i]!;
+    } else if (arg === "--parent" && argv[i + 1]) {
+      opts.parent = argv[++i]!;
+    } else if (arg === "--summarize") {
+      opts.summarize = true;
     } else if (arg === "--conversation" && argv[i + 1]) {
       opts.conversationIds.push(argv[++i]!);
     } else if (arg === "--file" && argv[i + 1]) {
       opts.files.push(argv[++i]!);
     } else if (arg === "--out" && argv[i + 1]) {
       opts.outPath = argv[++i]!;
+    } else if (arg === "--out-dir" && argv[i + 1]) {
+      opts.outDir = argv[++i]!;
     } else if (arg === "--limit" && argv[i + 1]) {
       const parsed = Number.parseInt(argv[++i]!, 10);
       if (Number.isFinite(parsed) && parsed > 0) {
@@ -98,11 +119,13 @@ function parseCliArgs(argv: string[]): CliOptions {
       opts.apiUrl = argv[++i]!;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: vault <ingest|ingest-parse|cluster> [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--conversation <id>] [--file <path>] [--limit <n>]\n       vault feature merge <feature-id-a> <feature-id-b> [--repo <dir>] [--db <path>]\n       vault feature split <feature-id> <session-hash...> [--repo <dir>] [--db <path>]",
+        "Usage: vault <ingest|ingest-parse|cluster> [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--conversation <id>] [--file <path>] [--limit <n>]\n       vault feature merge <feature-id-a> <feature-id-b> [--repo <dir>] [--db <path>]\n       vault feature split <feature-id> <session-hash...> [--repo <dir>] [--db <path>]\n       vault pack <feature-id> [--repo <dir>] [--db <path>] [--listing <ens>] [--parent <ens>] [--out-dir <dir>] [--summarize]",
       );
       process.exit(0);
     } else if (opts.command === "feature" && arg && !arg.startsWith("-")) {
       opts.featureArgs.push(arg);
+    } else if (opts.command === "pack" && arg && !arg.startsWith("-") && !opts.featureId) {
+      opts.featureId = arg;
     }
   }
   return opts;
@@ -188,6 +211,60 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
         return 0;
       }
       throw new Error("Usage: vault feature merge <a> <b> | vault feature split <id> <sessionHash...>");
+    } finally {
+      db.close();
+    }
+  }
+
+  if (opts.command === "pack") {
+    if (!opts.featureId) {
+      throw new Error("Usage: vault pack <feature-id> [--out-dir <dir>] [--summarize]");
+    }
+    const db = openGraphDb(opts.dbPath, opts.repoRoot);
+    try {
+      const packOptions = {
+        ...(opts.listing !== undefined ? { listing: opts.listing } : {}),
+        ...(opts.parent !== undefined ? { parent: opts.parent } : {}),
+      };
+      const result = opts.summarize
+        ? await exportFeaturePackWithSummary(db, opts.featureId, {
+            ...packOptions,
+            ...(opts.apiUrl ? { apiUrl: opts.apiUrl } : {}),
+            ...(runtime.fetchFn ? { fetchFn: runtime.fetchFn } : {}),
+          })
+        : { pack: exportFeaturePack(db, opts.featureId, packOptions), usage: undefined };
+
+      const outDir = opts.outDir
+        ? path.resolve(opts.repoRoot, opts.outDir)
+        : path.join(opts.repoRoot, "data", "packs");
+      fs.mkdirSync(outDir, { recursive: true });
+      const slug = slugifyPackName(result.pack.feature.title);
+      const jsonPath = path.join(outDir, `${slug}.json`);
+      const markdownPath = path.join(outDir, `${slug}.md`);
+      fs.writeFileSync(jsonPath, `${JSON.stringify(result.pack, null, 2)}\n`, "utf8");
+      fs.writeFileSync(markdownPath, result.pack.markdown, "utf8");
+
+      console.log(
+        JSON.stringify(
+          {
+            command: "pack",
+            featureId: opts.featureId,
+            listing: result.pack.listing,
+            parent: result.pack.parent,
+            synthetic: result.pack.feature.synthetic,
+            summarized: opts.summarize,
+            nodeCount: result.pack.nodes.length,
+            edgeCount: result.pack.edges.length,
+            excerptCount: result.pack.excerpts.length,
+            jsonPath,
+            markdownPath,
+            ...(result.usage ? { usage: result.usage } : {}),
+          },
+          null,
+          2,
+        ),
+      );
+      return 0;
     } finally {
       db.close();
     }

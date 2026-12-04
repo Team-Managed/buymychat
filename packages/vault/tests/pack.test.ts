@@ -1,5 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { runCli } from "../src/cli.ts";
+import { SYNTHESIS_MODEL } from "../src/constants.ts";
 import {
   deterministicNodeId,
   openGraphDb,
@@ -7,7 +12,11 @@ import {
   upsertNode,
   upsertProvenance,
 } from "../src/db.ts";
-import { exportFeaturePackJson } from "../src/pack.ts";
+import {
+  exportFeaturePack,
+  exportFeaturePackJson,
+  exportFeaturePackWithSummary,
+} from "../src/pack.ts";
 
 function seedFeatureGraph() {
   const db = openGraphDb(":memory:");
@@ -231,4 +240,164 @@ test("exportFeaturePackJson refuses export when approved node or excerpt contain
   } finally {
     db.close();
   }
+});
+
+test("exportFeaturePack renders deterministic Markdown skill with YAML frontmatter and node sections", () => {
+  const { db, featId, decisionId, deadEndId, fixId, proposedId } = seedFeatureGraph();
+  try {
+    const pack = exportFeaturePack(db, featId, {
+      parent: "base-hedera.alice.buymychat.eth",
+    });
+
+    assert.match(pack.markdown, /^---\n/);
+    assert.match(pack.markdown, /\nname:\s+/);
+    assert.match(pack.markdown, /\ndescription:\s+/);
+    assert.match(pack.markdown, /\nsource:\s+"?x402-hedera\.kunal\.buymychat\.eth"?/);
+    assert.match(pack.markdown, /\nsynthetic:\s+false/);
+    assert.match(pack.markdown, /## Decisions/);
+    assert.match(pack.markdown, new RegExp(`\\[node:${decisionId}\\]`));
+    assert.match(pack.markdown, /## Dead Ends/);
+    assert.match(pack.markdown, new RegExp(`\\[node:${deadEndId}\\]`));
+    assert.match(pack.markdown, /## Fixes/);
+    assert.match(pack.markdown, new RegExp(`\\[node:${fixId}\\]`));
+    assert.match(pack.markdown, /## Redacted Excerpts/);
+    assert.equal(pack.markdown.includes(proposedId), false);
+    assert.equal(pack.markdown.includes("Unapproved draft note"), false);
+  } finally {
+    db.close();
+  }
+});
+
+test("exportFeaturePack marks synthetic: true in YAML frontmatter and body banner", () => {
+  const db = openGraphDb(":memory:");
+  try {
+    const featId = deterministicNodeId("feature", "Synthetic ENS Guide", "feat-synth");
+    upsertNode(db, {
+      id: featId,
+      type: "feature",
+      title: "Synthetic ENS Guide",
+      body: "Demo guide for ENS subname resolution.",
+      status: "approved",
+      synthetic: true,
+      data: { listing: "ens-demo.creator-c.buymychat.eth" },
+    });
+
+    const pack = exportFeaturePack(db, featId);
+    assert.match(pack.markdown, /\nsynthetic:\s+true/);
+    assert.match(pack.markdown, /SYNTHETIC/i);
+  } finally {
+    db.close();
+  }
+});
+
+test("exportFeaturePackWithSummary calls claude-sonnet-5-5 with approved nodes only and returns usage", async () => {
+  const { db, featId, decisionId, fixId, proposedId } = seedFeatureGraph();
+  try {
+    let capturedBody: { model?: string; system?: string; messages?: Array<{ content: string }> } | undefined;
+    const { pack, usage } = await exportFeaturePackWithSummary(db, featId, {
+      apiKey: "test-key",
+      maxRetries: 0,
+      fetchFn: async (_url, init) => {
+        capturedBody = JSON.parse(String(init?.body ?? "{}")) as typeof capturedBody;
+        return new Response(
+          JSON.stringify({
+            content: [
+              {
+                type: "text",
+                text: [
+                  "---",
+                  "name: ignored-llm-frontmatter",
+                  "---",
+                  "# x402 Hedera Paywall",
+                  "",
+                  `Use Blocky402 [node:${decisionId}] and associate HTS USDC before transfers [node:${fixId}].`,
+                ].join("\n"),
+              },
+            ],
+            usage: { input_tokens: 420, output_tokens: 95 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    });
+
+    assert.equal(capturedBody?.model, SYNTHESIS_MODEL);
+    const userPrompt = capturedBody?.messages?.[0]?.content ?? "";
+    assert.equal(userPrompt.includes(proposedId), false);
+    assert.equal(userPrompt.includes("Unapproved draft note"), false);
+
+    assert.match(pack.markdown, /\nsource:\s+"?x402-hedera\.kunal\.buymychat\.eth"?/);
+    assert.match(pack.markdown, /\nsynthetic:\s+false/);
+    assert.equal(pack.markdown.includes("ignored-llm-frontmatter"), false);
+    assert.match(pack.markdown, new RegExp(`\\[node:${decisionId}\\]`));
+    assert.deepEqual(usage, {
+      inputTokens: 420,
+      outputTokens: 95,
+      totalTokens: 515,
+    });
+  } finally {
+    db.close();
+  }
+});
+
+test("runCli pack exports JSON and Markdown skill files to --out-dir", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-cli-pack-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  const repoRoot = path.join(tmpDir, "repo");
+  const outDir = path.join(tmpDir, "out");
+  const dbPath = path.join(repoRoot, "data", "graph.sqlite");
+  const { db, featId } = seedFeatureGraph();
+  let dbDisk: ReturnType<typeof openGraphDb> | undefined;
+  try {
+    const seeded = exportFeaturePackJson(db, featId);
+    dbDisk = openGraphDb(dbPath, repoRoot);
+    for (const node of seeded.nodes) {
+      upsertNode(dbDisk, node);
+    }
+    for (const edge of seeded.edges) {
+      upsertEdge(dbDisk, edge);
+    }
+  } finally {
+    db.close();
+    dbDisk?.close();
+  }
+
+  const capturedLogs: string[] = [];
+  const origLog = console.log;
+  console.log = (...args: unknown[]) => capturedLogs.push(args.map(String).join(" "));
+  try {
+    const code = await runCli([
+      "pack",
+      featId,
+      "--repo",
+      repoRoot,
+      "--out-dir",
+      outDir,
+      "--parent",
+      "parent.buymychat.eth",
+    ]);
+    assert.equal(code, 0);
+  } finally {
+    console.log = origLog;
+  }
+
+  const report = JSON.parse(capturedLogs.join("\n")) as {
+    command: string;
+    featureId: string;
+    jsonPath: string;
+    markdownPath: string;
+  };
+  assert.equal(report.command, "pack");
+  assert.equal(report.featureId, featId);
+  assert.equal(fs.existsSync(report.jsonPath), true);
+  assert.equal(fs.existsSync(report.markdownPath), true);
+
+  const writtenJson = JSON.parse(fs.readFileSync(report.jsonPath, "utf8")) as {
+    parent: string;
+    markdown: string;
+  };
+  assert.equal(writtenJson.parent, "parent.buymychat.eth");
+  assert.match(writtenJson.markdown, /^---\n/);
+  assert.match(fs.readFileSync(report.markdownPath, "utf8"), /## Decisions/);
 });

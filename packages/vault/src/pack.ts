@@ -1,4 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
+import { callAnthropicMessages, type AnthropicClientOptions } from "./anthropic.ts";
+import { SYNTHESIS_MODEL } from "./constants.ts";
 import { getFeatureSubgraph, getNodeById, listEdges } from "./db.ts";
 import { scanForLeaks } from "./redact.ts";
 import type { GraphEdge, GraphNode, ProvenanceRow, Turn } from "./types.ts";
@@ -13,6 +15,8 @@ export type ExportPackOptions = {
   parent?: string | null;
 };
 
+export type ExportPackSummaryOptions = ExportPackOptions & AnthropicClientOptions;
+
 export type FeaturePackJson = {
   listing: string | null;
   feature: GraphNode;
@@ -20,6 +24,21 @@ export type FeaturePackJson = {
   edges: GraphEdge[];
   excerpts: PackExcerpt[];
   parent: string | null;
+};
+
+export type FeaturePack = FeaturePackJson & {
+  markdown: string;
+};
+
+export type PackSummaryUsage = {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+};
+
+export type FeaturePackWithSummaryResult = {
+  pack: FeaturePack;
+  usage: PackSummaryUsage;
 };
 
 function nonEmptyString(value: unknown): string | null {
@@ -168,5 +187,216 @@ export function exportFeaturePackJson(
     edges: subgraph.edges,
     excerpts,
     parent: resolveParentListing(db, exportedFeature, subgraph.nodes, options),
+  };
+}
+
+export function slugifyPackName(title: string): string {
+  const slug = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+  return slug || "feature-pack";
+}
+
+function summarizeDescription(pack: FeaturePackJson): string {
+  const raw = pack.feature.body.replace(/\s+/g, " ").trim();
+  if (raw.length > 0) {
+    return raw.length <= 200 ? raw : `${raw.slice(0, 197)}...`;
+  }
+  return `Feature pack for ${pack.feature.title}`;
+}
+
+export function renderPackFrontmatter(pack: FeaturePackJson): string {
+  const name = slugifyPackName(pack.feature.title);
+  const description = summarizeDescription(pack);
+  const source = pack.listing ?? `feature:${pack.feature.id}`;
+  const lines = [
+    "---",
+    `name: ${name}`,
+    `description: ${JSON.stringify(description)}`,
+    `source: ${JSON.stringify(source)}`,
+    `synthetic: ${pack.feature.synthetic ? "true" : "false"}`,
+  ];
+  if (pack.parent) {
+    lines.push(`parent: ${JSON.stringify(pack.parent)}`);
+  }
+  lines.push("---");
+  return lines.join("\n");
+}
+
+function formatNodeSection(heading: string, nodes: GraphNode[], emptyLabel: string): string {
+  const lines = [`## ${heading}`, ""];
+  if (nodes.length === 0) {
+    lines.push(`_None recorded (${emptyLabel})._`, "");
+    return lines.join("\n");
+  }
+  for (const node of nodes) {
+    lines.push(`### ${node.title} [node:${node.id}]`);
+    if (node.body.trim()) {
+      lines.push("", node.body.trim());
+    }
+    lines.push("");
+  }
+  return lines.join("\n");
+}
+
+export function renderPackMarkdown(pack: FeaturePackJson): string {
+  const source = pack.listing ?? `feature:${pack.feature.id}`;
+  const decisions = pack.nodes.filter((n) => n.type === "decision");
+  const deadEnds = pack.nodes.filter((n) => n.type === "dead_end");
+  const fixes = pack.nodes.filter((n) => n.type === "fix" || n.type === "problem");
+  const files = pack.nodes.filter((n) => n.type === "file");
+  const libraries = pack.nodes.filter((n) => n.type === "library");
+  const commits = pack.nodes.filter((n) => n.type === "commit");
+
+  const sections: string[] = [
+    renderPackFrontmatter(pack),
+    "",
+    `# ${pack.feature.title}`,
+    "",
+  ];
+
+  if (pack.feature.synthetic) {
+    sections.push("> **[SYNTHETIC]** Built from synthetic demo transcripts.", "");
+  }
+
+  sections.push(`- **Feature ID:** \`${pack.feature.id}\``);
+  sections.push(`- **Source:** \`${source}\``);
+  if (pack.parent) {
+    sections.push(`- **Parent:** \`${pack.parent}\``);
+  }
+  sections.push("");
+
+  if (pack.feature.body.trim()) {
+    sections.push(pack.feature.body.trim(), "");
+  }
+
+  sections.push(formatNodeSection("Decisions", decisions, "no approved decisions"));
+  sections.push(formatNodeSection("Dead Ends", deadEnds, "no approved dead ends"));
+  sections.push(formatNodeSection("Fixes", fixes, "no approved fixes"));
+
+  if (files.length > 0 || libraries.length > 0) {
+    sections.push("## Files & Libraries", "");
+    for (const file of files) {
+      const role = file.body.trim() ? ` — ${file.body.trim().replace(/\s+/g, " ")}` : "";
+      sections.push(`- File: \`${file.title}\` [node:${file.id}]${role}`);
+    }
+    for (const lib of libraries) {
+      const purpose = lib.body.trim() ? ` — ${lib.body.trim().replace(/\s+/g, " ")}` : "";
+      sections.push(`- Library: \`${lib.title}\` [node:${lib.id}]${purpose}`);
+    }
+    sections.push("");
+  }
+
+  if (commits.length > 0) {
+    sections.push("## Commits", "");
+    for (const commit of commits) {
+      const hash = typeof commit.data.hash === "string" ? `${commit.data.hash.slice(0, 8)} ` : "";
+      sections.push(`- \`${hash.trim() || commit.id}\` ${commit.title} [node:${commit.id}]`);
+    }
+    sections.push("");
+  }
+
+  if (pack.excerpts.length > 0) {
+    sections.push("## Redacted Excerpts", "");
+    for (const excerpt of pack.excerpts) {
+      sections.push(`- [node:${excerpt.nodeId}] ${JSON.stringify(excerpt.text)}`);
+    }
+    sections.push("");
+  }
+
+  return `${sections.join("\n").trimEnd()}\n`;
+}
+
+export function exportFeaturePack(
+  db: DatabaseSync,
+  featureId: string,
+  options: ExportPackOptions = {},
+): FeaturePack {
+  const basePack = exportFeaturePackJson(db, featureId, options);
+  const markdown = renderPackMarkdown(basePack);
+  assertNoPackLeaks(featureId, basePack.nodes, basePack.excerpts, markdown);
+  return { ...basePack, markdown };
+}
+
+function stripLeadingYamlFrontmatter(text: string): string {
+  const trimmed = text.trim();
+  const match = /^---\r?\n[\s\S]*?\r?\n---\r?\n*/.exec(trimmed);
+  return match ? trimmed.slice(match[0].length).trim() : trimmed;
+}
+
+const PACK_SYNTHESIS_SYSTEM_PROMPT = `You turn an approved engineering feature subgraph and its redacted excerpts into a concise, actionable Markdown skill document for another coding agent.
+
+Rules:
+- Use ONLY the nodes and excerpts provided. Do not invent APIs, errors, files, or metrics.
+- Cite supporting nodes inline as [node:<id>].
+- Organize clearly with sections covering Decisions, Dead Ends, Fixes, and Files & Libraries when present.
+- Do NOT output YAML frontmatter (it is prepended automatically).`;
+
+export async function exportFeaturePackWithSummary(
+  db: DatabaseSync,
+  featureId: string,
+  options: ExportPackSummaryOptions = {},
+): Promise<FeaturePackWithSummaryResult> {
+  const basePack = exportFeaturePackJson(db, featureId, options);
+  const promptNodes = basePack.nodes
+    .filter((n) => n.id !== basePack.feature.id)
+    .map((n) => ({
+      id: n.id,
+      type: n.type,
+      title: n.title,
+      body: n.body,
+      synthetic: n.synthetic,
+    }));
+
+  const response = await callAnthropicMessages(
+    {
+      maxTokens: 2048,
+      system: PACK_SYNTHESIS_SYSTEM_PROMPT,
+      messages: [
+        {
+          role: "user",
+          content: JSON.stringify({
+            feature: {
+              id: basePack.feature.id,
+              title: basePack.feature.title,
+              body: basePack.feature.body,
+              listing: basePack.listing,
+              parent: basePack.parent,
+              synthetic: basePack.feature.synthetic,
+            },
+            nodes: promptNodes,
+            excerpts: basePack.excerpts,
+          }),
+        },
+      ],
+    },
+    {
+      ...options,
+      model: options.model ?? SYNTHESIS_MODEL,
+    },
+  );
+
+  const rawText = response.text?.trim() ?? "";
+  if (!rawText) {
+    throw new Error(`Anthropic synthesis returned empty Markdown for feature ${featureId}.`);
+  }
+
+  const body = stripLeadingYamlFrontmatter(rawText);
+  const syntheticNotice = basePack.feature.synthetic
+    ? "> **[SYNTHETIC]** Built from synthetic demo transcripts.\n\n"
+    : "";
+  const markdown = `${renderPackFrontmatter(basePack)}\n\n${syntheticNotice}${body}\n`;
+
+  assertNoPackLeaks(featureId, basePack.nodes, basePack.excerpts, markdown);
+
+  return {
+    pack: { ...basePack, markdown },
+    usage: {
+      inputTokens: response.inputTokens,
+      outputTokens: response.outputTokens,
+      totalTokens: response.inputTokens + response.outputTokens,
+    },
   };
 }
