@@ -102,8 +102,11 @@ test("splitTurnsIntoChunks respects maxTurnsPerChunk and maxCharsPerChunk withou
   assert.equal(turns[1]?.text.length, 3000);
 });
 
-test("parseExtractionPayload validates messageIds and drops redacted placeholder titles", () => {
-  const validIds = new Set(["m1", "m2"]);
+test("parseExtractionPayload keeps only items with a real source turn and quotes found in it", () => {
+  const sources = new Map([
+    ["m1", "Set up graph storage"],
+    ["m2", "We switched to   node:sqlite today"],
+  ]);
   const parsed = parseExtractionPayload(
     {
       decisions: [
@@ -114,22 +117,31 @@ test("parseExtractionPayload validates messageIds and drops redacted placeholder
           messageIds: ["m2", "hallucinated-id"],
           quote: "switched to node:sqlite",
         },
+        {
+          title: "Pick Postgres",
+          chosen: "Postgres",
+          why: "scale",
+          messageIds: ["hallucinated-id"],
+          quote: "we never said this",
+        },
       ],
       files: [
         { path: "[REDACTED:path]", messageIds: ["m1"] },
-        { path: ".\\packages\\vault\\src\\db.ts", messageIds: [] },
+        { path: ".\\packages\\vault\\src\\db.ts", messageIds: ["m1"], quote: "made-up quote" },
+        { path: "packages/vault/src/extract.ts", messageIds: [] },
       ],
       libraries: [{ name: "node:sqlite", messageIds: ["m1"] }],
     },
-    validIds,
-    "m1",
+    sources,
   );
 
-  assert.equal(parsed.decisions.length, 1);
-  assert.deepEqual(parsed.decisions[0]?.messageIds, ["m2"]);
-  assert.equal(parsed.files.length, 1);
-  assert.equal(parsed.files[0]?.path, "packages/vault/src/db.ts");
-  assert.deepEqual(parsed.files[0]?.messageIds, ["m1"]);
+  // The invented decision is dropped instead of being credited to some other turn.
+  assert.deepEqual(parsed.decisions.map((d) => [d.title, d.messageIds, d.quote]), [
+    ["Use node:sqlite", ["m2"], "switched to node:sqlite"],
+  ]);
+  assert.deepEqual(parsed.files.map((f) => [f.path, f.messageIds, f.quote]), [
+    ["packages/vault/src/db.ts", ["m1"], undefined], // the quote isn't in m1, so it's cleared
+  ]);
   assert.equal(parsed.libraries.length, 1);
 });
 
@@ -324,6 +336,9 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
     "utf8",
   );
 
+  // The PLANNER_RESPONSE record (step 1) becomes this turn; extracted items must cite a real turn.
+  const modelTurnId = `${hashSessionId(convId)}:step-1`;
+
   // Antigravity chats named with --file must be in the project's allowlist.
   writeAllowlist(path.join(repoRoot, "data", "sessions.json"), "proj-test", [
     {
@@ -354,14 +369,14 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
                       title: "Use SQLite FTS5",
                       chosen: "node:sqlite FTS5",
                       why: "Built into Node runtime",
-                      messageIds: [],
+                      messageIds: [modelTurnId],
                       quote: "Used node:sqlite with FTS5 triggers",
                     },
                   ],
                   deadEnds: [],
                   fixes: [],
-                  files: [{ path: "packages/vault/src/db.ts", messageIds: [] }],
-                  libraries: [{ name: "node:sqlite", messageIds: [] }],
+                  files: [{ path: "packages/vault/src/db.ts", messageIds: [modelTurnId] }],
+                  libraries: [{ name: "node:sqlite", messageIds: [modelTurnId] }],
             },
             { prompt_tokens: 210, completion_tokens: 55 },
           ),

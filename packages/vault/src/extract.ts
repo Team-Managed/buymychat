@@ -283,36 +283,46 @@ function isRedactedPlaceholder(text: string): boolean {
   return /\[REDACTED:[a-z_]+\]/i.test(text);
 }
 
-function normalizeMessageIds(
-  raw: unknown,
-  validTurnIds: Set<string>,
-  fallbackTurnId: string,
-): string[] {
+// Only ids of turns in this chunk count; an item citing none of them has no real source.
+function normalizeMessageIds(raw: unknown, sources: Map<string, string>): string[] {
   const result: string[] = [];
-  const seen = new Set<string>();
   if (Array.isArray(raw)) {
     for (const item of raw) {
-      if (typeof item === "string" && validTurnIds.has(item) && !seen.has(item)) {
-        seen.add(item);
+      if (typeof item === "string" && sources.has(item) && !result.includes(item)) {
         result.push(item);
       }
     }
   }
-  if (result.length === 0 && fallbackTurnId) {
-    result.push(fallbackTurnId);
-  }
   return result;
 }
 
-function normalizeQuote(raw: unknown): string {
-  if (typeof raw !== "string") return "";
-  return raw.trim().replace(/\s+/g, " ").slice(0, 200);
+function collapseSpace(text: string): string {
+  return text.trim().replace(/\s+/g, " ");
 }
 
+// A quote is kept only if it really appears in one of the cited turns; the model sometimes paraphrases.
+function groundedQuote(raw: unknown, messageIds: string[], sources: Map<string, string>): string {
+  if (typeof raw !== "string") return "";
+  const quote = collapseSpace(raw).slice(0, 200);
+  const needle = quote.toLowerCase();
+  const found = messageIds.some((id) => collapseSpace(sources.get(id) ?? "").toLowerCase().includes(needle));
+  return quote && found ? quote : "";
+}
+
+/** The text a turn shows the model: its text plus its tool input, which quotes may also come from. */
+export function turnSourceText(turn: Turn): string {
+  if (turn.toolInput === undefined) return turn.text;
+  const input = typeof turn.toolInput === "string" ? turn.toolInput : JSON.stringify(turn.toolInput);
+  return `${turn.text}\n${input}`;
+}
+
+/**
+ * Validates the model's reply. `sources` maps each turn id in the chunk to its text (see turnSourceText).
+ * Items without a real source turn are dropped, and quotes not found in their cited turns are cleared.
+ */
 export function parseExtractionPayload(
   raw: unknown,
-  validTurnIds: Set<string>,
-  fallbackTurnId: string,
+  sources: Map<string, string>,
 ): RawExtractionPayload {
   const obj =
     raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
@@ -325,15 +335,16 @@ export function parseExtractionPayload(
       const title = asNonEmptyString(rec.title);
       const chosen = asNonEmptyString(rec.chosen);
       const why = asNonEmptyString(rec.why);
-      if (!title || (!chosen && !why) || isRedactedPlaceholder(title)) continue;
+      const messageIds = normalizeMessageIds(rec.messageIds, sources);
+      if (!title || (!chosen && !why) || isRedactedPlaceholder(title) || messageIds.length === 0) continue;
       const rejected = asNonEmptyString(rec.rejected);
       decisions.push({
         title,
         chosen: chosen || title,
         ...(rejected ? { rejected } : {}),
         why: why || chosen,
-        messageIds: normalizeMessageIds(rec.messageIds, validTurnIds, fallbackTurnId),
-        quote: normalizeQuote(rec.quote),
+        messageIds,
+        quote: groundedQuote(rec.quote, messageIds, sources),
       });
     }
   }
@@ -346,13 +357,14 @@ export function parseExtractionPayload(
       const title = asNonEmptyString(rec.title);
       const approach = asNonEmptyString(rec.approach);
       const whyDropped = asNonEmptyString(rec.whyDropped);
-      if (!title || (!approach && !whyDropped) || isRedactedPlaceholder(title)) continue;
+      const messageIds = normalizeMessageIds(rec.messageIds, sources);
+      if (!title || (!approach && !whyDropped) || isRedactedPlaceholder(title) || messageIds.length === 0) continue;
       deadEnds.push({
         title,
         approach: approach || title,
         whyDropped: whyDropped || approach,
-        messageIds: normalizeMessageIds(rec.messageIds, validTurnIds, fallbackTurnId),
-        quote: normalizeQuote(rec.quote),
+        messageIds,
+        quote: groundedQuote(rec.quote, messageIds, sources),
       });
     }
   }
@@ -365,13 +377,14 @@ export function parseExtractionPayload(
       const title = asNonEmptyString(rec.title);
       const symptom = asNonEmptyString(rec.symptom);
       const resolution = asNonEmptyString(rec.resolution);
-      if (!title || (!symptom && !resolution) || isRedactedPlaceholder(title)) continue;
+      const messageIds = normalizeMessageIds(rec.messageIds, sources);
+      if (!title || (!symptom && !resolution) || isRedactedPlaceholder(title) || messageIds.length === 0) continue;
       fixes.push({
         title,
         symptom: symptom || title,
         resolution: resolution || symptom,
-        messageIds: normalizeMessageIds(rec.messageIds, validTurnIds, fallbackTurnId),
-        quote: normalizeQuote(rec.quote),
+        messageIds,
+        quote: groundedQuote(rec.quote, messageIds, sources),
       });
     }
   }
@@ -384,13 +397,14 @@ export function parseExtractionPayload(
       const normalizedPath = asNonEmptyString(rec.path)
         .replace(/\\/g, "/")
         .replace(/^\.\//, "");
-      if (!normalizedPath || isRedactedPlaceholder(normalizedPath)) continue;
+      const messageIds = normalizeMessageIds(rec.messageIds, sources);
+      if (!normalizedPath || isRedactedPlaceholder(normalizedPath) || messageIds.length === 0) continue;
       const role = asNonEmptyString(rec.role);
-      const quote = normalizeQuote(rec.quote);
+      const quote = groundedQuote(rec.quote, messageIds, sources);
       files.push({
         path: normalizedPath,
         ...(role ? { role } : {}),
-        messageIds: normalizeMessageIds(rec.messageIds, validTurnIds, fallbackTurnId),
+        messageIds,
         ...(quote ? { quote } : {}),
       });
     }
@@ -402,13 +416,14 @@ export function parseExtractionPayload(
       if (!item || typeof item !== "object") continue;
       const rec = item as Record<string, unknown>;
       const name = asNonEmptyString(rec.name);
-      if (!name || isRedactedPlaceholder(name)) continue;
+      const messageIds = normalizeMessageIds(rec.messageIds, sources);
+      if (!name || isRedactedPlaceholder(name) || messageIds.length === 0) continue;
       const purpose = asNonEmptyString(rec.purpose);
-      const quote = normalizeQuote(rec.quote);
+      const quote = groundedQuote(rec.quote, messageIds, sources);
       libraries.push({
         name,
         ...(purpose ? { purpose } : {}),
-        messageIds: normalizeMessageIds(rec.messageIds, validTurnIds, fallbackTurnId),
+        messageIds,
         ...(quote ? { quote } : {}),
       });
     }
@@ -626,11 +641,9 @@ export async function extractSession(
       throw new Error(`Extraction got an incomplete reply for chunk ${chunk.index + 1}/${chunks.length} (${why})`);
     }
 
-    const fallbackTurnId = chunk.turns[0]?.id ?? turns[0]?.id ?? "";
     const extracted = parseExtractionPayload(
       JSON.parse(reply.content),
-      chunk.validTurnIds,
-      fallbackTurnId,
+      new Map(chunk.turns.map((turn) => [turn.id, turnSourceText(turn)])),
     );
     accumulateExtractedPayload(
       accMap,
