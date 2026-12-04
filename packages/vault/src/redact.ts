@@ -27,6 +27,8 @@ export type ContextualPiiOptions = {
   fetchFn?: typeof fetch;
   /** The creator's own project name. It is public, so the model is told so and it is never redacted. */
   projectName?: string;
+  /** Public names (team members, handles, products) the model must never redact. Rules still apply. */
+  keepTerms?: string[];
 };
 
 type CompiledManualRule = {
@@ -726,6 +728,20 @@ function redactUnknown(
   return value;
 }
 
+/** Public names the model must never redact, from data/keep.json: a JSON array of strings. */
+export function loadKeepList(
+  filePath: string = path.resolve(process.cwd(), "data", "keep.json"),
+): string[] {
+  if (!fs.existsSync(filePath)) {
+    return [];
+  }
+  const parsed: unknown = JSON.parse(fs.readFileSync(filePath, "utf8"));
+  if (!Array.isArray(parsed) || !parsed.every((term) => typeof term === "string")) {
+    throw new Error(`Invalid keep list at ${filePath}: expected a JSON array of strings`);
+  }
+  return parsed;
+}
+
 export function loadManualRedactions(
   filePath: string = path.resolve(process.cwd(), "data", "redactions.json"),
 ): ManualRedactionRule[] {
@@ -1142,11 +1158,17 @@ export async function redactWithPii(
   );
 
   const apiKey = options.apiKey ?? process.env.OPENAI_API_KEY;
-  const ownName = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const projectName = options.projectName ? ownName(options.projectName) : "";
-  const prompt = options.projectName
-    ? `${REVIEW_PROMPT}\n\nThis session is from the project "${options.projectName}". Its name is public: do not list it.`
-    : REVIEW_PROMPT;
+  // Compared without case or punctuation, so "BuyMyChat" matches the package name "buymychat".
+  const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const publicNames = [options.projectName, ...(options.keepTerms ?? [])].filter((name): name is string => Boolean(name));
+  const isPublic = new Set(publicNames.map(normalize));
+  const prompt = [
+    REVIEW_PROMPT,
+    options.projectName ? `This session is from the project "${options.projectName}".` : "",
+    publicNames.length > 0 ? `These names are public, so never list them: ${publicNames.join(", ")}.` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
   const fetchImpl = options.fetchFn ?? fetch;
   const maxRetries = options.maxRetries ?? 3;
   const retryBaseDelayMs = options.retryBaseDelayMs ?? 1000;
@@ -1221,8 +1243,8 @@ export async function redactWithPii(
         throw new Error("OPENAI_API_KEY is not set, so names were not checked and held tokens were redacted");
       }
       const result = await review(batch);
-      // The model sometimes still lists the project's own name; it is public, so drop those findings.
-      findings.push(...result.findings.filter((f) => !projectName || ownName(f.exactSubstring) !== projectName));
+      // The model sometimes still lists a public name; drop those findings.
+      findings.push(...result.findings.filter((f) => !isPublic.has(normalize(f.exactSubstring))));
       // Only verdicts for tokens this batch showed count; any "secret" verdict wins over "not_secret".
       const shown = new Set(batch.flatMap((item) => [...item.text.matchAll(/⟦T(\d+) /g)].map((m) => Number(m[1]))));
       for (const { id, verdict } of result.tokens) {

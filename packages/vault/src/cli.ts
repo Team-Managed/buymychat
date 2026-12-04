@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 import { discoverClaudeCodeSessions, discoverProjectSessions } from "./discover.ts";
 import { parseSessionWithMeta } from "./parse.ts";
-import { loadManualRedactions, redactSession, scanForLeaks, type RedactedSessionMeta } from "./redact.ts";
+import { loadKeepList, loadManualRedactions, redactSession, scanForLeaks, type RedactedSessionMeta } from "./redact.ts";
 import type { RedactionKind, RedactionSpan, SessionMetadata, Turn } from "./types.ts";
 
 type CliOptions = {
@@ -113,6 +113,7 @@ export async function runCli(argv: string[]): Promise<number> {
 
   const manualRedactions = loadManualRedactions(path.join(opts.repoRoot, "data", "redactions.json"));
   const projectName = readProjectName(opts.repoRoot);
+  const keepTerms = loadKeepList(path.join(opts.repoRoot, "data", "keep.json"));
   const reports: ProcessedSessionReport[] = [];
   let totalLeaks = 0;
 
@@ -137,6 +138,7 @@ export async function runCli(argv: string[]): Promise<number> {
       repoRoot: opts.repoRoot,
       manualRedactions,
       projectName,
+      keepTerms,
     });
 
     const leakFindings = scanForLeaks(redacted.turns);

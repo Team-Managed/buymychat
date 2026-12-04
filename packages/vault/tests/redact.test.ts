@@ -5,6 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
+  loadKeepList,
   loadManualRedactions,
   redact,
   redactSession,
@@ -166,6 +167,18 @@ test("redact removes emails, API keys, 0x keys, Hedera DER keys and .env secrets
   assert.deepEqual(scanForLeaks(turns), []);
 });
 
+test("loadKeepList reads data/keep.json and rejects anything but an array of strings", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-keep-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "keep.json");
+
+  assert.deepEqual(loadKeepList(file), []);
+  fs.writeFileSync(file, JSON.stringify(["Kunal", "Tyra"]), "utf8");
+  assert.deepEqual(loadKeepList(file), ["Kunal", "Tyra"]);
+  fs.writeFileSync(file, JSON.stringify({ keep: ["Kunal"] }), "utf8");
+  assert.throws(() => loadKeepList(file), /array of strings/);
+});
+
 test("redact applies manual rules from data/redactions.json and scanForLeaks catches missed leaks", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-redact-"));
   const redactionsFile = path.join(tmpDir, "redactions.json");
@@ -312,6 +325,7 @@ test("redactWithPii sends only rule-redacted text to the model, applies its find
           findings: [
             { turnId: "t-pii", exactSubstring: "Alice Johnson", category: "person_name", reason: "individual name" },
             { turnId: "t-pii", exactSubstring: "BuyMyChat", category: "client_detail", reason: "project name" },
+            { turnId: "t-pii", exactSubstring: "Kunal", category: "person_name", reason: "team member" },
           ],
         }),
       );
@@ -325,18 +339,20 @@ test("redactWithPii sends only rule-redacted text to the model, applies its find
 
   const rawTurn = makeTurn({
     id: "t-pii",
-    text: "Alice Johnson shared the BuyMyChat key sk-ant-api03-neverSendRawKey1234",
+    text: "Alice Johnson shared the BuyMyChat key with Kunal: sk-ant-api03-neverSendRawKey1234",
   });
   const finalResult = await redactWithPii([rawTurn], {
     apiKey: "test-openai-key",
     apiUrl: `http://127.0.0.1:${addr.port}/v1/chat/completions`,
     projectName: "buymychat",
+    keepTerms: ["kunal"],
   });
 
   assert.equal(receivedPayload.includes("neverSendRawKey1234"), false);
   assert.match(receivedPayload, /project \\"buymychat\\"/);
-  // The project's own name stays even though the model listed it.
-  assert.equal(finalResult.turns[0]?.text, "[REDACTED:manual] shared the BuyMyChat key [REDACTED:secret]");
+  assert.match(receivedPayload, /never list them: buymychat, kunal/);
+  // The project's name and kept names stay even though the model listed them.
+  assert.equal(finalResult.turns[0]?.text, "[REDACTED:manual] shared the BuyMyChat key with Kunal: [REDACTED:secret]");
   assert.ok(finalResult.spans.some((s) => s.kind === "manual" && s.reason.includes("person_name")));
   for (const span of finalResult.spans) {
     assert.equal(finalResult.turns[0]?.text.slice(span.start, span.end), `[REDACTED:${span.kind}]`);
@@ -346,7 +362,7 @@ test("redactWithPii sends only rule-redacted text to the model, applies its find
 
   // Without a key the rules still run; the turn is reported as not reviewed by the model.
   const fallback = await redactWithPii([rawTurn], { apiKey: "" });
-  assert.equal(fallback.turns[0]?.text, "Alice Johnson shared the BuyMyChat key [REDACTED:secret]");
+  assert.equal(fallback.turns[0]?.text, "Alice Johnson shared the BuyMyChat key with Kunal: [REDACTED:secret]");
   assert.deepEqual(fallback.unreviewedTurnIds, ["t-pii"]);
   assert.match(fallback.reviewError ?? "", /OPENAI_API_KEY/);
 });
