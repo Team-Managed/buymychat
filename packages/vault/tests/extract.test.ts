@@ -317,7 +317,15 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
 
   // Antigravity chats named with --file must be in the project's allowlist.
   writeAllowlist(path.join(repoRoot, "data", "sessions.json"), "proj-test", [
-    { sessionId: convId, sessionHash: hashSessionId(convId), projectId: "proj-test", transcriptPath },
+    {
+      sessionId: convId,
+      sessionHash: hashSessionId(convId),
+      projectId: "proj-test",
+      transcriptPath,
+      // Agent-written metadata: must reach the graph redacted, with the parent ID hashed.
+      title: "Store graph for /Users/demo/notes.md",
+      parentConversationId: "raw-parent-conversation",
+    },
   ]);
 
   const server = http.createServer((req, res) => {
@@ -414,6 +422,11 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
     assert.ok(allHits.length >= 1);
     assert.equal(allHits[0]?.title, "Use SQLite FTS5");
     assert.equal(JSON.stringify(listNodes(db)).includes("HIDDEN CLI THINKING"), false);
+
+    const [sessionNode] = listNodes(db, { type: "session" });
+    assert.equal(sessionNode?.title, "Store graph for [REDACTED:path]");
+    assert.equal(sessionNode?.data.parentSessionHash, hashSessionId("raw-parent-conversation"));
+    assert.equal(JSON.stringify(sessionNode).includes("raw-parent-conversation"), false);
   } finally {
     db.close();
   }

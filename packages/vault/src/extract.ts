@@ -10,13 +10,12 @@ import {
   type UpsertNodeInput,
 } from "./db.ts";
 import { callOpenAiJson, type OpenAiClientOptions } from "./openai.ts";
-import { scanForLeaks } from "./redact.ts";
+import { scanForLeaks, type RedactedSessionMeta } from "./redact.ts";
 import type {
   ExtractionUsage,
   GraphEdge,
   GraphNode,
   NodeType,
-  ParsedSession,
   ProvenanceRow,
   Turn,
 } from "./types.ts";
@@ -86,6 +85,9 @@ export type ExtractOptions = OpenAiClientOptions & {
   maxTurnsPerChunk?: number;
   maxCharsPerChunk?: number;
 };
+
+/** A session after redactSession(): redacted turns, and metadata with a redacted title and hashed IDs. */
+export type RedactedSession = { meta: RedactedSessionMeta; turns: Turn[] };
 
 export type SessionExtractionResult = {
   sessionNode: UpsertNodeInput;
@@ -551,7 +553,7 @@ function accumulateExtractedPayload(
 }
 
 export async function extractSession(
-  session: ParsedSession,
+  session: RedactedSession,
   options: ExtractOptions = {},
 ): Promise<SessionExtractionResult> {
   const leakFindings = scanForLeaks(session.turns);
@@ -582,8 +584,8 @@ export async function extractSession(
       ...(gitBranch ? { gitBranch } : {}),
       ...(meta.createTime ? { createTime: meta.createTime } : {}),
       ...(meta.updateTime ? { updateTime: meta.updateTime } : {}),
-      ...(meta.parentConversationId ? { parentConversationId: meta.parentConversationId } : {}),
-      ...(meta.rootConversationId ? { rootConversationId: meta.rootConversationId } : {}),
+      ...(meta.parentSessionHash ? { parentSessionHash: meta.parentSessionHash } : {}),
+      ...(meta.rootSessionHash ? { rootSessionHash: meta.rootSessionHash } : {}),
     },
   };
 
@@ -698,7 +700,7 @@ export async function extractSession(
 
 export async function ingestSessionToDb(
   db: DatabaseSync,
-  session: ParsedSession,
+  session: RedactedSession,
   options: ExtractOptions = {},
 ): Promise<SessionIngestResult> {
   if (options.featureId && !getNodeById(db, options.featureId)) {

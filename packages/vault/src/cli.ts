@@ -21,7 +21,6 @@ import type {
   GraphNode,
   ManualRedactionRule,
   NodeType,
-  ParsedSession,
   RedactionKind,
   RedactionSpan,
   SessionMetadata,
@@ -163,7 +162,6 @@ async function prepareRedactedSession(
   settings: RedactionSettings,
   fetchFn?: typeof fetch,
 ): Promise<{
-  parsed: ParsedSession;
   redacted: Awaited<ReturnType<typeof redactSession>>;
   leakFindings: string[];
 }> {
@@ -195,7 +193,7 @@ async function prepareRedactedSession(
     );
   }
 
-  return { parsed, redacted, leakFindings: scanForLeaks(redacted.turns) };
+  return { redacted, leakFindings: scanForLeaks(redacted.turns) };
 }
 
 export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): Promise<number> {
@@ -244,7 +242,8 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
 
         const ingested = await ingestSessionToDb(
           db,
-          { meta: prepared.parsed.meta, turns: prepared.redacted.turns },
+          // The session node is built from redacted metadata: title, summary and IDs never go in raw.
+          prepared.redacted,
           {
             ...(opts.featureId ? { featureId: opts.featureId } : {}),
             ...(opts.apiUrl ? { apiUrl: opts.apiUrl } : {}),
