@@ -14,9 +14,7 @@ import {
   loadEnvDefaultsFromAncestors,
   readEnvSetting,
   resolveFacilitatorUrl,
-  startX402HelloServer,
-  type X402HelloAsset,
-} from "./server.ts";
+} from "../../src/env.ts";
 
 export type HederaClientConfig = {
   accountId: string;
@@ -135,7 +133,9 @@ function isExecutedDirectly(): boolean {
 
 async function runCli(): Promise<void> {
   const args = process.argv.slice(2);
-  const selfHost = args.includes("--self");
+  if (args.includes("--self")) {
+    throw new Error("The knowledge agent is the only server. Start it with `pnpm --filter @buymychat/agents start:knowledge`.");
+  }
   const positionalUrl = args.find((arg) => !arg.startsWith("-"));
 
   const envDefaults = loadEnvDefaultsFromAncestors(import.meta.dirname);
@@ -143,61 +143,36 @@ async function runCli(): Promise<void> {
 
   const buyerAccountId = getEnv("BUYER_ACCOUNT_ID") ?? "";
   const buyerPrivateKey = getEnv("BUYER_PRIVATE_KEY") ?? "";
-  const creatorAccountId = getEnv("CREATOR_ACCOUNT_ID") ?? "";
   const facilitatorUrl = resolveFacilitatorUrl(getEnv("X402_FACILITATOR_URL"));
-  const assetRaw = (getEnv("X402_ASSET") ?? "HBAR").toUpperCase();
-  const asset: X402HelloAsset = assetRaw === "USDC" ? "USDC" : "HBAR";
-  const amount = getEnv("X402_AMOUNT");
 
   if (!buyerAccountId.trim() || !buyerPrivateKey.trim()) {
     throw new Error("BUYER_ACCOUNT_ID and BUYER_PRIVATE_KEY must be set in environment or .env");
   }
 
-  let runningServer: Awaited<ReturnType<typeof startX402HelloServer>> | null = null;
-  try {
-    let targetUrl = positionalUrl ?? getEnv("X402_URL") ?? "http://127.0.0.1:4021/paid";
-    if (selfHost) {
-      if (!creatorAccountId.trim()) {
-        throw new Error("CREATOR_ACCOUNT_ID must be set in environment or .env when using --self");
-      }
-      runningServer = await startX402HelloServer({
-        payTo: creatorAccountId,
+  const targetUrl = positionalUrl ?? getEnv("X402_URL");
+  if (!targetUrl) throw new Error("Pass a paid endpoint URL or set X402_URL in .env.");
+  const result = await payX402Endpoint({
+    url: targetUrl,
+    accountId: buyerAccountId,
+    privateKey: buyerPrivateKey,
+  });
+
+  console.log(
+    JSON.stringify(
+      {
+        targetUrl,
+        buyerAccountId: buyerAccountId.trim(),
         facilitatorUrl,
-        asset,
-        amount,
-        port: 0,
-      });
-      targetUrl = `${runningServer.url}/paid`;
-    }
+        asset: "HBAR",
+        ...result,
+      },
+      null,
+      2,
+    ),
+  );
 
-    const result = await payX402Endpoint({
-      url: targetUrl,
-      accountId: buyerAccountId,
-      privateKey: buyerPrivateKey,
-    });
-
-    console.log(
-      JSON.stringify(
-        {
-          targetUrl,
-          buyerAccountId: buyerAccountId.trim(),
-          payTo: runningServer?.payTo ?? (creatorAccountId.trim() || null),
-          facilitatorUrl,
-          asset,
-          ...result,
-        },
-        null,
-        2,
-      ),
-    );
-
-    if (result.status !== 200 || !result.settlement?.success) {
-      process.exitCode = 1;
-    }
-  } finally {
-    if (runningServer) {
-      await runningServer.close();
-    }
+  if (result.status !== 200 || !result.settlement?.success) {
+    process.exitCode = 1;
   }
 }
 

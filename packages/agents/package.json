@@ -4,18 +4,19 @@
   "private": true,
   "type": "module",
   "description": "Knowledge agent and broker agent: x402 on Hedera, HCS ledgers, royalties (BMC-14, BMC-15, BMC-20)",
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
+      "types": "./dist/src/index.d.ts",
+      "default": "./dist/src/index.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
+    "start:knowledge": "node server.ts",
     "seed:ens": "node src/seed-ens.ts"
   },
   "dependencies": {
