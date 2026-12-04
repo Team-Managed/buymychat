@@ -1,11 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { listNodes, openGraphDb, type GraphNode } from "@buymychat/vault";
+import { getAddress, type Address } from "viem";
 import {
   buildSeedTreePlan,
+  delegateSubtreeAccess,
   listListings,
   readAgent,
   seedBuymychatEnsTree,
+  verifySubtreePermissions,
   type SeedTreePlanOptions,
 } from "./ens.ts";
 
@@ -20,6 +23,7 @@ type CliFlags = {
   tyraUrl?: string;
   minalUrl?: string;
   mcpEndpoint?: string;
+  delegations: Array<{ ens: string; account: Address }>;
   dryRun: boolean;
   force: boolean;
   verify: boolean;
@@ -41,6 +45,7 @@ function loadRepoEnvIfNeeded(): void {
 
 function parseArgs(argv: string[]): CliFlags {
   const flags: CliFlags = {
+    delegations: [],
     dryRun: false,
     force: false,
     verify: false,
@@ -103,6 +108,19 @@ function parseArgs(argv: string[]): CliFlags {
         flags.mcpEndpoint = next;
         i++;
         break;
+      case "--delegate": {
+        if (!next) throw new Error("--delegate requires <ens>=<evmAddress>.");
+        const eq = next.indexOf("=");
+        if (eq <= 0 || eq === next.length - 1) {
+          throw new Error(`Invalid --delegate format "${next}"; expected <ens>=<evmAddress>.`);
+        }
+        flags.delegations.push({
+          ens: next.slice(0, eq).trim(),
+          account: getAddress(next.slice(eq + 1).trim()),
+        });
+        i++;
+        break;
+      }
       case "--dry-run":
         flags.dryRun = true;
         break;
@@ -161,6 +179,17 @@ async function main(): Promise<void> {
     forceRecords: flags.force,
   });
 
+  const delegations = [];
+  for (const item of flags.delegations) {
+    const res = await delegateSubtreeAccess(item.ens, item.account, {
+      parentName: result.parentName,
+    });
+    const verified = flags.verify
+      ? await verifySubtreePermissions(item.ens, item.account)
+      : undefined;
+    delegations.push({ ...res, verified });
+  }
+
   console.log(
     JSON.stringify(
       {
@@ -185,6 +214,7 @@ async function main(): Promise<void> {
           parentIndexTxHash: l.parentIndexTxHash,
           txCount: l.txHashes.length,
         })),
+        delegations,
       },
       null,
       2,
