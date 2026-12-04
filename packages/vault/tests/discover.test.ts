@@ -4,11 +4,8 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import {
-  discoverProjectSessions,
-  resolveTranscriptFile,
-  verifyTranscriptBelongsToRepo,
-} from "../src/discover.ts";
+import { discoverProjectSessions, resolveTranscriptFile, writeAllowlist } from "../src/discover.ts";
+import { hashSessionId } from "../src/parse.ts";
 
 function makeTempDir(t: test.TestContext): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-discover-"));
@@ -39,37 +36,31 @@ test("resolveTranscriptFile prefers transcript_full.jsonl over transcript.jsonl"
   assert.equal(resolveTranscriptFile(id, appDataDir), full);
 });
 
-test("verifyTranscriptBelongsToRepo enforces exact repo root boundary", (t) => {
+test("discoverProjectSessions accepts explicit chats only when they are in the project allowlist", async (t) => {
   const tmp = makeTempDir(t);
+  const appDataDir = path.join(tmp, "app");
   const repoRoot = path.join(tmp, "buymychat");
-  const validPath = path.join(tmp, "valid.jsonl");
-  const siblingPath = path.join(tmp, "sibling.jsonl");
+  const allowlistPath = path.join(repoRoot, "data", "sessions.json");
+  // Both chats mention the repo path; only the allowlisted one belongs to this project.
+  const mentionsRepo = `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"Open ${path.join(repoRoot, "README.md").replaceAll("\\", "\\\\")}"}\n`;
+  const ours = writeTranscript(appDataDir, "conv-ours", "transcript_full.jsonl", mentionsRepo);
+  const other = writeTranscript(appDataDir, "conv-other-project", "transcript_full.jsonl", mentionsRepo);
+  writeAllowlist(allowlistPath, "proj-bmc", [
+    { sessionId: "conv-ours", sessionHash: hashSessionId("conv-ours"), projectId: "proj-bmc", transcriptPath: ours },
+  ]);
 
-  fs.writeFileSync(
-    validPath,
-    JSON.stringify({
-      step_index: 0,
-      source: "USER_EXPLICIT",
-      type: "USER_INPUT",
-      status: "DONE",
-      content: `Active Document: ${path.join(repoRoot, "AGENTS.md")}`,
-    }) + "\n",
-    "utf8",
-  );
-  fs.writeFileSync(
-    siblingPath,
-    JSON.stringify({
-      step_index: 0,
-      source: "USER_EXPLICIT",
-      type: "USER_INPUT",
-      status: "DONE",
-      content: `Active Document: ${path.join(tmp, "buymychat-other", "AGENTS.md")}`,
-    }) + "\n",
-    "utf8",
-  );
+  const result = await discoverProjectSessions({
+    repoRoot,
+    appDataDir,
+    allowlistPath,
+    projectId: "proj-bmc",
+    conversationIds: ["conv-other-project"],
+    files: [ours, other],
+  });
 
-  assert.equal(verifyTranscriptBelongsToRepo(validPath, repoRoot), true);
-  assert.equal(verifyTranscriptBelongsToRepo(siblingPath, repoRoot), false);
+  assert.deepEqual(result.sessions.map((s) => s.sessionId), ["conv-ours"]);
+  assert.deepEqual(result.skipped.map((s) => s.id), ["conv-other-project", "conv-other-project"]);
+  assert.match(result.skipped[0]!.reason, /allowlist/);
 });
 
 test("discoverProjectSessions refuses ConversationService query when projectId is missing", async (t) => {

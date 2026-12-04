@@ -57,10 +57,6 @@ type RawConversation = {
   };
 };
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 export function defaultAppDataDir(): string {
   return process.env.ANTIGRAVITY_APP_DATA_DIR || path.join(os.homedir(), ".gemini", "antigravity");
 }
@@ -83,41 +79,6 @@ export function resolveTranscriptFile(
     return compactPath;
   }
   return null;
-}
-
-function buildRepoMatchRegex(repoRoot: string): RegExp {
-  const resolved = path.resolve(repoRoot).replaceAll("\\", "/").replace(/\/+$/, "");
-  const sep = "(?:\\\\{1,2}|\\/)";
-  const winMatch = resolved.match(/^([A-Za-z]:)(?:\/(.*))?$/);
-
-  let rootPattern: string;
-  if (winMatch?.[1]) {
-    const drive = escapeRegExp(winMatch[1]);
-    const rest = (winMatch[2] ?? "").split("/").filter(Boolean).map(escapeRegExp);
-    rootPattern = rest.length > 0 ? `${drive}${sep}${rest.join(sep)}` : drive;
-  } else {
-    const rest = resolved.split("/").filter(Boolean).map(escapeRegExp);
-    rootPattern = `\\/${rest.join(sep)}`;
-  }
-
-  const boundary = `(?:$|[/\\\\"'<>|)\\]\\s])`;
-  const flags = process.platform === "win32" || /^[A-Za-z]:/.test(resolved) ? "i" : "";
-  return new RegExp(`(?:file:\\/\\/\\/)?${rootPattern}${boundary}`, flags);
-}
-
-export function verifyTranscriptBelongsToRepo(transcriptPath: string, repoRoot: string): boolean {
-  if (!fs.existsSync(transcriptPath)) {
-    return false;
-  }
-  const matcher = buildRepoMatchRegex(repoRoot);
-  const raw = fs.readFileSync(transcriptPath, "utf8");
-  const lines = raw.split(/\r?\n/);
-  for (const line of lines) {
-    if (line && matcher.test(line)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 export function readAllowlist(allowlistPath: string): AllowlistFile | null {
@@ -203,58 +164,39 @@ export async function discoverProjectSessions(
   const explicitFiles = options.files ?? [];
   const explicitIds = options.conversationIds ?? [];
   if (explicitFiles.length > 0 || explicitIds.length > 0) {
+    // Only chats in the projectId-filtered allowlist count as this project's, so a chat from
+    // another project that happens to mention this repo is never parsed.
     const cached = readAllowlist(allowlistPath);
+    if (cached && projectId && cached.projectId !== projectId) {
+      throw new Error(
+        `Allowlist projectId (${cached.projectId}) does not match requested projectId (${projectId}).`,
+      );
+    }
     const cachedById = new Map<string, DiscoveredSession>();
     for (const s of cached?.sessions ?? []) {
       cachedById.set(s.sessionId, s);
     }
+    const notListed = `Not in this project's session allowlist (${allowlistPath}); run discovery with ConversationService first`;
 
     const sessions: DiscoveredSession[] = [];
     const skipped: Array<{ id: string; reason: string }> = [];
+    const requested = [
+      ...explicitIds.map((id) => ({ id, file: resolveTranscriptFile(id, appDataDir) })),
+      ...explicitFiles.map((filePath) => {
+        const file = path.resolve(filePath);
+        return { id: deriveSessionIdFromPath(file), file: fs.existsSync(file) ? file : null };
+      }),
+    ];
 
-    for (const id of explicitIds) {
-      const resolved = resolveTranscriptFile(id, appDataDir);
-      if (!resolved) {
+    for (const { id, file } of requested) {
+      const prev = cachedById.get(id);
+      if (!prev) {
+        skipped.push({ id, reason: notListed });
+      } else if (!file) {
         skipped.push({ id, reason: "Transcript log file not found" });
-        continue;
+      } else {
+        sessions.push({ ...prev, transcriptPath: file });
       }
-      const inAllowlist = cachedById.has(id);
-      if (!inAllowlist && !verifyTranscriptBelongsToRepo(resolved, repoRoot)) {
-        skipped.push({ id, reason: "Transcript does not reference repository root" });
-        continue;
-      }
-      const prev = cachedById.get(id);
-      sessions.push({
-        ...(prev ?? {
-          sessionId: id,
-          sessionHash: hashSessionId(id),
-          projectId: projectId || cached?.projectId || "explicit",
-        }),
-        transcriptPath: resolved,
-      });
-    }
-
-    for (const filePath of explicitFiles) {
-      const resolved = path.resolve(filePath);
-      const id = deriveSessionIdFromPath(resolved);
-      if (!fs.existsSync(resolved)) {
-        skipped.push({ id, reason: "Transcript file not found" });
-        continue;
-      }
-      const inAllowlist = cachedById.has(id);
-      if (!inAllowlist && !verifyTranscriptBelongsToRepo(resolved, repoRoot)) {
-        skipped.push({ id, reason: "Transcript does not reference repository root" });
-        continue;
-      }
-      const prev = cachedById.get(id);
-      sessions.push({
-        ...(prev ?? {
-          sessionId: id,
-          sessionHash: hashSessionId(id),
-          projectId: projectId || cached?.projectId || "explicit",
-        }),
-        transcriptPath: resolved,
-      });
     }
 
     return { source: "explicit", sessions, skipped };
