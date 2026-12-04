@@ -1,13 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { decodeFunctionData, parseAbi } from "viem";
 import {
   DEFAULT_ENS_CACHE_TTL_MS,
   DEFAULT_ENS_PARENT_NAME,
   DEFAULT_SEPOLIA_RPC_URL,
+  EAC_ALL_ROLES,
   ENS_TEXT_KEYS,
+  REGISTRY_ROLES,
+  RESOLVER_ROLES,
   SEPOLIA_ENS_CONTRACTS,
+  buildDeployPermissionedResolverCalldata,
+  buildDeployUserRegistryCalldata,
   createEnsReadCache,
   decodeEnsip31PaymentPreference,
+  deriveDeterministicSalt,
   encodeEnsip31PaymentPreference,
   encodeErc7930ChainId,
   encodeErc7930EvmAddress,
@@ -16,6 +23,7 @@ import {
   hederaEntityToEvmAddress,
   normalizeEnsName,
   parseAgentRecords,
+  parseEnsOwnerPrivateKey,
   parseListingRecords,
   parseUsdDecimalString,
   resolveEnsRpcUrl,
@@ -169,4 +177,55 @@ test("createEnsReadCache caches values for 60s TTL and refreshes after expiratio
   });
   assert.equal(third, "0.05");
   assert.equal(calls, 2);
+});
+
+test("parseEnsOwnerPrivateKey normalizes 64-hex keys and rejects invalid keys", () => {
+  const raw = "ab".repeat(32);
+  assert.equal(parseEnsOwnerPrivateKey(raw), `0x${raw}`);
+  assert.equal(parseEnsOwnerPrivateKey(` 0x${raw} `), `0x${raw}`);
+  assert.throws(() => parseEnsOwnerPrivateKey("   "), /private key/i);
+  assert.throws(() => parseEnsOwnerPrivateKey("0x1234"), /private key/i);
+});
+
+test("ENSv2 role bitmaps, deterministic salts, and VerifiableFactory proxy init calldata match ABI", () => {
+  assert.equal(REGISTRY_ROLES.ROLE_REGISTRAR, 1n << 0n);
+  assert.equal(REGISTRY_ROLES.ROLE_SET_PARENT, 1n << 8n);
+  assert.equal(REGISTRY_ROLES.ROLE_SET_SUBREGISTRY, 1n << 20n);
+  assert.equal(REGISTRY_ROLES.ROLE_SET_RESOLVER, 1n << 24n);
+  assert.equal(RESOLVER_ROLES.ROLE_SET_ADDRESS, 1n << 0n);
+  assert.equal(RESOLVER_ROLES.ROLE_SET_TEXT, 1n << 4n);
+  assert.equal(RESOLVER_ROLES.ROLE_SET_DATA, 1n << 24n);
+  assert.equal(
+    EAC_ALL_ROLES,
+    0x1111111111111111111111111111111111111111111111111111111111111111n,
+  );
+
+  const saltA = deriveDeterministicSalt("user-registry", "BuyMyChat.eth");
+  const saltB = deriveDeterministicSalt("user-registry", "buymychat.eth");
+  const saltC = deriveDeterministicSalt("permissioned-resolver", "buymychat.eth");
+  assert.equal(saltA, saltB);
+  assert.notEqual(saltA, saltC);
+
+  const owner = "0x64a5e52b3e0412f5A094a1A810f83491fC743c5b" as const;
+  const delegate = "0x1111111111111111111111111111111111111111" as const;
+  const userRegData = buildDeployUserRegistryCalldata(owner);
+  const decodedReg = decodeFunctionData({
+    abi: parseAbi(["function initialize((address account, uint256 roleBitmap)[] grants)"]),
+    data: userRegData,
+  });
+  assert.equal(decodedReg.functionName, "initialize");
+  assert.equal(decodedReg.args[0][0]?.account, owner);
+  assert.equal(decodedReg.args[0][0]?.roleBitmap, EAC_ALL_ROLES);
+
+  const resolverData = buildDeployPermissionedResolverCalldata([owner, delegate, owner]);
+  const decodedRes = decodeFunctionData({
+    abi: parseAbi(["function initialize((address account, uint256 roleBitmap)[] grants, bytes[] calls)"]),
+    data: resolverData,
+  });
+  assert.equal(decodedRes.functionName, "initialize");
+  assert.equal(decodedRes.args[0].length, 2);
+  assert.equal(decodedRes.args[0][0]?.account, owner);
+  assert.equal(decodedRes.args[0][1]?.account, delegate);
+  assert.equal(decodedRes.args[0][0]?.roleBitmap, EAC_ALL_ROLES);
+  assert.deepEqual(decodedRes.args[1], []);
 });

@@ -1,18 +1,23 @@
 import {
   bytesToHex,
   createPublicClient,
+  createWalletClient,
   decodeFunctionResult,
   encodeFunctionData,
   getAddress,
   hexToBytes,
   http,
+  keccak256,
   parseAbi,
+  toBytes,
   zeroAddress,
   type Address,
   type Hex,
   type PublicClient,
   type Transport,
+  type WalletClient,
 } from "viem";
+import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { sepolia, type Chain } from "viem/chains";
 import {
   getEnsAddress,
@@ -28,6 +33,57 @@ export const DEFAULT_SEPOLIA_RPC_URL = "https://ethereum-sepolia-rpc.publicnode.
 export const DEFAULT_ENS_CACHE_TTL_MS = 60_000;
 export const HEDERA_TESTNET_EVM_CHAIN_ID = 296;
 export const ETH_COIN_TYPE = 60n;
+
+export const EAC_ALL_ROLES =
+  0x1111111111111111111111111111111111111111111111111111111111111111n;
+
+export const REGISTRY_ROLES = {
+  ROLE_REGISTRAR: 1n << 0n,
+  ROLE_REGISTRAR_ADMIN: (1n << 0n) << 128n,
+  ROLE_REGISTER_RESERVED: 1n << 4n,
+  ROLE_REGISTER_RESERVED_ADMIN: (1n << 4n) << 128n,
+  ROLE_SET_PARENT: 1n << 8n,
+  ROLE_SET_PARENT_ADMIN: (1n << 8n) << 128n,
+  ROLE_UNREGISTER: 1n << 12n,
+  ROLE_UNREGISTER_ADMIN: (1n << 12n) << 128n,
+  ROLE_RENEW: 1n << 16n,
+  ROLE_RENEW_ADMIN: (1n << 16n) << 128n,
+  ROLE_SET_SUBREGISTRY: 1n << 20n,
+  ROLE_SET_SUBREGISTRY_ADMIN: (1n << 20n) << 128n,
+  ROLE_SET_RESOLVER: 1n << 24n,
+  ROLE_SET_RESOLVER_ADMIN: (1n << 24n) << 128n,
+  ROLE_CAN_TRANSFER_ADMIN: (1n << 28n) << 128n,
+} as const;
+
+export const DEFAULT_SUBNAME_ROLES =
+  REGISTRY_ROLES.ROLE_UNREGISTER |
+  REGISTRY_ROLES.ROLE_UNREGISTER_ADMIN |
+  REGISTRY_ROLES.ROLE_RENEW |
+  REGISTRY_ROLES.ROLE_RENEW_ADMIN |
+  REGISTRY_ROLES.ROLE_SET_SUBREGISTRY |
+  REGISTRY_ROLES.ROLE_SET_SUBREGISTRY_ADMIN |
+  REGISTRY_ROLES.ROLE_SET_RESOLVER |
+  REGISTRY_ROLES.ROLE_SET_RESOLVER_ADMIN |
+  REGISTRY_ROLES.ROLE_CAN_TRANSFER_ADMIN;
+
+export const RESOLVER_ROLES = {
+  ROLE_SET_ADDRESS: 1n << 0n,
+  ROLE_SET_ADDRESS_ADMIN: (1n << 0n) << 128n,
+  ROLE_SET_TEXT: 1n << 4n,
+  ROLE_SET_TEXT_ADMIN: (1n << 4n) << 128n,
+  ROLE_SET_CONTENTHASH: 1n << 8n,
+  ROLE_SET_CONTENTHASH_ADMIN: (1n << 8n) << 128n,
+  ROLE_SET_ABI: 1n << 12n,
+  ROLE_SET_ABI_ADMIN: (1n << 12n) << 128n,
+  ROLE_SET_INTERFACE: 1n << 16n,
+  ROLE_SET_INTERFACE_ADMIN: (1n << 16n) << 128n,
+  ROLE_SET_NAME: 1n << 20n,
+  ROLE_SET_NAME_ADMIN: (1n << 20n) << 128n,
+  ROLE_SET_DATA: 1n << 24n,
+  ROLE_SET_DATA_ADMIN: (1n << 24n) << 128n,
+  ROLE_LINK: 1n << 28n,
+  ROLE_LINK_ADMIN: (1n << 28n) << 128n,
+} as const;
 
 /**
  * Verified live Sepolia ENSv2 contract addresses (queried from on-chain
@@ -76,12 +132,42 @@ export const STANDARD_READ_KEYS: readonly string[] = [
 ];
 
 const REGISTRY_READ_ABI = parseAbi([
+  "function getParent() view returns (address, string)",
   "function getSubregistry(string label) view returns (address)",
   "function getResolver(string label) view returns (address)",
   "function findOwner(string label) view returns (address)",
   "function findExpiry(string label) view returns (uint64)",
   "function findTokenId(string label) view returns (uint256)",
+  "function hasRoles(uint256 anyId, uint256 roleBitmap, address account) view returns (bool)",
+  "function hasRootRoles(uint256 roleBitmap, address account) view returns (bool)",
   "event LabelRegistered(uint256 indexed tokenId, bytes32 indexed labelHash, string label, address owner, uint64 expiry, address indexed sender)",
+]);
+
+const REGISTRY_WRITE_ABI = parseAbi([
+  "function initialize((address account, uint256 roleBitmap)[] grants)",
+  "function register(string label, address owner, address registry, address resolver, uint256 roleBitmap, uint64 expiry) returns (uint256)",
+  "function setSubregistry(uint256 anyId, address registry)",
+  "function setResolver(uint256 anyId, address resolver)",
+  "function setParent(address parent, string label)",
+  "function grantRoles(uint256 anyId, uint256 roleBitmap, address account) returns (bool)",
+  "function grantRootRoles(uint256 roleBitmap, address account) returns (bool)",
+]);
+
+const VERIFIABLE_FACTORY_ABI = parseAbi([
+  "function predictProxyAddress(address deployer, uint256 salt) view returns (address)",
+  "function deployProxy(address implementation, uint256 salt, bytes data) returns (address)",
+]);
+
+const PERMISSIONED_RESOLVER_ABI = parseAbi([
+  "function initialize((address account, uint256 roleBitmap)[] grants, bytes[] calls)",
+  "function setAddress(bytes name, uint256 coinType, bytes addressBytes)",
+  "function setText(bytes name, string key, string value)",
+  "function setData(bytes name, string key, bytes value)",
+  "function multicall(bytes[] calls) returns (bytes[])",
+  "function grantSetterRoles(bytes setter, address account) returns (bool)",
+  "function grantRootRoles(uint256 roleBitmap, address account) returns (bool)",
+  "function hasRoles(uint256 resource, uint256 roleBitmap, address account) view returns (bool)",
+  "function hasRootRoles(uint256 roleBitmap, address account) view returns (bool)",
 ]);
 
 const RESOLVE_ABI = parseAbi([
@@ -707,6 +793,498 @@ export async function discoverSubnames(
   }
 
   return [...discovered].sort();
+}
+
+export type EnsWriteOptions = EnsClientOptions & {
+  privateKey?: string;
+  walletClient?: WalletClient<Transport, Chain, PrivateKeyAccount>;
+  ethRegistry?: Address;
+};
+
+export type EnsureRegistryResult = {
+  parentName: string;
+  registryAddress: Address;
+  deployed: boolean;
+  txHashes: Hex[];
+};
+
+export type EnsureResolverResult = {
+  name: string;
+  resolverAddress: Address;
+  deployed: boolean;
+  txHashes: Hex[];
+};
+
+export type CreateSubnameOptions = EnsWriteOptions & {
+  owner?: Address;
+  resolver?: Address;
+  dedicatedResolver?: boolean;
+  roleBitmap?: bigint;
+  expiry?: bigint;
+  setAddress?: boolean;
+};
+
+export type CreateSubnameResult = {
+  name: string;
+  parent: string;
+  label: string;
+  parentRegistry: Address;
+  resolver: Address;
+  tokenId: bigint;
+  owner: Address;
+  created: boolean;
+  txHashes: Hex[];
+};
+
+export function parseEnsOwnerPrivateKey(rawKey?: string): Hex {
+  const source = rawKey ?? process.env.ENS_OWNER_PRIVATE_KEY ?? "";
+  const trimmed = source.trim().replace(/^0x/i, "");
+  if (!/^[0-9a-fA-F]{64}$/.test(trimmed)) {
+    throw new Error(
+      "ENS private key must be a 64-character hex string (set ENS_OWNER_PRIVATE_KEY or pass privateKey).",
+    );
+  }
+  return `0x${trimmed.toLowerCase()}` as Hex;
+}
+
+export function createEnsWalletClient(
+  options: EnsWriteOptions = {},
+): WalletClient<Transport, Chain, PrivateKeyAccount> {
+  if (options.walletClient) {
+    return options.walletClient;
+  }
+  const account = privateKeyToAccount(parseEnsOwnerPrivateKey(options.privateKey));
+  return createWalletClient({
+    account,
+    chain: sepolia,
+    transport: options.transport ?? http(resolveEnsRpcUrl(options.rpcUrl)),
+  });
+}
+
+export function deriveDeterministicSalt(purpose: string, ensName: string): bigint {
+  return BigInt(keccak256(toBytes(`${purpose.trim()}:${normalizeEnsName(ensName)}`)));
+}
+
+export function buildDeployUserRegistryCalldata(owner: Address): Hex {
+  return encodeFunctionData({
+    abi: REGISTRY_WRITE_ABI,
+    functionName: "initialize",
+    args: [[{ account: getAddress(owner), roleBitmap: EAC_ALL_ROLES }]],
+  });
+}
+
+export function buildDeployPermissionedResolverCalldata(
+  owners: Address | readonly Address[],
+  calls: readonly Hex[] = [],
+): Hex {
+  const list = Array.isArray(owners) ? owners : [owners];
+  const unique = [...new Set(list.map((addr) => getAddress(addr)))];
+  return encodeFunctionData({
+    abi: PERMISSIONED_RESOLVER_ABI,
+    functionName: "initialize",
+    args: [unique.map((account) => ({ account, roleBitmap: EAC_ALL_ROLES })), [...calls]],
+  });
+}
+
+async function resolveRegistryLocation(
+  client: PublicClient<Transport, Chain>,
+  name: string,
+  ethRegistry: Address = SEPOLIA_ENS_CONTRACTS.ethRegistry,
+): Promise<{ parentRegistry: Address; label: string; tokenId: bigint; expiry: bigint; owner: Address; resolver: Address; subregistry: Address }> {
+  const normalized = normalizeEnsName(name);
+  const labels = normalized.split(".");
+  if (labels.length < 2 || labels[labels.length - 1] !== "eth") {
+    throw new Error(`Only .eth names are supported on Sepolia ETHRegistry, got: "${name}"`);
+  }
+
+  let currentRegistry = ethRegistry;
+  for (let i = labels.length - 2; i >= 1; i--) {
+    const label = labels[i]!;
+    const nextRegistry = await client.readContract({
+      address: currentRegistry,
+      abi: REGISTRY_READ_ABI,
+      functionName: "getSubregistry",
+      args: [label],
+    });
+    if (!nextRegistry || nextRegistry === zeroAddress) {
+      throw new Error(`Parent "${labels.slice(i).join(".")}" has no subregistry yet.`);
+    }
+    currentRegistry = nextRegistry;
+  }
+
+  const leafLabel = labels[0]!;
+  const [tokenId, expiry, owner, resolver, subregistry] = await Promise.all([
+    client.readContract({
+      address: currentRegistry,
+      abi: REGISTRY_READ_ABI,
+      functionName: "findTokenId",
+      args: [leafLabel],
+    }),
+    client.readContract({
+      address: currentRegistry,
+      abi: REGISTRY_READ_ABI,
+      functionName: "findExpiry",
+      args: [leafLabel],
+    }),
+    client.readContract({
+      address: currentRegistry,
+      abi: REGISTRY_READ_ABI,
+      functionName: "findOwner",
+      args: [leafLabel],
+    }),
+    client.readContract({
+      address: currentRegistry,
+      abi: REGISTRY_READ_ABI,
+      functionName: "getResolver",
+      args: [leafLabel],
+    }),
+    client.readContract({
+      address: currentRegistry,
+      abi: REGISTRY_READ_ABI,
+      functionName: "getSubregistry",
+      args: [leafLabel],
+    }),
+  ]);
+
+  return {
+    parentRegistry: currentRegistry,
+    label: leafLabel,
+    tokenId,
+    expiry,
+    owner,
+    resolver,
+    subregistry,
+  };
+}
+
+async function sendAndConfirm(
+  publicClient: PublicClient<Transport, Chain>,
+  walletClient: WalletClient<Transport, Chain, PrivateKeyAccount>,
+  params: Parameters<WalletClient<Transport, Chain, PrivateKeyAccount>["writeContract"]>[0],
+): Promise<Hex> {
+  const hash = await walletClient.writeContract(params);
+  const receipt = await publicClient.waitForTransactionReceipt({ hash });
+  if (receipt.status !== "success") {
+    throw new Error(`Sepolia transaction reverted: ${hash}`);
+  }
+  return hash;
+}
+
+export async function ensureUserRegistry(
+  parentName: string,
+  options: EnsWriteOptions = {},
+): Promise<EnsureRegistryResult> {
+  const publicClient = createEnsPublicClient(options);
+  const walletClient = createEnsWalletClient(options);
+  const normalized = normalizeEnsName(parentName);
+  const location = await resolveRegistryLocation(
+    publicClient,
+    normalized,
+    options.ethRegistry ?? SEPOLIA_ENS_CONTRACTS.ethRegistry,
+  );
+
+  if (location.subregistry !== zeroAddress) {
+    return {
+      parentName: normalized,
+      registryAddress: location.subregistry,
+      deployed: false,
+      txHashes: [],
+    };
+  }
+
+  const txHashes: Hex[] = [];
+  const deployer = walletClient.account.address;
+  const salt = deriveDeterministicSalt("buymychat:user-registry", normalized);
+  const predicted = await publicClient.readContract({
+    address: SEPOLIA_ENS_CONTRACTS.verifiableFactory,
+    abi: VERIFIABLE_FACTORY_ABI,
+    functionName: "predictProxyAddress",
+    args: [deployer, salt],
+  });
+
+  const existingCode = await publicClient.getCode({ address: predicted });
+  let deployed = false;
+  if (!existingCode || existingCode === "0x") {
+    deployed = true;
+    txHashes.push(
+      await sendAndConfirm(publicClient, walletClient, {
+        address: SEPOLIA_ENS_CONTRACTS.verifiableFactory,
+        abi: VERIFIABLE_FACTORY_ABI,
+        functionName: "deployProxy",
+        args: [
+          SEPOLIA_ENS_CONTRACTS.userRegistryImpl,
+          salt,
+          buildDeployUserRegistryCalldata(deployer),
+        ],
+      }),
+    );
+  }
+
+  const [currentParent] = await publicClient.readContract({
+    address: predicted,
+    abi: REGISTRY_READ_ABI,
+    functionName: "getParent",
+  });
+  if (currentParent === zeroAddress) {
+    txHashes.push(
+      await sendAndConfirm(publicClient, walletClient, {
+        address: predicted,
+        abi: REGISTRY_WRITE_ABI,
+        functionName: "setParent",
+        args: [location.parentRegistry, location.label],
+      }),
+    );
+  }
+
+  txHashes.push(
+    await sendAndConfirm(publicClient, walletClient, {
+      address: location.parentRegistry,
+      abi: REGISTRY_WRITE_ABI,
+      functionName: "setSubregistry",
+      args: [location.tokenId, predicted],
+    }),
+  );
+
+  return {
+    parentName: normalized,
+    registryAddress: predicted,
+    deployed,
+    txHashes,
+  };
+}
+
+export async function ensurePermissionedResolver(
+  name: string,
+  options: EnsWriteOptions & { owner?: Address; forceDeploy?: boolean } = {},
+): Promise<EnsureResolverResult> {
+  const publicClient = createEnsPublicClient(options);
+  const walletClient = createEnsWalletClient(options);
+  const normalized = normalizeEnsName(name);
+
+  if (!options.forceDeploy) {
+    const location = await resolveRegistryLocation(
+      publicClient,
+      normalized,
+      options.ethRegistry ?? SEPOLIA_ENS_CONTRACTS.ethRegistry,
+    ).catch(() => null);
+    if (location && location.resolver !== zeroAddress) {
+      return {
+        name: normalized,
+        resolverAddress: location.resolver,
+        deployed: false,
+        txHashes: [],
+      };
+    }
+  }
+
+  const deployer = walletClient.account.address;
+  const resolverOwners: Address[] = options.owner ? [deployer, getAddress(options.owner)] : [deployer];
+  const salt = deriveDeterministicSalt("buymychat:resolver", normalized);
+  const predicted = await publicClient.readContract({
+    address: SEPOLIA_ENS_CONTRACTS.verifiableFactory,
+    abi: VERIFIABLE_FACTORY_ABI,
+    functionName: "predictProxyAddress",
+    args: [deployer, salt],
+  });
+
+  const txHashes: Hex[] = [];
+  const existingCode = await publicClient.getCode({ address: predicted });
+  let deployed = false;
+  if (!existingCode || existingCode === "0x") {
+    deployed = true;
+    txHashes.push(
+      await sendAndConfirm(publicClient, walletClient, {
+        address: SEPOLIA_ENS_CONTRACTS.verifiableFactory,
+        abi: VERIFIABLE_FACTORY_ABI,
+        functionName: "deployProxy",
+        args: [
+          SEPOLIA_ENS_CONTRACTS.permissionedResolverImpl,
+          salt,
+          buildDeployPermissionedResolverCalldata(resolverOwners),
+        ],
+      }),
+    );
+  }
+
+  return {
+    name: normalized,
+    resolverAddress: predicted,
+    deployed,
+    txHashes,
+  };
+}
+
+export async function createSubname(
+  fullName: string,
+  options: CreateSubnameOptions = {},
+): Promise<CreateSubnameResult> {
+  const publicClient = createEnsPublicClient(options);
+  const walletClient = createEnsWalletClient(options);
+  const normalized = normalizeEnsName(fullName);
+  const { label, parent } = splitParentAndLabel(normalized);
+  const ethRegistry = options.ethRegistry ?? SEPOLIA_ENS_CONTRACTS.ethRegistry;
+
+  const txHashes: Hex[] = [];
+  if (parent.split(".").length > 2) {
+    const parentLocCheck = await resolveRegistryLocation(publicClient, parent, ethRegistry).catch(
+      () => null,
+    );
+    const nowSec = BigInt(Math.floor(Date.now() / 1000));
+    if (!parentLocCheck || parentLocCheck.owner === zeroAddress || parentLocCheck.expiry <= nowSec) {
+      const parentCreated = await createSubname(parent, {
+        client: publicClient,
+        walletClient,
+        ethRegistry,
+        dedicatedResolver: true,
+      });
+      txHashes.push(...parentCreated.txHashes);
+    }
+  }
+  const parentLoc = await resolveRegistryLocation(publicClient, parent, ethRegistry);
+  const parentSubregistryResult = await ensureUserRegistry(parent, {
+    client: publicClient,
+    walletClient,
+    ethRegistry,
+  });
+  txHashes.push(...parentSubregistryResult.txHashes);
+  const parentSubregistry = parentSubregistryResult.registryAddress;
+
+  const targetOwner = options.owner ? getAddress(options.owner) : walletClient.account.address;
+  const nowSeconds = BigInt(Math.floor(Date.now() / 1000));
+  const [existingOwner, existingExpiry, existingResolver, existingTokenId] = await Promise.all([
+    publicClient.readContract({
+      address: parentSubregistry,
+      abi: REGISTRY_READ_ABI,
+      functionName: "findOwner",
+      args: [label],
+    }),
+    publicClient.readContract({
+      address: parentSubregistry,
+      abi: REGISTRY_READ_ABI,
+      functionName: "findExpiry",
+      args: [label],
+    }),
+    publicClient.readContract({
+      address: parentSubregistry,
+      abi: REGISTRY_READ_ABI,
+      functionName: "getResolver",
+      args: [label],
+    }),
+    publicClient.readContract({
+      address: parentSubregistry,
+      abi: REGISTRY_READ_ABI,
+      functionName: "findTokenId",
+      args: [label],
+    }),
+  ]);
+
+  let resolverAddress: Address;
+  if (options.resolver) {
+    resolverAddress = getAddress(options.resolver);
+  } else if (existingResolver && existingResolver !== zeroAddress) {
+    resolverAddress = existingResolver;
+  } else if (options.dedicatedResolver) {
+    const res = await ensurePermissionedResolver(normalized, {
+      client: publicClient,
+      walletClient,
+      owner: targetOwner,
+      forceDeploy: true,
+    });
+    txHashes.push(...res.txHashes);
+    resolverAddress = res.resolverAddress;
+  } else {
+    const parentResolver = parentLoc.resolver !== zeroAddress ? parentLoc.resolver : null;
+    if (parentResolver) {
+      resolverAddress = parentResolver;
+    } else {
+      const res = await ensurePermissionedResolver(normalized, {
+        client: publicClient,
+        walletClient,
+        owner: targetOwner,
+      });
+      txHashes.push(...res.txHashes);
+      resolverAddress = res.resolverAddress;
+    }
+  }
+
+  if (existingOwner !== zeroAddress && existingExpiry > nowSeconds) {
+    if (existingResolver !== resolverAddress) {
+      txHashes.push(
+        await sendAndConfirm(publicClient, walletClient, {
+          address: parentSubregistry,
+          abi: REGISTRY_WRITE_ABI,
+          functionName: "setResolver",
+          args: [existingTokenId, resolverAddress],
+        }),
+      );
+    }
+    return {
+      name: normalized,
+      parent,
+      label,
+      parentRegistry: parentSubregistry,
+      resolver: resolverAddress,
+      tokenId: existingTokenId,
+      owner: existingOwner,
+      created: false,
+      txHashes,
+    };
+  }
+
+  const defaultExpiry =
+    parentLoc.expiry > nowSeconds ? parentLoc.expiry : nowSeconds + 365n * 86_400n;
+  const expiry =
+    options.expiry !== undefined
+      ? parentLoc.expiry > nowSeconds && options.expiry > parentLoc.expiry
+        ? parentLoc.expiry
+        : options.expiry
+      : defaultExpiry;
+
+  txHashes.push(
+    await sendAndConfirm(publicClient, walletClient, {
+      address: parentSubregistry,
+      abi: REGISTRY_WRITE_ABI,
+      functionName: "register",
+      args: [
+        label,
+        targetOwner,
+        zeroAddress,
+        resolverAddress,
+        options.roleBitmap ?? DEFAULT_SUBNAME_ROLES,
+        expiry,
+      ],
+    }),
+  );
+
+  const tokenId = await publicClient.readContract({
+    address: parentSubregistry,
+    abi: REGISTRY_READ_ABI,
+    functionName: "findTokenId",
+    args: [label],
+  });
+
+  if (options.setAddress !== false) {
+    txHashes.push(
+      await sendAndConfirm(publicClient, walletClient, {
+        address: resolverAddress,
+        abi: PERMISSIONED_RESOLVER_ABI,
+        functionName: "setAddress",
+        args: [dnsEncodeEnsName(normalized), ETH_COIN_TYPE, targetOwner],
+      }),
+    );
+  }
+
+  return {
+    name: normalized,
+    parent,
+    label,
+    parentRegistry: parentSubregistry,
+    resolver: resolverAddress,
+    tokenId,
+    owner: targetOwner,
+    created: true,
+    txHashes,
+  };
 }
 
 export async function listListings(
