@@ -1,3 +1,4 @@
+import { slugifyPackName, type GraphNode } from "@buymychat/vault";
 import {
   bytesToHex,
   createPublicClient,
@@ -1283,6 +1284,640 @@ export async function createSubname(
     tokenId,
     owner: targetOwner,
     created: true,
+    txHashes,
+  };
+}
+
+export type FeatureNodeLike = Pick<GraphNode, "id" | "type" | "title" | "body" | "synthetic"> & {
+  status?: GraphNode["status"];
+  data?: Record<string, unknown>;
+  createdAt?: string;
+};
+
+export type PublishListingOverrides = {
+  agentEns?: string;
+  label?: string;
+  priceUsd?: string;
+  packPriceUsd?: string;
+  url?: string;
+  description?: string;
+  agentContext?: string;
+  mcpEndpoint?: string;
+  a2aEndpoint?: string;
+  tags?: readonly string[];
+  parent?: string | null;
+  hederaAccountId?: string;
+  hederaAssetId?: string;
+  evmAddress?: Address;
+  synthetic?: boolean;
+  chainId?: number;
+  paymentChainId?: number;
+};
+
+export type PublishListingInput = {
+  featureId: string;
+  title: string;
+  summary?: string | null;
+  agentEns?: string;
+  label?: string;
+  priceUsd: string;
+  packPriceUsd?: string | null;
+  url: string;
+  agentContext?: string | null;
+  mcpEndpoint?: string | null;
+  a2aEndpoint?: string | null;
+  tags?: readonly string[];
+  synthetic?: boolean;
+  parent?: string | null;
+  hederaAccountId?: string | null;
+  hederaAssetId?: string | null;
+  evmAddress?: Address | null;
+  chainId?: number;
+  paymentChainId?: number;
+};
+
+export type ListingRecordsPreview = {
+  ens: string;
+  parentAgentEns: string;
+  label: string;
+  texts: Record<string, string>;
+  datas: Record<string, Hex>;
+  address: Address | null;
+};
+
+export type RecordBatchInput = {
+  texts?: Record<string, string>;
+  datas?: Record<string, Hex>;
+  address?: Address | null;
+  coinType?: bigint;
+};
+
+export type SetRecordResult = {
+  name: string;
+  resolver: Address;
+  key: string;
+  value: string;
+  txHash: Hex;
+};
+
+export type SetDataRecordResult = {
+  name: string;
+  resolver: Address;
+  key: string;
+  value: Hex;
+  txHash: Hex;
+};
+
+export type SetRecordsBatchResult = {
+  name: string;
+  resolver: Address;
+  callCount: number;
+  txHash: Hex | null;
+};
+
+export type PublishListingOptions = EnsWriteOptions &
+  CreateSubnameOptions & {
+    updateParentIndex?: boolean;
+    parentListingsIndexName?: string;
+  };
+
+export type PublishListingResult = {
+  ens: string;
+  parentAgentEns: string;
+  subname: CreateSubnameResult;
+  preview: ListingRecordsPreview;
+  recordsTxHash: Hex | null;
+  parentIndexTxHash: Hex | null;
+  txHashes: Hex[];
+};
+
+function ensureValidSubnameLabel(rawLabel: string): string {
+  const cleaned = rawLabel
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 63)
+    .replace(/-+$/g, "");
+  if (!cleaned) {
+    throw new Error(`Invalid ENS subname label: "${rawLabel}"`);
+  }
+  return cleaned;
+}
+
+function normalizeTags(rawTags?: readonly string[]): string[] {
+  if (!rawTags) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const tag of rawTags) {
+    const cleaned = tag.trim().toLowerCase();
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    out.push(cleaned);
+  }
+  return out;
+}
+
+function validateHttpUrl(rawUrl: string, fieldName: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    throw new Error(`${fieldName} must not be empty.`);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid ${fieldName}: "${rawUrl}"`);
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error(`${fieldName} must use http or https protocol, got "${parsed.protocol}"`);
+  }
+  return trimmed;
+}
+
+function dataStringField(data: Record<string, unknown> | undefined, key: string): string | null {
+  if (!data) return null;
+  return cleanText(typeof data[key] === "string" ? data[key] : null);
+}
+
+function dataTagsField(data: Record<string, unknown> | undefined): string[] {
+  if (!data) return [];
+  const raw = data.tags;
+  if (Array.isArray(raw)) {
+    return raw.filter((item): item is string => typeof item === "string");
+  }
+  if (typeof raw === "string") {
+    return parseCommaList(raw);
+  }
+  return [];
+}
+
+function isFeatureNodeLike(
+  value: FeatureNodeLike | PublishListingInput,
+): value is FeatureNodeLike {
+  return "type" in value && !("featureId" in value);
+}
+
+export function listingInputFromFeatureNode(
+  feature: FeatureNodeLike,
+  overrides: PublishListingOverrides = {},
+): PublishListingInput {
+  if (feature.type !== "feature") {
+    throw new Error(`Expected a feature node, received type "${feature.type}".`);
+  }
+  const featureId = cleanText(feature.id);
+  if (!featureId) {
+    throw new Error("Feature node id must not be empty.");
+  }
+
+  const priceUsd =
+    cleanText(overrides.priceUsd) ??
+    dataStringField(feature.data, "priceUsd") ??
+    cleanText(process.env.BUYMYCHAT_DEFAULT_ASK_PRICE_USD);
+  if (!priceUsd) {
+    throw new Error(
+      `Listing priceUsd is required for feature "${featureId}" (never guess or hardcode prices).`,
+    );
+  }
+
+  const url =
+    cleanText(overrides.url) ??
+    dataStringField(feature.data, "url") ??
+    cleanText(process.env.BUYMYCHAT_AGENT_PUBLIC_URL);
+  if (!url) {
+    throw new Error(`Listing url is required for feature "${featureId}".`);
+  }
+
+  const agentEns =
+    cleanText(overrides.agentEns) ??
+    dataStringField(feature.data, "agentEns") ??
+    cleanText(process.env.ENS_AGENT_NAME) ??
+    cleanText(process.env.ENS_PARENT_NAME) ??
+    DEFAULT_ENS_PARENT_NAME;
+
+  const packPriceUsd =
+    overrides.packPriceUsd !== undefined
+      ? cleanText(overrides.packPriceUsd)
+      : dataStringField(feature.data, "packPriceUsd");
+
+  const parent =
+    overrides.parent !== undefined
+      ? cleanText(overrides.parent)
+      : dataStringField(feature.data, "parent");
+
+  const hederaAccountId =
+    overrides.hederaAccountId !== undefined
+      ? cleanText(overrides.hederaAccountId)
+      : dataStringField(feature.data, "hederaAccountId") ??
+        cleanText(process.env.CREATOR_HEDERA_ACCOUNT_ID);
+
+  const hederaAssetId =
+    overrides.hederaAssetId !== undefined
+      ? cleanText(overrides.hederaAssetId)
+      : dataStringField(feature.data, "hederaAssetId");
+
+  return {
+    featureId,
+    title: feature.title.trim() || featureId,
+    summary: cleanText(overrides.description) ?? cleanText(feature.body) ?? feature.title.trim(),
+    agentEns,
+    label: cleanText(overrides.label) ?? ensureValidSubnameLabel(slugifyPackName(feature.title)),
+    priceUsd,
+    packPriceUsd,
+    url,
+    agentContext:
+      overrides.agentContext !== undefined
+        ? cleanText(overrides.agentContext)
+        : dataStringField(feature.data, "agentContext"),
+    mcpEndpoint:
+      overrides.mcpEndpoint !== undefined
+        ? cleanText(overrides.mcpEndpoint)
+        : dataStringField(feature.data, "mcpEndpoint"),
+    a2aEndpoint:
+      overrides.a2aEndpoint !== undefined
+        ? cleanText(overrides.a2aEndpoint)
+        : dataStringField(feature.data, "a2aEndpoint"),
+    tags: overrides.tags ?? dataTagsField(feature.data),
+    synthetic: overrides.synthetic ?? Boolean(feature.synthetic),
+    parent,
+    hederaAccountId,
+    hederaAssetId,
+    evmAddress: overrides.evmAddress ?? null,
+    chainId: overrides.chainId,
+    paymentChainId: overrides.paymentChainId,
+  };
+}
+
+export function buildListingRecordsPreview(input: PublishListingInput): ListingRecordsPreview {
+  const featureId = cleanText(input.featureId);
+  if (!featureId) {
+    throw new Error("Listing featureId must not be empty.");
+  }
+
+  const parentAgentEns = normalizeEnsName(
+    cleanText(input.agentEns) ??
+      cleanText(process.env.ENS_AGENT_NAME) ??
+      cleanText(process.env.ENS_PARENT_NAME) ??
+      DEFAULT_ENS_PARENT_NAME,
+  );
+
+  const rawLabel = cleanText(input.label) ?? slugifyPackName(input.title);
+  const label = ensureValidSubnameLabel(rawLabel);
+  const ens = normalizeEnsName(`${label}.${parentAgentEns}`);
+
+  const priceRaw = cleanText(input.priceUsd);
+  if (priceRaw === null || parseUsdDecimalString(priceRaw) === null) {
+    throw new Error(`Invalid USD decimal price: "${input.priceUsd}"`);
+  }
+
+  const packPriceRaw = cleanText(input.packPriceUsd);
+  if (packPriceRaw !== null) {
+    parseUsdDecimalString(packPriceRaw);
+  }
+
+  const url = validateHttpUrl(input.url, "listing url");
+  const description = cleanText(input.summary) ?? (cleanText(input.title) || featureId);
+
+  const texts: Record<string, string> = {
+    [ENS_TEXT_KEYS.description]: description,
+    [ENS_TEXT_KEYS.url]: url,
+    [ENS_TEXT_KEYS.feature]: featureId,
+    [ENS_TEXT_KEYS.price]: priceRaw,
+    [ENS_TEXT_KEYS.synthetic]: input.synthetic ? "true" : "false",
+  };
+
+  if (packPriceRaw !== null) {
+    texts[ENS_TEXT_KEYS.packPrice] = packPriceRaw;
+  }
+
+  const tags = normalizeTags(input.tags);
+  if (tags.length > 0) {
+    texts[ENS_TEXT_KEYS.tags] = tags.join(",");
+  }
+
+  const parent = cleanText(input.parent);
+  if (parent !== null) {
+    texts[ENS_TEXT_KEYS.parent] = parent;
+  }
+
+  const agentContext = cleanText(input.agentContext);
+  if (agentContext !== null) {
+    texts[ENS_TEXT_KEYS.agentContext] = validateHttpUrl(agentContext, "agent-context url");
+  }
+
+  const mcpEndpoint = cleanText(input.mcpEndpoint);
+  if (mcpEndpoint !== null) {
+    texts[ENS_TEXT_KEYS.mcpEndpoint] = validateHttpUrl(mcpEndpoint, "agent-endpoint[mcp] url");
+  }
+
+  const a2aEndpoint = cleanText(input.a2aEndpoint);
+  if (a2aEndpoint !== null) {
+    texts[ENS_TEXT_KEYS.a2aEndpoint] = validateHttpUrl(a2aEndpoint, "agent-endpoint[a2a] url");
+  }
+
+  const hederaAccountId = cleanText(input.hederaAccountId);
+  if (hederaAccountId !== null) {
+    hederaEntityToEvmAddress(hederaAccountId);
+    texts[ENS_TEXT_KEYS.hederaAccount] = hederaAccountId;
+  }
+
+  const hederaAssetId = cleanText(input.hederaAssetId);
+  if (hederaAssetId !== null) {
+    texts[ENS_TEXT_KEYS.hederaAsset] = hederaAssetId;
+  }
+
+  const resolvedAddress = input.evmAddress
+    ? getAddress(input.evmAddress)
+    : hederaAccountId
+      ? hederaEntityToEvmAddress(hederaAccountId)
+      : null;
+
+  const datas: Record<string, Hex> = {};
+  if (resolvedAddress) {
+    const paymentChainId =
+      input.paymentChainId ?? input.chainId ?? HEDERA_TESTNET_EVM_CHAIN_ID;
+    datas["payment-preference"] = encodeEnsip31PaymentPreference([
+      { chainId: paymentChainId, address: resolvedAddress },
+    ]);
+    datas[formatEnsip28AccountKey(paymentChainId, 0)] =
+      resolvedAddress.toLowerCase() as Hex;
+  }
+
+  return {
+    ens,
+    parentAgentEns,
+    label,
+    texts,
+    datas,
+    address: resolvedAddress,
+  };
+}
+
+export function mergeListingsIndex(
+  existingRaw: string | null | undefined,
+  listingEns: string,
+): string {
+  const seen = new Set<string>();
+  for (const item of parseCommaList(existingRaw)) {
+    seen.add(normalizeEnsName(item));
+  }
+  seen.add(normalizeEnsName(listingEns));
+  return [...seen].join(",");
+}
+
+export function buildRecordsBatchCalls(name: string, batch: RecordBatchInput): Hex[] {
+  const dnsName = dnsEncodeEnsName(name);
+  const calls: Hex[] = [];
+
+  if (batch.texts) {
+    for (const [key, value] of Object.entries(batch.texts)) {
+      if (!key.trim()) {
+        throw new Error("ENS text record key must not be empty.");
+      }
+      calls.push(
+        encodeFunctionData({
+          abi: PERMISSIONED_RESOLVER_ABI,
+          functionName: "setText",
+          args: [dnsName, key, value],
+        }),
+      );
+    }
+  }
+
+  if (batch.datas) {
+    for (const [key, value] of Object.entries(batch.datas)) {
+      if (!key.trim()) {
+        throw new Error("ENS data record key must not be empty.");
+      }
+      calls.push(
+        encodeFunctionData({
+          abi: PERMISSIONED_RESOLVER_ABI,
+          functionName: "setData",
+          args: [dnsName, key, value],
+        }),
+      );
+    }
+  }
+
+  if (batch.address) {
+    calls.push(
+      encodeFunctionData({
+        abi: PERMISSIONED_RESOLVER_ABI,
+        functionName: "setAddress",
+        args: [dnsName, batch.coinType ?? ETH_COIN_TYPE, getAddress(batch.address)],
+      }),
+    );
+  }
+
+  return calls;
+}
+
+function invalidateTextCacheKeys(
+  normalizedName: string,
+  keys: readonly string[],
+  customCache?: EnsReadCache<string | null> | false,
+): void {
+  for (const key of keys) {
+    const cacheKey = `${normalizedName}\0${key}`;
+    defaultTextCache.delete(cacheKey);
+    if (customCache && customCache !== defaultTextCache) {
+      customCache.delete(cacheKey);
+    }
+  }
+}
+
+async function resolveWriteResolver(
+  publicClient: PublicClient<Transport, Chain>,
+  normalizedName: string,
+  explicitResolver?: Address,
+): Promise<Address> {
+  if (explicitResolver && explicitResolver !== zeroAddress) {
+    return explicitResolver;
+  }
+  const resolver = await readResolverAddress(normalizedName, { client: publicClient });
+  if (!resolver) {
+    throw new Error(`No ENS resolver is set for "${normalizedName}".`);
+  }
+  return resolver;
+}
+
+export async function setRecord(
+  name: string,
+  key: string,
+  value: string,
+  options: EnsWriteOptions & {
+    resolver?: Address;
+    cache?: EnsReadCache<string | null> | false;
+  } = {},
+): Promise<SetRecordResult> {
+  if (!key.trim()) {
+    throw new Error("ENS text record key must not be empty.");
+  }
+  const normalized = normalizeEnsName(name);
+  const publicClient = createEnsPublicClient(options);
+  const walletClient = createEnsWalletClient(options);
+  const resolver = await resolveWriteResolver(publicClient, normalized, options.resolver);
+
+  const txHash = await sendAndConfirm(publicClient, walletClient, {
+    address: resolver,
+    abi: PERMISSIONED_RESOLVER_ABI,
+    functionName: "setText",
+    args: [dnsEncodeEnsName(normalized), key, value],
+  });
+
+  invalidateTextCacheKeys(normalized, [key], options.cache);
+
+  return {
+    name: normalized,
+    resolver,
+    key,
+    value,
+    txHash,
+  };
+}
+
+export async function setDataRecord(
+  name: string,
+  key: string,
+  value: Hex,
+  options: EnsWriteOptions & { resolver?: Address } = {},
+): Promise<SetDataRecordResult> {
+  if (!key.trim()) {
+    throw new Error("ENS data record key must not be empty.");
+  }
+  const normalized = normalizeEnsName(name);
+  const publicClient = createEnsPublicClient(options);
+  const walletClient = createEnsWalletClient(options);
+  const resolver = await resolveWriteResolver(publicClient, normalized, options.resolver);
+
+  const txHash = await sendAndConfirm(publicClient, walletClient, {
+    address: resolver,
+    abi: PERMISSIONED_RESOLVER_ABI,
+    functionName: "setData",
+    args: [dnsEncodeEnsName(normalized), key, value],
+  });
+
+  return {
+    name: normalized,
+    resolver,
+    key,
+    value,
+    txHash,
+  };
+}
+
+export async function setRecordsBatch(
+  name: string,
+  batch: RecordBatchInput,
+  options: EnsWriteOptions & {
+    resolver?: Address;
+    cache?: EnsReadCache<string | null> | false;
+  } = {},
+): Promise<SetRecordsBatchResult> {
+  const normalized = normalizeEnsName(name);
+  const publicClient = createEnsPublicClient(options);
+  const walletClient = createEnsWalletClient(options);
+  const resolver = await resolveWriteResolver(publicClient, normalized, options.resolver);
+  const calls = buildRecordsBatchCalls(normalized, batch);
+
+  if (calls.length === 0) {
+    return {
+      name: normalized,
+      resolver,
+      callCount: 0,
+      txHash: null,
+    };
+  }
+
+  const txHash = await sendAndConfirm(publicClient, walletClient, {
+    address: resolver,
+    abi: PERMISSIONED_RESOLVER_ABI,
+    functionName: "multicall",
+    args: [calls],
+  });
+
+  if (batch.texts) {
+    invalidateTextCacheKeys(normalized, Object.keys(batch.texts), options.cache);
+  }
+
+  return {
+    name: normalized,
+    resolver,
+    callCount: calls.length,
+    txHash,
+  };
+}
+
+export async function publishListing(
+  featureOrInput: FeatureNodeLike | PublishListingInput,
+  options: PublishListingOptions & PublishListingOverrides = {},
+): Promise<PublishListingResult> {
+  const publicClient = createEnsPublicClient(options);
+  const walletClient = createEnsWalletClient(options);
+
+  const input = isFeatureNodeLike(featureOrInput)
+    ? listingInputFromFeatureNode(featureOrInput, options)
+    : featureOrInput;
+
+  const preview = buildListingRecordsPreview(input);
+  const txHashes: Hex[] = [];
+
+  const subname = await createSubname(preview.ens, {
+    ...options,
+    client: publicClient,
+    walletClient,
+    setAddress: options.setAddress ?? true,
+  });
+  txHashes.push(...subname.txHashes);
+
+  const batchResult = await setRecordsBatch(
+    preview.ens,
+    {
+      texts: preview.texts,
+      datas: preview.datas,
+    },
+    {
+      client: publicClient,
+      walletClient,
+      resolver: subname.resolver,
+    },
+  );
+  if (batchResult.txHash) {
+    txHashes.push(batchResult.txHash);
+  }
+
+  let parentIndexTxHash: Hex | null = null;
+  if (options.updateParentIndex !== false) {
+    const parentIndexName = normalizeEnsName(
+      options.parentListingsIndexName ?? preview.parentAgentEns,
+    );
+    const existingIndex = await readTextRecord(parentIndexName, ENS_TEXT_KEYS.listings, {
+      client: publicClient,
+      cache: false,
+    }).catch(() => null);
+    const nextIndex = mergeListingsIndex(existingIndex, preview.ens);
+    if (nextIndex !== (existingIndex?.trim() ?? "")) {
+      const idxResult = await setRecord(
+        parentIndexName,
+        ENS_TEXT_KEYS.listings,
+        nextIndex,
+        {
+          client: publicClient,
+          walletClient,
+        },
+      );
+      parentIndexTxHash = idxResult.txHash;
+      txHashes.push(parentIndexTxHash);
+    }
+  }
+
+  return {
+    ens: preview.ens,
+    parentAgentEns: preview.parentAgentEns,
+    subname,
+    preview,
+    recordsTxHash: batchResult.txHash,
+    parentIndexTxHash,
     txHashes,
   };
 }
