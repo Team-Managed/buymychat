@@ -1,0 +1,418 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { runCli } from "../src/cli.ts";
+import {
+  getProvenanceForNode,
+  listEdges,
+  listNodes,
+  openGraphDb,
+  searchNodes,
+  setNodeStatus,
+} from "../src/db.ts";
+import {
+  EXTRACTION_TOOL_NAME,
+  extractSession,
+  ingestSessionToDb,
+  parseExtractionPayload,
+  splitTurnsIntoChunks,
+} from "../src/extract.ts";
+import type { ParsedSession, Turn } from "../src/types.ts";
+
+function makeSession(): ParsedSession {
+  const sessionHash = "sess1234abcd5678";
+  const turns: Turn[] = [
+    {
+      id: `${sessionHash}:step-0`,
+      parentId: null,
+      sessionHash,
+      role: "user",
+      text: "Set up graph storage in SQLite with FTS5",
+      timestamp: "2026-12-04T01:00:00Z",
+      gitBranch: "tyra/bmc-12",
+      cwdRel: ".",
+      synthetic: false,
+    },
+    {
+      id: `${sessionHash}:step-1`,
+      parentId: `${sessionHash}:step-0`,
+      sessionHash,
+      role: "assistant",
+      text: "Tried better-sqlite3 first but native compilation failed on Windows; switched to node:sqlite.",
+      toolName: "write_file",
+      toolInput: { Path: "packages/vault/src/db.ts" },
+      timestamp: "2026-12-04T01:01:00Z",
+      synthetic: false,
+    },
+    {
+      id: `${sessionHash}:step-2`,
+      parentId: `${sessionHash}:step-1`,
+      sessionHash,
+      role: "tool_result",
+      text: "FTS5 triggers compiled and tests passed",
+      timestamp: "2026-12-04T01:02:00Z",
+      synthetic: false,
+    },
+  ];
+  return {
+    meta: {
+      sessionId: "11111111-2222-4333-8444-555555555555",
+      sessionHash,
+      title: "SQLite Graph Extraction",
+      transcriptPath: "transcript_full.jsonl",
+      source: "local-agent",
+      synthetic: false,
+    },
+    turns,
+  };
+}
+
+test("splitTurnsIntoChunks respects maxTurnsPerChunk and maxCharsPerChunk without mutating turns", () => {
+  const turns: Turn[] = Array.from({ length: 5 }, (_, idx) => ({
+    id: `t-${idx}`,
+    parentId: idx === 0 ? null : `t-${idx - 1}`,
+    sessionHash: "abc123",
+    role: idx % 2 === 0 ? "user" : "tool_result",
+    text: "x".repeat(3000),
+    timestamp: "2026-12-04T01:00:00Z",
+    synthetic: false,
+  }));
+
+  const chunksByCount = splitTurnsIntoChunks(turns, { maxTurnsPerChunk: 2, maxCharsPerChunk: 50_000 });
+  assert.equal(chunksByCount.length, 3);
+  assert.equal(chunksByCount[0]?.turns.length, 2);
+  assert.equal(chunksByCount[2]?.turns.length, 1);
+
+  const chunksByChars = splitTurnsIntoChunks(turns, { maxTurnsPerChunk: 40, maxCharsPerChunk: 3500 });
+  assert.equal(chunksByChars.length, 5);
+  assert.equal(turns[1]?.text.length, 3000);
+});
+
+test("parseExtractionPayload validates messageIds and drops redacted placeholder titles", () => {
+  const validIds = new Set(["m1", "m2"]);
+  const parsed = parseExtractionPayload(
+    {
+      decisions: [
+        {
+          title: "Use node:sqlite",
+          chosen: "node:sqlite",
+          why: "Built into Node 24",
+          messageIds: ["m2", "hallucinated-id"],
+          quote: "switched to node:sqlite",
+        },
+      ],
+      files: [
+        { path: "[REDACTED:path]", messageIds: ["m1"] },
+        { path: ".\\packages\\vault\\src\\db.ts", messageIds: [] },
+      ],
+      libraries: [{ name: "node:sqlite", messageIds: ["m1"] }],
+    },
+    undefined,
+    validIds,
+    "m1",
+  );
+
+  assert.equal(parsed.decisions.length, 1);
+  assert.deepEqual(parsed.decisions[0]?.messageIds, ["m2"]);
+  assert.equal(parsed.files.length, 1);
+  assert.equal(parsed.files[0]?.path, "packages/vault/src/db.ts");
+  assert.deepEqual(parsed.files[0]?.messageIds, ["m1"]);
+  assert.equal(parsed.libraries.length, 1);
+});
+
+test("extractSession rejects unredacted turns before calling LLM", async () => {
+  const session = makeSession();
+  session.turns[0]!.text = "Contact me at leaked@example.com with sk-ant-secretkey1234";
+
+  await assert.rejects(
+    () => extractSession(session, { apiKey: "test-key" }),
+    /unredacted leak/i,
+  );
+});
+
+test("ingestSessionToDb chunks, calls Haiku tool schema, dedupes, persists provenance/FTS, and preserves approval on re-ingest", async (t) => {
+  const session = makeSession();
+  const requests: Array<{ model?: string; toolName?: string }> = [];
+  let callIndex = 0;
+
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+        model?: string;
+        tool_choice?: { name?: string };
+      };
+      requests.push({ model: body.model, toolName: body.tool_choice?.name });
+      callIndex++;
+
+      const toolInput =
+        callIndex % 2 === 1
+          ? {
+              decisions: [
+                {
+                  title: "Use node:sqlite",
+                  chosen: "node:sqlite DatabaseSync",
+                  rejected: "better-sqlite3",
+                  why: "No C++ build toolchain needed on Windows",
+                  messageIds: ["sess1234abcd5678:step-1"],
+                  quote: "switched to node:sqlite",
+                },
+              ],
+              deadEnds: [
+                {
+                  title: "better-sqlite3 native addon",
+                  approach: "Install better-sqlite3",
+                  whyDropped: "Native compilation failed on Windows",
+                  messageIds: ["sess1234abcd5678:step-1"],
+                  quote: "native compilation failed",
+                },
+              ],
+              fixes: [],
+              files: [
+                {
+                  path: "packages/vault/src/db.ts",
+                  role: "SQLite schema and FTS5 helpers",
+                  messageIds: ["sess1234abcd5678:step-1"],
+                },
+              ],
+              libraries: [
+                {
+                  name: "node:sqlite",
+                  purpose: "Built-in SQLite + FTS5",
+                  messageIds: ["sess1234abcd5678:step-1"],
+                },
+              ],
+            }
+          : {
+              decisions: [
+                {
+                  title: "  use `node:sqlite` ",
+                  chosen: "node:sqlite DatabaseSync",
+                  why: "Also supports WAL mode and FTS5 triggers",
+                  messageIds: ["sess1234abcd5678:step-2"],
+                  quote: "FTS5 triggers compiled",
+                },
+              ],
+              deadEnds: [],
+              fixes: [
+                {
+                  title: "FTS5 query sanitization",
+                  symptom: "Punctuation crashes FTS5 MATCH",
+                  resolution: "Quote sanitized search tokens",
+                  messageIds: ["sess1234abcd5678:step-2"],
+                  quote: "FTS5 triggers compiled and tests passed",
+                },
+              ],
+              files: [],
+              libraries: [],
+            };
+
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          content: [{ type: "tool_use", name: EXTRACTION_TOOL_NAME, input: toolInput }],
+          usage: { input_tokens: 150, output_tokens: 60 },
+        }),
+      );
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  t.after(() => server.close());
+  const addr = server.address();
+  assert.ok(addr && typeof addr === "object");
+
+  const db = openGraphDb(":memory:");
+  t.after(() => db.close());
+
+  const first = await ingestSessionToDb(db, session, {
+    apiKey: "test-anthropic-key",
+    apiUrl: `http://127.0.0.1:${addr.port}/v1/messages`,
+    maxTurnsPerChunk: 2,
+  });
+
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0]?.model, "claude-haiku-5-5");
+  assert.equal(requests[0]?.toolName, EXTRACTION_TOOL_NAME);
+
+  assert.equal(first.usage.chunks, 2);
+  assert.equal(first.usage.inputTokens, 300);
+  assert.equal(first.usage.outputTokens, 120);
+
+  // 1 session + 1 deduped decision + 1 dead_end + 1 fix + 1 file + 1 library = 6 nodes
+  const allNodes = listNodes(db);
+  assert.equal(allNodes.length, 6);
+  for (const node of allNodes) {
+    assert.equal(node.status, "proposed");
+    assert.equal(node.synthetic, false);
+  }
+
+  const decisions = listNodes(db, { type: "decision" });
+  assert.equal(decisions.length, 1);
+  const decision = decisions[0]!;
+  assert.match(decision.body, /No C\+\+ build toolchain/);
+  assert.match(decision.body, /WAL mode and FTS5 triggers/);
+
+  const prov = getProvenanceForNode(db, decision.id);
+  assert.equal(prov.length, 2);
+
+  const edges = listEdges(db);
+  assert.equal(edges.length, 5);
+
+  // Approve decision, re-run ingest: count stays 6, approved status preserved
+  assert.equal(setNodeStatus(db, decision.id, "approved"), true);
+
+  await ingestSessionToDb(db, session, {
+    apiKey: "test-anthropic-key",
+    apiUrl: `http://127.0.0.1:${addr.port}/v1/messages`,
+    maxTurnsPerChunk: 2,
+  });
+
+  assert.equal(listNodes(db).length, 6);
+  const approvedSearch = searchNodes(db, "Windows toolchain WAL", { status: "approved" });
+  assert.equal(approvedSearch.length, 1);
+  assert.equal(approvedSearch[0]?.id, decision.id);
+});
+
+test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs token usage", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-cli-ingest-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  const repoRoot = path.join(tmpDir, "repo");
+  fs.mkdirSync(repoRoot, { recursive: true });
+  const convId = "22222222-3333-4444-8555-666666666666";
+  const transcriptPath = path.join(repoRoot, `${convId}.jsonl`);
+  fs.writeFileSync(
+    transcriptPath,
+    [
+      JSON.stringify({
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        status: "DONE",
+        created_at: "2026-12-04T02:00:00Z",
+        content: `<USER_REQUEST>\nStore graph in ${path.join(repoRoot, "packages", "vault", "src", "db.ts")}\n</USER_REQUEST>`,
+      }),
+      JSON.stringify({
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: "2026-12-04T02:01:00Z",
+        thinking: "HIDDEN CLI THINKING",
+        content: "Used node:sqlite with FTS5 triggers.",
+      }),
+    ].join("\n") + "\n",
+    "utf8",
+  );
+
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+        tools?: Array<{ name?: string }>;
+      };
+      res.writeHead(200, { "Content-Type": "application/json" });
+      if (body.tools?.some((tool) => tool.name === EXTRACTION_TOOL_NAME)) {
+        res.end(
+          JSON.stringify({
+            content: [
+              {
+                type: "tool_use",
+                name: EXTRACTION_TOOL_NAME,
+                input: {
+                  decisions: [
+                    {
+                      title: "Use SQLite FTS5",
+                      chosen: "node:sqlite FTS5",
+                      why: "Built into Node runtime",
+                      messageIds: [],
+                      quote: "Used node:sqlite with FTS5 triggers",
+                    },
+                  ],
+                  deadEnds: [],
+                  fixes: [],
+                  files: [{ path: "packages/vault/src/db.ts", messageIds: [] }],
+                  libraries: [{ name: "node:sqlite", messageIds: [] }],
+                },
+              },
+            ],
+            usage: { input_tokens: 210, output_tokens: 55 },
+          }),
+        );
+      } else {
+        res.end(
+          JSON.stringify({
+            content: [{ type: "text", text: "[]" }],
+            usage: { input_tokens: 40, output_tokens: 5 },
+          }),
+        );
+      }
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  t.after(() => server.close());
+  const addr = server.address();
+  assert.ok(addr && typeof addr === "object");
+
+  const prevKey = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = "test-cli-anthropic-key";
+  t.after(() => {
+    if (prevKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = prevKey;
+  });
+
+  const logs: string[] = [];
+  const origLog = console.log;
+  console.log = (...args: unknown[]) => {
+    logs.push(args.map(String).join(" "));
+  };
+  try {
+    const code = await runCli([
+      "ingest",
+      "--repo",
+      repoRoot,
+      "--file",
+      transcriptPath,
+      "--api-url",
+      `http://127.0.0.1:${addr.port}/v1/messages`,
+    ]);
+    assert.equal(code, 0);
+  } finally {
+    console.log = origLog;
+  }
+
+  const output = JSON.parse(logs.join("\n")) as {
+    command: string;
+    totals: { nodes: number; inputTokens: number; outputTokens: number };
+  };
+  assert.equal(output.command, "ingest");
+  assert.equal(output.totals.nodes, 4);
+  assert.equal(output.totals.inputTokens, 210);
+  assert.equal(output.totals.outputTokens, 55);
+
+  const dbPath = path.join(repoRoot, "data", "graph.sqlite");
+  assert.equal(fs.existsSync(dbPath), true);
+  const db = openGraphDb(dbPath);
+  try {
+    const decisionHits = searchNodes(db, "SQLite FTS5", {
+      status: "proposed",
+      type: "decision",
+    });
+    assert.equal(decisionHits.length, 1);
+    assert.equal(decisionHits[0]?.title, "Use SQLite FTS5");
+
+    const allHits = searchNodes(db, "SQLite FTS5", { status: "proposed" });
+    assert.ok(allHits.length >= 1);
+    assert.equal(allHits[0]?.title, "Use SQLite FTS5");
+    assert.equal(JSON.stringify(listNodes(db)).includes("HIDDEN CLI THINKING"), false);
+  } finally {
+    db.close();
+  }
+});
