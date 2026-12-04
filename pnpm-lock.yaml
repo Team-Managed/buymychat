@@ -38,6 +38,9 @@ importers:
       hono:
         specifier: ^4.13.23
         version: 4.13.23
+      viem:
+        specifier: ^2.58.10
+        version: 2.58.10(typescript@7.0.2)(zod@4.6.7)
 
   packages/mcp: {}
 

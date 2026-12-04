@@ -1,0 +1,172 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  DEFAULT_ENS_CACHE_TTL_MS,
+  DEFAULT_ENS_PARENT_NAME,
+  DEFAULT_SEPOLIA_RPC_URL,
+  ENS_TEXT_KEYS,
+  SEPOLIA_ENS_CONTRACTS,
+  createEnsReadCache,
+  decodeEnsip31PaymentPreference,
+  encodeEnsip31PaymentPreference,
+  encodeErc7930ChainId,
+  encodeErc7930EvmAddress,
+  formatEnsip25Key,
+  formatEnsip28AccountKey,
+  hederaEntityToEvmAddress,
+  normalizeEnsName,
+  parseAgentRecords,
+  parseListingRecords,
+  parseUsdDecimalString,
+  resolveEnsRpcUrl,
+  splitParentAndLabel,
+} from "../src/ens.ts";
+
+test("ENS constants and RPC URL resolution trim blanks and expose verified Sepolia contracts", () => {
+  assert.equal(DEFAULT_ENS_PARENT_NAME, "buymychat.eth");
+  assert.equal(SEPOLIA_ENS_CONTRACTS.ethRegistry, "0xD4eBcbBdF463C9c45784603Db0dDD499BC44A8B4");
+  assert.equal(
+    SEPOLIA_ENS_CONTRACTS.verifiableFactory,
+    "0xDa70306C98E97eCe36F997a21368e53298572991",
+  );
+  assert.equal(
+    SEPOLIA_ENS_CONTRACTS.userRegistryImpl,
+    "0x0822d199699f0a9D378617817a1439663234a126",
+  );
+  assert.equal(
+    SEPOLIA_ENS_CONTRACTS.permissionedResolverImpl,
+    "0x115eb53F0c60696633855F90b138178Fb40b2b2C",
+  );
+  assert.equal(ENS_TEXT_KEYS.price, "eth.buymychat.price");
+  assert.equal(ENS_TEXT_KEYS.packPrice, "eth.buymychat.pack_price");
+  assert.equal(ENS_TEXT_KEYS.synthetic, "eth.buymychat.synthetic");
+  assert.equal(resolveEnsRpcUrl(""), DEFAULT_SEPOLIA_RPC_URL);
+  assert.equal(resolveEnsRpcUrl("   "), DEFAULT_SEPOLIA_RPC_URL);
+  assert.equal(resolveEnsRpcUrl(" https://sepolia.example/rpc "), "https://sepolia.example/rpc");
+});
+
+test("normalizeEnsName and splitParentAndLabel handle subdomains and reject invalid inputs", () => {
+  assert.equal(normalizeEnsName("  Kunal.BuyMyChat.ETH "), "kunal.buymychat.eth");
+  assert.throws(() => normalizeEnsName("   "), /empty/i);
+  assert.deepEqual(splitParentAndLabel("kunal.buymychat.eth"), {
+    label: "kunal",
+    parent: "buymychat.eth",
+  });
+  assert.deepEqual(splitParentAndLabel("x402.kunal.buymychat.eth"), {
+    label: "x402",
+    parent: "kunal.buymychat.eth",
+  });
+  assert.throws(() => splitParentAndLabel("eth"), /parent/i);
+});
+
+test("ENSIP-25, ENSIP-28, ENSIP-31, and ERC-7930 encoders match specification formats", () => {
+  assert.equal(
+    hederaEntityToEvmAddress("0.0.11712677"),
+    "0x0000000000000000000000000000000000b2B8A5",
+  );
+  assert.throws(() => hederaEntityToEvmAddress("invalid"), /hedera/i);
+
+  assert.equal(encodeErc7930ChainId(296), "0x0001000002012800");
+  assert.equal(
+    encodeErc7930EvmAddress(1, "0x8004a169fb4a3325136EB29fA0ceB6D2e539a432"),
+    "0x000100000101148004a169fb4a3325136eb29fa0ceb6d2e539a432",
+  );
+
+  assert.equal(
+    formatEnsip25Key("0x000100000101148004a169fb4a3325136EB29fA0ceB6D2e539a432", "42"),
+    "agent-registration[0x000100000101148004a169fb4a3325136EB29fA0ceB6D2e539a432][42]",
+  );
+  assert.equal(formatEnsip28AccountKey(296, 0), "account[0x0001000002012800][0]");
+
+  const usdcEvm = hederaEntityToEvmAddress("0.0.429274");
+  assert.equal(usdcEvm, "0x0000000000000000000000000000000000068cDa");
+  const encodedPref = encodeEnsip31PaymentPreference([
+    { chainId: 296 },
+    { chainId: 296, address: usdcEvm },
+  ]);
+  assert.deepEqual(decodeEnsip31PaymentPreference(encodedPref), [
+    { chainId: 296, address: null },
+    { chainId: 296, address: usdcEvm },
+  ]);
+});
+
+test("parseListingRecords and parseAgentRecords extract typed fields and validate prices/synthetic flags", () => {
+  assert.equal(parseUsdDecimalString("0.05"), 0.05);
+  assert.equal(parseUsdDecimalString(" 12.50 "), 12.5);
+  assert.equal(parseUsdDecimalString(null), null);
+  assert.throws(() => parseUsdDecimalString("-1"), /invalid usd/i);
+  assert.throws(() => parseUsdDecimalString("abc"), /invalid usd/i);
+
+  const listing = parseListingRecords("x402.kunal.buymychat.eth", {
+    resolver: "0x6381aC3B3595F08B2B201D0Ab0261018a6289101",
+    address: "0x64a5e52b3e0412f5A094a1A810f83491fC743c5b",
+    texts: {
+      description: "x402 Hedera payment fixes",
+      url: "https://tunnel.example.trycloudflare.com",
+      "eth.buymychat.feature": "feat-x402",
+      "eth.buymychat.price": "0.02",
+      "eth.buymychat.pack_price": "2.50",
+      "eth.buymychat.tags": "hedera, x402, blocky402",
+      "eth.buymychat.synthetic": "true",
+      "eth.buymychat.parent": "base.alice.buymychat.eth",
+    },
+  });
+
+  assert.equal(listing.ens, "x402.kunal.buymychat.eth");
+  assert.equal(listing.featureId, "feat-x402");
+  assert.equal(listing.summary, "x402 Hedera payment fixes");
+  assert.equal(listing.url, "https://tunnel.example.trycloudflare.com");
+  assert.equal(listing.priceUsd, "0.02");
+  assert.equal(listing.packPriceUsd, "2.50");
+  assert.deepEqual(listing.tags, ["hedera", "x402", "blocky402"]);
+  assert.equal(listing.synthetic, true);
+  assert.equal(listing.parent, "base.alice.buymychat.eth");
+
+  const agent = parseAgentRecords("kunal.buymychat.eth", {
+    resolver: "0x6381aC3B3595F08B2B201D0Ab0261018a6289101",
+    address: "0x64a5e52b3e0412f5A094a1A810f83491fC743c5b",
+    texts: {
+      description: "Kunal knowledge agent",
+      url: "https://kunal.example.trycloudflare.com",
+      "agent-context": "Sells BuildMyChat knowledge slices",
+      "agent-endpoint[mcp]": "https://mcp.example",
+      "eth.buymychat.synthetic": "false",
+      "eth.buymychat.listings": "x402.kunal.buymychat.eth, ens.kunal.buymychat.eth",
+      "eth.buymychat.hedera_account": "0.0.11712677",
+      "eth.buymychat.hedera_asset": "0.0.0",
+    },
+  });
+
+  assert.equal(agent.ens, "kunal.buymychat.eth");
+  assert.equal(agent.synthetic, false);
+  assert.equal(agent.mcpEndpoint, "https://mcp.example");
+  assert.equal(agent.hederaAccountId, "0.0.11712677");
+  assert.equal(agent.hederaAssetId, "0.0.0");
+  assert.deepEqual(agent.listings, ["x402.kunal.buymychat.eth", "ens.kunal.buymychat.eth"]);
+});
+
+test("createEnsReadCache caches values for 60s TTL and refreshes after expiration", async () => {
+  let nowMs = 1_000_000;
+  let calls = 0;
+  const cache = createEnsReadCache<string | null>(DEFAULT_ENS_CACHE_TTL_MS, () => nowMs);
+
+  const first = await cache.getOrLoad("kunal.buymychat.eth:eth.buymychat.price", async () => {
+    calls++;
+    return "0.02";
+  });
+  const second = await cache.getOrLoad("kunal.buymychat.eth:eth.buymychat.price", async () => {
+    calls++;
+    return "0.99";
+  });
+  assert.equal(first, "0.02");
+  assert.equal(second, "0.02");
+  assert.equal(calls, 1);
+
+  nowMs += DEFAULT_ENS_CACHE_TTL_MS + 1;
+  const third = await cache.getOrLoad("kunal.buymychat.eth:eth.buymychat.price", async () => {
+    calls++;
+    return "0.05";
+  });
+  assert.equal(third, "0.05");
+  assert.equal(calls, 2);
+});
