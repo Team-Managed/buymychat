@@ -2,18 +2,49 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
-import { discoverClaudeCodeSessions, discoverProjectSessions } from "./discover.ts";
+import { DEFAULT_GRAPH_DB_REL, openGraphDb } from "./db.ts";
+import {
+  discoverClaudeCodeSessions,
+  discoverProjectSessions,
+  type DiscoveredSession,
+} from "./discover.ts";
+import { ingestSessionToDb } from "./extract.ts";
 import { parseSessionWithMeta } from "./parse.ts";
-import { loadKeepList, loadManualRedactions, redactSession, scanForLeaks, type RedactedSessionMeta } from "./redact.ts";
-import type { RedactionKind, RedactionSpan, SessionMetadata, Turn } from "./types.ts";
+import {
+  loadKeepList,
+  loadManualRedactions,
+  redactSession,
+  scanForLeaks,
+  type RedactedSessionMeta,
+} from "./redact.ts";
+import type {
+  GraphNode,
+  ManualRedactionRule,
+  NodeType,
+  RedactionKind,
+  RedactionSpan,
+  SessionMetadata,
+  Turn,
+} from "./types.ts";
+
+type CliCommand = "ingest" | "ingest-parse";
+
+export type CliRuntimeOptions = {
+  fetchFn?: typeof fetch;
+};
 
 type CliOptions = {
+  command: CliCommand;
   source: SessionMetadata["source"];
   repoRoot: string;
+  dbPath: string;
   projectId?: string;
+  featureId?: string;
   conversationIds: string[];
   files: string[];
   outPath?: string;
+  limit?: number;
+  apiUrl?: string;
 };
 
 type ProcessedSessionReport = {
@@ -28,18 +59,27 @@ type ProcessedSessionReport = {
   spans: RedactionSpan[];
 };
 
+type RedactionSettings = {
+  manualRedactions: ManualRedactionRule[];
+  projectName: string;
+  keepTerms: string[];
+};
+
 function parseCliArgs(argv: string[]): CliOptions {
   const opts: CliOptions = {
+    command: "ingest",
     source: "claude-code",
     repoRoot: process.cwd(),
+    dbPath: DEFAULT_GRAPH_DB_REL,
     conversationIds: [],
     files: [],
   };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "ingest-parse") continue;
-    if (arg === "--source" && argv[i + 1]) {
+    if (arg === "ingest" || arg === "ingest-parse") {
+      opts.command = arg;
+    } else if (arg === "--source" && argv[i + 1]) {
       const source = argv[++i];
       if (source !== "claude-code" && source !== "local-agent") {
         throw new Error(`Unknown --source ${source}; use claude-code or local-agent`);
@@ -47,17 +87,28 @@ function parseCliArgs(argv: string[]): CliOptions {
       opts.source = source;
     } else if (arg === "--repo" && argv[i + 1]) {
       opts.repoRoot = path.resolve(argv[++i]!);
+    } else if (arg === "--db" && argv[i + 1]) {
+      opts.dbPath = argv[++i]!;
     } else if (arg === "--project-id" && argv[i + 1]) {
       opts.projectId = argv[++i]!;
+    } else if (arg === "--feature-id" && argv[i + 1]) {
+      opts.featureId = argv[++i]!;
     } else if (arg === "--conversation" && argv[i + 1]) {
       opts.conversationIds.push(argv[++i]!);
     } else if (arg === "--file" && argv[i + 1]) {
       opts.files.push(argv[++i]!);
     } else if (arg === "--out" && argv[i + 1]) {
       opts.outPath = argv[++i]!;
+    } else if (arg === "--limit" && argv[i + 1]) {
+      const parsed = Number.parseInt(argv[++i]!, 10);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        opts.limit = parsed;
+      }
+    } else if (arg === "--api-url" && argv[i + 1]) {
+      opts.apiUrl = argv[++i]!;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: vault ingest-parse [--source claude-code|local-agent] [--repo <dir>] [--project-id <id>] [--conversation <id>] [--file <path>] [--out <data/out.json>]",
+        "Usage: vault <ingest|ingest-parse> [--source claude-code|local-agent] [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--feature-id <id>] [--conversation <id>] [--file <path>] [--limit <n>] [--out <data/out.json>]",
       );
       process.exit(0);
     }
@@ -86,17 +137,68 @@ function summarizeSpanKinds(spans: RedactionSpan[]): Partial<Record<RedactionKin
   return counts;
 }
 
-export async function runCli(argv: string[]): Promise<number> {
-  const opts = parseCliArgs(argv);
-  const envFile = path.join(opts.repoRoot, ".env");
-  if (fs.existsSync(envFile)) {
-    const parsedEnv = parseEnv(fs.readFileSync(envFile, "utf8"));
-    for (const [key, value] of Object.entries(parsedEnv)) {
-      if (typeof value === "string" && value.length > 0) {
-        process.env[key] = value;
-      }
+function summarizeNodeTypes(nodes: GraphNode[]): Partial<Record<NodeType, number>> {
+  const counts: Partial<Record<NodeType, number>> = {};
+  for (const node of nodes) {
+    counts[node.type] = (counts[node.type] ?? 0) + 1;
+  }
+  return counts;
+}
+
+function loadRepoEnv(repoRoot: string): void {
+  const envFile = path.join(repoRoot, ".env");
+  if (!fs.existsSync(envFile)) return;
+  const parsedEnv = parseEnv(fs.readFileSync(envFile, "utf8"));
+  for (const [key, value] of Object.entries(parsedEnv)) {
+    if (typeof value === "string" && value.length > 0 && !process.env[key]) {
+      process.env[key] = value;
     }
   }
+}
+
+async function prepareRedactedSession(
+  session: DiscoveredSession,
+  opts: CliOptions,
+  settings: RedactionSettings,
+  fetchFn?: typeof fetch,
+): Promise<{
+  redacted: Awaited<ReturnType<typeof redactSession>>;
+  leakFindings: string[];
+}> {
+  const parsed = parseSessionWithMeta(session.transcriptPath, {
+    sessionId: session.sessionId,
+    projectId: session.projectId,
+    ...(session.title ? { title: session.title } : {}),
+    ...(session.summary ? { summary: session.summary } : {}),
+    ...(session.createTime ? { createTime: session.createTime } : {}),
+    ...(session.updateTime ? { updateTime: session.updateTime } : {}),
+    ...(session.parentConversationId
+      ? { parentConversationId: session.parentConversationId }
+      : {}),
+    ...(session.rootConversationId ? { rootConversationId: session.rootConversationId } : {}),
+    repoRoot: opts.repoRoot,
+    synthetic: false,
+    source: opts.source,
+  });
+
+  const redacted = await redactSession(parsed, {
+    repoRoot: opts.repoRoot,
+    ...settings,
+    ...(opts.apiUrl ? { apiUrl: opts.apiUrl } : {}),
+    ...(fetchFn ? { fetchFn } : {}),
+  });
+  if (redacted.reviewError) {
+    console.error(
+      `Warning: ${redacted.unreviewedTurnIds.length} turns of session ${redacted.meta.sessionHash} fell back to rules-only redaction: ${redacted.reviewError}`,
+    );
+  }
+
+  return { redacted, leakFindings: scanForLeaks(redacted.turns) };
+}
+
+export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): Promise<number> {
+  const opts = parseCliArgs(argv);
+  loadRepoEnv(opts.repoRoot);
 
   const explicit = {
     ...(opts.conversationIds.length > 0 ? { conversationIds: opts.conversationIds } : {}),
@@ -111,54 +213,112 @@ export async function runCli(argv: string[]): Promise<number> {
           ...explicit,
         });
 
-  const manualRedactions = loadManualRedactions(path.join(opts.repoRoot, "data", "redactions.json"));
-  const projectName = readProjectName(opts.repoRoot);
-  const keepTerms = loadKeepList(path.join(opts.repoRoot, "data", "keep.json"));
+  const targetSessions = opts.limit
+    ? discovery.sessions.slice(0, opts.limit)
+    : discovery.sessions;
+  const settings: RedactionSettings = {
+    manualRedactions: loadManualRedactions(path.join(opts.repoRoot, "data", "redactions.json")),
+    projectName: readProjectName(opts.repoRoot),
+    keepTerms: loadKeepList(path.join(opts.repoRoot, "data", "keep.json")),
+  };
+
+  if (opts.command === "ingest") {
+    const db = openGraphDb(opts.dbPath, opts.repoRoot);
+    try {
+      const sessionSummaries: Array<Record<string, unknown>> = [];
+      let totalNodes = 0;
+      let totalEdges = 0;
+      let totalProvenance = 0;
+      let totalInputTokens = 0;
+      let totalOutputTokens = 0;
+
+      for (const session of targetSessions) {
+        const prepared = await prepareRedactedSession(session, opts, settings, runtime.fetchFn);
+        if (prepared.leakFindings.length > 0) {
+          throw new Error(
+            `Aborting ingest for session ${prepared.redacted.meta.sessionHash}: ${prepared.leakFindings.length} leak(s) detected after redaction.`,
+          );
+        }
+
+        const ingested = await ingestSessionToDb(
+          db,
+          // The session node is built from redacted metadata: title, summary and IDs never go in raw.
+          prepared.redacted,
+          {
+            ...(opts.featureId ? { featureId: opts.featureId } : {}),
+            ...(opts.apiUrl ? { apiUrl: opts.apiUrl } : {}),
+            ...(runtime.fetchFn ? { fetchFn: runtime.fetchFn } : {}),
+          },
+        );
+
+        totalNodes += ingested.nodes.length + 1;
+        totalEdges += ingested.edgesWritten;
+        totalProvenance += ingested.provenanceWritten;
+        totalInputTokens += ingested.usage.inputTokens;
+        totalOutputTokens += ingested.usage.outputTokens;
+
+        sessionSummaries.push({
+          sessionHash: prepared.redacted.meta.sessionHash,
+          sessionNodeId: ingested.sessionNode.id,
+          title: prepared.redacted.meta.title ?? prepared.redacted.meta.summary ?? null,
+          synthetic: prepared.redacted.meta.synthetic,
+          turnCount: prepared.redacted.turns.length,
+          redactions: summarizeSpanKinds(prepared.redacted.spans),
+          unreviewedTurnCount: prepared.redacted.unreviewedTurnIds.length,
+          nodesByType: summarizeNodeTypes(ingested.nodes),
+          edgesWritten: ingested.edgesWritten,
+          provenanceWritten: ingested.provenanceWritten,
+          usage: ingested.usage,
+        });
+      }
+
+      console.log(
+        JSON.stringify(
+          {
+            command: "ingest",
+            discoverySource: discovery.source,
+            dbPath: path.isAbsolute(opts.dbPath)
+              ? path.relative(opts.repoRoot, opts.dbPath) || path.basename(opts.dbPath)
+              : opts.dbPath,
+            sessionCount: sessionSummaries.length,
+            skippedCount: discovery.skipped.length,
+            totals: {
+              nodes: totalNodes,
+              edges: totalEdges,
+              provenance: totalProvenance,
+              inputTokens: totalInputTokens,
+              outputTokens: totalOutputTokens,
+              totalTokens: totalInputTokens + totalOutputTokens,
+            },
+            sessions: sessionSummaries,
+            skipped: discovery.skipped,
+          },
+          null,
+          2,
+        ),
+      );
+      return 0;
+    } finally {
+      db.close();
+    }
+  }
+
   const reports: ProcessedSessionReport[] = [];
   let totalLeaks = 0;
 
-  for (const session of discovery.sessions) {
-    const parsed = parseSessionWithMeta(session.transcriptPath, {
-      sessionId: session.sessionId,
-      projectId: session.projectId,
-      ...(session.title ? { title: session.title } : {}),
-      ...(session.summary ? { summary: session.summary } : {}),
-      ...(session.createTime ? { createTime: session.createTime } : {}),
-      ...(session.updateTime ? { updateTime: session.updateTime } : {}),
-      ...(session.parentConversationId
-        ? { parentConversationId: session.parentConversationId }
-        : {}),
-      ...(session.rootConversationId ? { rootConversationId: session.rootConversationId } : {}),
-      repoRoot: opts.repoRoot,
-      synthetic: false,
-      source: opts.source,
-    });
-
-    const redacted = await redactSession(parsed, {
-      repoRoot: opts.repoRoot,
-      manualRedactions,
-      projectName,
-      keepTerms,
-    });
-
-    const leakFindings = scanForLeaks(redacted.turns);
-    totalLeaks += leakFindings.length;
-
-    if (redacted.reviewError) {
-      console.error(
-        `Warning: ${redacted.unreviewedTurnIds.length} turns of session ${redacted.meta.sessionHash} fell back to rules-only redaction: ${redacted.reviewError}`,
-      );
-    }
+  for (const session of targetSessions) {
+    const prepared = await prepareRedactedSession(session, opts, settings, runtime.fetchFn);
+    totalLeaks += prepared.leakFindings.length;
 
     reports.push({
-      meta: redacted.meta,
-      turnCount: redacted.turns.length,
-      spanCounts: summarizeSpanKinds(redacted.spans),
-      unreviewedTurnCount: redacted.unreviewedTurnIds.length,
-      ...(redacted.reviewError ? { reviewError: redacted.reviewError } : {}),
-      leakFindings,
-      turns: redacted.turns,
-      spans: redacted.spans,
+      meta: prepared.redacted.meta,
+      turnCount: prepared.redacted.turns.length,
+      spanCounts: summarizeSpanKinds(prepared.redacted.spans),
+      unreviewedTurnCount: prepared.redacted.unreviewedTurnIds.length,
+      ...(prepared.redacted.reviewError ? { reviewError: prepared.redacted.reviewError } : {}),
+      leakFindings: prepared.leakFindings,
+      turns: prepared.redacted.turns,
+      spans: prepared.redacted.spans,
     });
   }
 
@@ -184,6 +344,7 @@ export async function runCli(argv: string[]): Promise<number> {
   console.log(
     JSON.stringify(
       {
+        command: "ingest-parse",
         discoverySource: discovery.source,
         sessionCount: reports.length,
         skippedCount: discovery.skipped.length,

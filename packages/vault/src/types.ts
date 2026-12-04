@@ -65,3 +65,63 @@ export type ParsedSession = {
   meta: SessionMetadata;
   turns: Turn[];
 };
+
+export type NodeType =
+  | "feature"
+  | "session"
+  | "decision"
+  | "dead_end"
+  | "fix"
+  | "problem"
+  | "file"
+  | "library"
+  | "commit"
+  | "pack";
+
+export type NodeStatus = "proposed" | "approved" | "rejected";
+
+export type EdgeType =
+  | "BUILT_IN"
+  | "CONTINUES"
+  | "DECIDED_FOR"
+  | "FAILED_IN"
+  | "SOLVES"
+  | "TOUCHES"
+  | "DEPENDS_ON"
+  | "SHIPPED_AS"
+  | "DERIVED_FROM";
+
+export type GraphNode = {
+  id: string;
+  type: NodeType;
+  title: string;
+  body: string;
+  status: NodeStatus;
+  synthetic: boolean;
+  data: Record<string, unknown>;
+  createdAt: string;
+};
+
+export type GraphEdge = {
+  src: string;
+  dst: string;
+  type: EdgeType;
+};
+
+export type ProvenanceRow = {
+  nodeId: string;
+  sessionHash: string;
+  messageId: string;
+  quote: string | null;
+};
+
+export type GraphSearchHit = GraphNode & {
+  rank: number;
+  provenance: ProvenanceRow[];
+};
+
+export type ExtractionUsage = {
+  inputTokens: number;
+  outputTokens: number;
+  chunks: number;
+};
