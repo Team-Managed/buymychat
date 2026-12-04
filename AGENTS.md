@@ -16,7 +16,7 @@ Before starting any task, read these in order:
 
 ## Rules
 
-- **Only this project's chats are sold.** Never read or parse transcripts from any other folder. Dummy data must carry `synthetic: true`, and that label must show everywhere.
+- **Our own listings come only from this project's chats.** BuyMyChat is an open market where any creator may sell sessions from projects they own, but our agents never read or parse transcripts from any other folder. Dummy data must carry `synthetic: true`, and that label must show everywhere.
 - Start Claude Code from the repo root, so this project's transcripts stay in one folder.
 - Never commit `.env`, keys or `data/`. Never paste a private key into Linear, a PR or a log.
 - Kunal's agents ask before every commit, push, PR or merge. Tyra's agents do the same unless Tyra says otherwise.

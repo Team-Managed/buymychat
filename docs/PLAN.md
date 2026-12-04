@@ -14,7 +14,9 @@ Two references cover half each. Kernal by Andes turns conversations into a revie
 
 ## What we sell
 
-Only this project's own build chats, plus dummy chats marked **synthetic** where the demo needs them. No personal or company chats.
+BuyMyChat is an open market. Any creator can sell sessions from projects they own, as listings under their own ENS name. A **project** is an ENS name too (by default `<package>.<owner>`, for example `buymychat.kunal.buymychat.eth`), so it's unique across the market. Teammates listed in its `eth.buymychat.members` record publish into it under their own names, and each is paid for their own work. One project holds many sessions from many creators and tools.
+
+This week our own listings are only this project's build chats, plus dummy chats marked **synthetic** where the demo needs them. No personal or company chats.
 
 | Tier | Buyer gets | Price range |
 | --- | --- | --- |
@@ -83,6 +85,7 @@ One Next.js app on Vercel serves the pages and the public API under `/api`: publ
 buymychat.eth                          parent, Sepolia (mainnet if available)
 ├── broker.buymychat.eth               broker agent · ERC-8004 / HCS-14 identity · MCP endpoint
 ├── kunal.buymychat.eth                knowledge agent · payout account (ENSIP-31) · accounts (ENSIP-28)
+│   ├── buymychat.kunal.buymychat.eth  project · eth.buymychat.members lists teammates who may publish into it
 │   ├── <feature>.kunal.buymychat.eth  listing · summary, price, /ask URL, tags (ENSIP-26)
 │   └── x402-hedera.kunal.buymychat.eth
 ├── teammate.buymychat.eth
@@ -132,7 +135,7 @@ What judges see: a landing page (`/`), the market (`/market`), a page for every 
 
 | Risk | Mitigation |
 | --- | --- |
-| For real users, most sessions are employer or client code | This week we list only our own chats. Later: opt in per repo, deny by default, ownership check, redaction |
+| Creators publish sessions they don't own (employer or client code) | Publishing is opt-in per feature, needs approval and redaction, and is signed with the creator's ENS key, which is their statement that they have the right to sell. This week we list only our own chats. Later: per-repo opt-in, deny by default, ownership checks |
 | Transcripts contain secrets | Scanner plus human review. Nothing is published automatically |
 | Node bodies leak from the cloud copy | Bodies come only from paid handlers after x402 verification. The store module is server-only, the database URL lives only in Vercel env, and a test checks every free route |
 | Our hosted model calls get abused | Only signed requests from creators with ENS rights, a daily token cap per creator, and the server holds the prompts, so the routes can't be used as a general OpenAI proxy |
