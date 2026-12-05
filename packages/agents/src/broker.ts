@@ -22,6 +22,8 @@ import { rankListings } from "./store.ts";
 /** The broker's ENS name. Its eth.buymychat.price is what a buyer pays; its payout record must be the broker's own account. */
 export const BROKER_ENS = "broker.buymychat.eth";
 export const MAX_SLICES = 3;
+/** How many title matches get priced, so listings that can't sell yet don't crowd out ones that can. */
+const MAX_CANDIDATES = 10;
 /** The most the broker spends on slices, as a share of what the buyer paid, so every answer keeps a margin. */
 const SPEND_PERCENT = 70n;
 /** ANSWER_MODEL (gpt-6-luna) per token, for the off-chain cost line (7.11). The broker merges with the same model. */
@@ -169,15 +171,15 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
       throw new HttpError(400, `maxSlices must be a whole number from 1 to ${MAX_SLICES}`);
     }
     if (!deps.openAi?.apiKey || !deps.payer) throw new HttpError(503, "The broker is switched off on this server.");
-    const listings = await rankListings(deps.sql, question, maxSlices);
+    const listings = await rankListings(deps.sql, question, MAX_CANDIDATES);
     if (listings.length === 0) throw new HttpError(404, "No published listing matches this question. Try other words.");
     const offer = await offerFor(BROKER_ENS, "ask", deps);
     // It earns into the account it spends from, so both sides show on one HashScan page.
     if (offer.payTo !== deps.payer.pocket) throw new HttpError(503, `${BROKER_ENS}'s ${LISTING_KEYS.payTo} record isn't the broker's own account`);
-    return { offer, question, listings };
+    return { offer, question, listings, maxSlices };
   });
   if (quoted.status !== 200) return Response.json(quoted.body, { status: quoted.status });
-  const { offer, question, listings } = quoted.body as { offer: Offer; question: string; listings: string[] };
+  const { offer, question, listings, maxSlices } = quoted.body as { offer: Offer; question: string; listings: string[]; maxSlices: number };
   const payer = deps.payer!;
   const price = BigInt(offer.amount);
 
@@ -187,6 +189,7 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
   if (request.headers.has("PAYMENT-SIGNATURE")) {
     let left = (price * SPEND_PERCENT) / 100n;
     for (const priced of await priceSlices(new URL(request.url).origin, question, listings, deps)) {
+      if (picked.length === maxSlices) break;
       if (!priced || BigInt(priced.accepted.amount) > left) continue;
       left -= BigInt(priced.accepted.amount);
       picked.push(priced);

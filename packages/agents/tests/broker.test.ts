@@ -228,6 +228,18 @@ test("if every slice fails after the buyer paid, the buyer is refunded and both 
   assert.equal(ledger.totals.net, "0.00000000");
 });
 
+test("listings that can't sell yet don't crowd out ones that can", async (t) => {
+  const sql = await published();
+  t.after(() => sql.close());
+  const unpriced = { ...RECORDS, [listing("hbar")]: { ...RECORDS[listing("hbar")]!, price: null } };
+  const { deps } = setup(sql, { records: unpriced });
+  const question = { question: "Paying HBAR on Hedera", maxSlices: 1 };
+  const offered = decodePaymentRequiredHeader((await handleBrokerAsk(ask(question), deps)).headers.get("PAYMENT-REQUIRED")!);
+  const body = await (await handleBrokerAsk(ask(question, { "PAYMENT-SIGNATURE": paymentFor(offered.accepts[0]!) }), deps)).json();
+
+  assert.deepEqual(body.spent.map((s: { listing: string }) => s.listing), [listing("fees")]); // the best match has no price yet
+});
+
 test("if the merge fails, the buyer still gets the slices as sold, and no model cost is booked", async (t) => {
   const sql = await published();
   t.after(() => sql.close());
