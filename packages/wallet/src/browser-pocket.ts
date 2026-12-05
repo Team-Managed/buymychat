@@ -2,7 +2,7 @@ import { AccountAllowanceApproveTransaction, AccountId, Client, Hbar, HbarUnit, 
 import type { Address } from "viem";
 import type { BrowserDevice } from "./device-browser.ts";
 import { saveBrowserDevice } from "./device-browser.ts";
-import { accountOf, MIRROR_URL, mirrorGet, TINYBARS_PER_HBAR, type MirrorOptions } from "./mirror.ts";
+import { accountOf, mirrorGet, TINYBARS_PER_HBAR, type MirrorOptions } from "./mirror.ts";
 
 const RECOVERY_ALLOWANCE_HBAR = 1_000_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -115,55 +115,4 @@ export async function initializeBrowserPocket(
   // Blocky402 reads the payer's public key from the mirror node before the first x402 payment.
   await sleep(options.settleMs ?? 10_000);
   return { device: saved, pocket, ownerAccount, recoveryTx };
-}
-
-export type AccountActivity = { spentHbar: number; receivedHbar: number; transactions: number; truncated: boolean };
-
-/** Sums visible HBAR transfers for an account, following mirror pagination up to a bounded recent-history window. */
-export async function accountActivity(
-  idOrAddress: string,
-  options: MirrorOptions & { maxTransactions?: number } = {},
-): Promise<AccountActivity> {
-  const fetchFn = options.fetchFn ?? fetch;
-  const account = await accountOf(idOrAddress, { fetchFn });
-  if (!account) return { spentHbar: 0, receivedHbar: 0, transactions: 0, truncated: false };
-
-  const maxTransactions = options.maxTransactions ?? 1000;
-  let nextUrl: string | null = `${MIRROR_URL}/transactions?account.id=${encodeURIComponent(account.id)}&order=desc&limit=100`;
-  let spentTinybars = 0;
-  let receivedTinybars = 0;
-  let transactions = 0;
-  let truncated = false;
-
-  while (nextUrl && transactions < maxTransactions) {
-    const response = await fetchFn(nextUrl);
-    if (!response.ok) throw new Error(`The mirror node returned HTTP ${response.status} for account activity`);
-    const page = await response.json() as {
-      transactions?: Array<{ transfers?: Array<{ account: string; amount: number }> }>;
-      links?: { next?: string | null };
-    };
-    const rows = page.transactions ?? [];
-    for (const row of rows) {
-      transactions++;
-      for (const transfer of row.transfers ?? []) {
-        if (transfer.account !== account.id) continue;
-        if (transfer.amount < 0) spentTinybars += -transfer.amount;
-        else receivedTinybars += transfer.amount;
-      }
-    }
-    const next = page.links?.next;
-    if (next && transactions >= maxTransactions) {
-      truncated = true;
-      nextUrl = null;
-    } else {
-      nextUrl = next ? new URL(next, `${MIRROR_URL}/transactions`).toString() : null;
-    }
-  }
-
-  return {
-    spentHbar: spentTinybars / TINYBARS_PER_HBAR,
-    receivedHbar: receivedTinybars / TINYBARS_PER_HBAR,
-    transactions,
-    truncated,
-  };
 }
