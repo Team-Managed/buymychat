@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadOrCreateDevice, readDevice, type DeviceFile } from "../src/device.ts";
-import { closePocket, pocketStatus, refill, setupPocket, waitForAccount } from "../src/pocket.ts";
+import { closePocket, creditFrom, MIRROR_URL, pocketStatus, refill, setupPocket, waitForAccount, type FetchFn } from "../src/pocket.ts";
 import { stubMirror } from "./helpers.ts";
 
 const OWNER = "0x99230d725DaEFb3571917661755feBB309822ECb";
@@ -65,4 +65,20 @@ test("closing skips a pocket that's already gone, and refuses when the owner has
   assert.deepEqual(await closePocket(device, { fetchFn: stubMirror({}) }), { txId: null, returnedHbar: 0 });
   assert.deepEqual(await closePocket({ ...device, pocket: undefined }), { txId: null, returnedHbar: 0 });
   await assert.rejects(closePocket(device, { fetchFn: stubMirror({ "0.0.200": { id: "0.0.200", tinybars: 1e8 } }) }), /nowhere to return the money/);
+});
+
+test("logout reports what the owner actually received, after the deletion fee, once the mirror node has it", async () => {
+  // The live Dec 5 logout: the pocket held 0.8698 HBAR, the fee was 0.1120, and the owner received 0.7578.
+  let calls = 0;
+  const fetchFn = (async (url: string) => {
+    assert.equal(url, `${MIRROR_URL}/transactions/0.0.11741196-1796453195-943247991`);
+    if (calls++ === 0) return new Response("{}", { status: 404 }); // not on the mirror node yet
+    return Response.json({ transactions: [{ transfers: [
+      { account: "0.0.802", amount: 11201970 },
+      { account: "0.0.11738850", amount: 75778316 },
+      { account: "0.0.11741196", amount: -86980286 },
+    ] }] });
+  }) as FetchFn;
+  assert.equal(await creditFrom("0.0.11741196@1796453195.943247991", "0.0.11738850", { fetchFn, delayMs: 1 }), 0.75778316);
+  assert.equal(await creditFrom("0.0.1@1.2", "0.0.2", { fetchFn: (async () => new Response("{}", { status: 404 })) as FetchFn, tries: 2, delayMs: 1 }), null);
 });

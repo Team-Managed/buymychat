@@ -134,12 +134,25 @@ export async function refill(device: DeviceFile, hbar: number, options: MirrorOp
   }
 }
 
+/** What `account` received in a transaction, from the mirror node, which lags consensus by a few seconds. */
+export async function creditFrom(txId: string, account: string, { fetchFn, tries = 10, delayMs = 1500 }: MirrorOptions & { tries?: number; delayMs?: number } = {}): Promise<number | null> {
+  const [payer, validStart] = txId.split("@");
+  const id = `${payer}-${validStart!.replace(".", "-")}`;
+  for (let attempt = 0; attempt < tries; attempt++) {
+    const reply = await mirror<{ transactions?: Array<{ transfers: Array<{ account: string; amount: number }> }> }>(`/transactions/${id}`, fetchFn);
+    const transfer = reply?.transactions?.[0]?.transfers.find((t) => t.account === account);
+    if (transfer) return transfer.amount / TINYBARS_PER_HBAR;
+    await sleep(delayMs);
+  }
+  return null;
+}
+
 /**
  * Removing a device, step one: the device deletes its pocket and everything left goes to the owner. Already closed
  * pockets are skipped, so vault logout can be run again after a failure. A lost device is swept by the owner
  * instead, with the recovery allowance (sweepCall).
  */
-export async function closePocket(device: DeviceFile, options: MirrorOptions = {}): Promise<{ txId: string | null; returnedHbar: number }> {
+export async function closePocket(device: DeviceFile, options: MirrorOptions = {}): Promise<{ txId: string | null; returnedHbar: number | null }> {
   if (!device.pocket) return { txId: null, returnedHbar: 0 };
   const pocket = await accountOf(device.pocket, options);
   if (!pocket) return { txId: null, returnedHbar: 0 };
@@ -150,7 +163,9 @@ export async function closePocket(device: DeviceFile, options: MirrorOptions = {
   try {
     const response = await new AccountDeleteTransaction().setAccountId(device.pocket).setTransferAccountId(ownerAccount).execute(client);
     await response.getReceipt(client);
-    return { txId: response.transactionId.toString(), returnedHbar: pocket.balanceHbar };
+    const txId = response.transactionId.toString();
+    // The deletion fee comes out of the pocket, so report what the owner actually received (null if the mirror is slow).
+    return { txId, returnedHbar: await creditFrom(txId, ownerAccount, options) };
   } finally {
     client.close();
   }
