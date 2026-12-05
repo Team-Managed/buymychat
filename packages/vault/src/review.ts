@@ -7,7 +7,7 @@ import type { GraphNode, NodeStatus, ProvenanceRow, Turn } from "./types.ts";
 // before `vault publish` uploads the approved ones. The CLI and the MCP's seller tools both call these
 // functions, so no prompt code lives here.
 
-export type FeatureReviewCounts = { featureId: string; title: string } & Record<NodeStatus, number>;
+export type FeatureReviewCounts = { featureId: string; title: string; synthetic: boolean } & Record<NodeStatus, number>;
 
 /** A proposed node with the quotes that get published with it, the redaction marks in each quote, and what the leak scanner finds. */
 export type ReviewItem = { node: GraphNode; quotes: Array<ProvenanceRow & { marks: string[] }>; leaks: string[] };
@@ -26,12 +26,13 @@ export function leakFindings(node: GraphNode, quotes: ProvenanceRow[]): string[]
   ]);
 }
 
-/** Every feature in the graph, with how many of its nodes are proposed, approved and rejected. */
+/** Every feature in the graph, with how many of its nodes are proposed, approved and rejected, and whether it's synthetic. */
 export function listFeatureReviews(db: DatabaseSync): FeatureReviewCounts[] {
   return listNodes(db, { type: "feature" }).map((feature) => {
-    const counts: FeatureReviewCounts = { featureId: feature.id, title: feature.title, proposed: 0, approved: 0, rejected: 0 };
+    const counts: FeatureReviewCounts = { featureId: feature.id, title: feature.title, synthetic: false, proposed: 0, approved: 0, rejected: 0 };
     for (const node of getFeatureSubgraph(db, feature.id).nodes) {
       counts[node.status]++;
+      counts.synthetic ||= node.synthetic; // publish marks the listing synthetic the same way
     }
     return counts;
   });

@@ -36,7 +36,7 @@ function graph(t: TestContext) {
 
 test("review lists features with node counts, shows each proposed node's quotes and redaction marks, and approves or rejects one", (t) => {
   const { db, status } = graph(t);
-  assert.deepEqual(listFeatureReviews(db), [{ featureId: "feat", title: "feat title", proposed: 4, approved: 0, rejected: 0 }]);
+  assert.deepEqual(listFeatureReviews(db), [{ featureId: "feat", title: "feat title", synthetic: false, proposed: 4, approved: 0, rejected: 0 }]);
 
   const items = proposedNodes(db, "feat");
   assert.deepEqual(items.map((item) => item.node.id).sort(), ["dec", "feat", "fix", "sess"]);
@@ -46,7 +46,7 @@ test("review lists features with node counts, shows each proposed node's quotes 
   setReviewStatus(db, "feat", "sess", "rejected");
   assert.equal(status("dec"), "approved");
   assert.equal(status("sess"), "rejected");
-  assert.deepEqual(listFeatureReviews(db), [{ featureId: "feat", title: "feat title", proposed: 2, approved: 1, rejected: 1 }]);
+  assert.deepEqual(listFeatureReviews(db), [{ featureId: "feat", title: "feat title", synthetic: false, proposed: 2, approved: 1, rejected: 1 }]);
 
   assert.throws(() => setReviewStatus(db, "feat", "other", "approved"), /not part of feature feat/);
   assert.throws(() => proposedNodes(db, "dec"), /No feature dec/);
@@ -90,7 +90,7 @@ test("vault review --reject then --approve-all works without prompts; without a 
   assert.deepEqual(["feat", "sess", "dec", "fix", "other"].map(status), ["approved", "approved", "approved", "rejected", "proposed"]);
 
   assert.equal(await cli(), 0);
-  assert.deepEqual(JSON.parse(logs.at(-1)!).features, [{ featureId: "feat", title: "feat title", proposed: 0, approved: 3, rejected: 1 }]);
+  assert.deepEqual(JSON.parse(logs.at(-1)!).features, [{ featureId: "feat", title: "feat title", synthetic: false, proposed: 0, approved: 3, rejected: 1 }]);
 });
 
 test("vault review --approve-all exits 1 when the leak scanner refuses a node", async (t) => {
