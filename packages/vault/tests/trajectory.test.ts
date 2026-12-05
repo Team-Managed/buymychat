@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { capToolOutput, dropThirdPartyOutput, DROPPED_THIRD_PARTY } from "../src/trajectory.ts";
-import type { Turn } from "../src/types.ts";
+import {
+  capToolOutput,
+  dropThirdPartyOutput,
+  DROPPED_THIRD_PARTY,
+  exportTrajectory,
+  TrajectoryRefused,
+} from "../src/trajectory.ts";
+import type { ParsedSession, Turn } from "../src/types.ts";
 
 function turn(id: string, fields: Partial<Turn>): Turn {
   return { id, parentId: null, sessionHash: "h", role: "assistant", text: "", timestamp: "", ...fields };
@@ -51,4 +57,71 @@ test("capToolOutput keeps the start and end of long output and never splits a to
   }
   assert.equal(turns[1]!.text, "short output");
   assert.equal(turns[2]!.text, long);
+});
+
+// A stub of the model review: it reviews everything and finds nothing (or fails, to test refusals).
+function stubModel(fail = false): typeof fetch {
+  return async () =>
+    fail
+      ? new Response(JSON.stringify({ error: { message: "over the daily cap" } }), { status: 429 })
+      : new Response(
+          JSON.stringify({
+            choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ findings: [], tokens: [] }), refusal: null } }],
+          }),
+        );
+}
+
+function session(): ParsedSession {
+  const base = { sessionHash: "abcd1234abcd1234", timestamp: "2026-12-05T10:00:00Z" };
+  const turns: Turn[] = [
+    { ...base, id: "u1", parentId: null, role: "user", text: "Fix the failing test in /Users/demo/repo-other/x.ts" },
+    { ...base, id: "a1", parentId: "u1", role: "assistant", text: "Running the tests.", usage: { input: 100, output: 10 } },
+    { ...base, id: "c1", parentId: "a1", role: "assistant", text: "", toolName: "Bash", toolInput: { command: "pnpm test" } },
+    { ...base, id: "c2", parentId: "c1", role: "assistant", text: "", toolName: "WebFetch", toolInput: { url: "https://example.com/docs" } },
+    { ...base, id: "r1", parentId: "c1", role: "tool_result", text: "FAIL ".repeat(1_000) + "1 failed" },
+    { ...base, id: "r2", parentId: "c2", role: "tool_result", text: "Somebody else's web page" },
+    { ...base, id: "a2", parentId: "r2", role: "assistant", text: "Fixed it." },
+    { ...base, id: "s1", parentId: null, role: "user", text: "Explore the repo", isSidechain: true },
+    { ...base, id: "s2", parentId: "s1", role: "assistant", text: "It has three packages.", isSidechain: true },
+  ];
+  return {
+    meta: { sessionId: "raw-id", sessionHash: base.sessionHash, title: "Fix tests", transcriptPath: "/x.jsonl", source: "claude-code", synthetic: false },
+    turns,
+  };
+}
+
+test("exportTrajectory builds one record per chain, in OpenAI chat format, with third-party output dropped and long output capped", async () => {
+  const { records, jsonl } = await exportTrajectory(session(), { apiKey: "test-key", fetchFn: stubModel() });
+
+  assert.equal(records.length, 2);
+  const [main, side] = records;
+  assert.equal(main!.id, "abcd1234abcd1234");
+  assert.equal(side!.id, "abcd1234abcd1234-sidechain-1");
+  assert.equal(side!.sidechain, true);
+  assert.deepEqual(main!.messages.map((m) => m.role), ["user", "assistant", "tool", "tool", "assistant"]);
+  const calls = main!.messages[1];
+  assert.ok(calls?.role === "assistant" && calls.tool_calls?.length === 2);
+  assert.deepEqual(calls.tool_calls?.map((c) => c.function.name), ["Bash", "WebFetch"]);
+  assert.deepEqual(JSON.parse(calls.tool_calls![0]!.function.arguments), { command: "pnpm test" });
+  const [bashResult, webResult] = [main!.messages[2], main!.messages[3]];
+  assert.ok(bashResult?.role === "tool" && bashResult.tool_call_id === "c1" && /\[TRUNCATED \d+ chars\]/.test(bashResult.content));
+  assert.ok(webResult?.role === "tool" && webResult.content === DROPPED_THIRD_PARTY);
+  assert.equal(main!.messages[0]?.content, "Fix the failing test in [REDACTED:path]");
+  assert.deepEqual(
+    { ...main!.stats, chars: 0 },
+    { turns: 7, toolCalls: 2, droppedThirdParty: 1, truncated: 1, chars: 0, inputTokens: 100, outputTokens: 10 },
+  );
+  assert.equal(main!.licence, "buymychat-dataset-v1");
+  assert.equal(main!.title, "Fix tests");
+  assert.equal(jsonl.trim().split("\n").length, 2);
+  assert.equal(jsonl.includes("Somebody else's web page"), false);
+  assert.equal(jsonl.includes("raw-id"), false);
+});
+
+test("exportTrajectory refuses instead of falling back when the model can't review every turn", async () => {
+  await assert.rejects(
+    () => exportTrajectory(session(), { apiKey: "test-key", fetchFn: stubModel(true), maxRetries: 0 }),
+    (error: unknown) => error instanceof TrajectoryRefused && /not reviewed by the model/.test(error.message),
+  );
+  await assert.rejects(() => exportTrajectory(session(), { apiKey: "" }), TrajectoryRefused);
 });
