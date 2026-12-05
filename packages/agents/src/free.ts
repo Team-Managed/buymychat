@@ -1,4 +1,5 @@
 import "server-only";
+import { isAddress } from "viem";
 import type { Sql } from "./db.ts";
 import { HttpError } from "./auth.ts";
 import { PUBLISH_LIMITS, respond, type HandlerResult } from "./publish.ts";
@@ -51,16 +52,19 @@ export function handleProject(sql: Sql, project: string): Promise<HandlerResult>
 }
 
 /**
- * GET /api/sales: settled sales, newest first, narrowed by ?listing=, ?seller= (a seller's sales) or ?payer= (a buyer's
- * purchases). Every field is already public on Hedera, so it stays free.
+ * GET /api/sales: settled sales, newest first, narrowed by ?listing=, ?seller= (a seller's sales), ?buyer= (a wallet's
+ * purchases, from all its devices) or ?payer= (one pocket's payments). Every field is already public on Hedera, so it
+ * stays free.
  */
-export function handleSales(sql: Sql, filters: { listing?: string; seller?: string; payer?: string; before?: string } = {}): Promise<HandlerResult> {
+export function handleSales(sql: Sql, filters: { listing?: string; seller?: string; payer?: string; buyer?: string; before?: string } = {}): Promise<HandlerResult> {
   return respond("sales", async () => {
     if (filters.before && !/^\d{1,18}$/.test(filters.before)) throw new HttpError(400, "before must be a sale id from the previous page's next");
+    if (filters.buyer && !isAddress(filters.buyer.trim(), { strict: false })) throw new HttpError(400, "buyer must be a wallet address (0x...)");
     const scope = {
       ...(filters.listing ? { listing: filters.listing.toLowerCase() } : {}),
       ...(filters.seller ? { seller: filters.seller.toLowerCase() } : {}),
       ...(filters.payer ? { payer: filters.payer.trim() } : {}),
+      ...(filters.buyer ? { buyer: filters.buyer.trim().toLowerCase() } : {}),
       ...(filters.before ? { before: filters.before } : {}),
     };
     return listSales(sql, scope);

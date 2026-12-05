@@ -49,11 +49,11 @@ export async function countSales(sql: Sql): Promise<number> {
 
 /**
  * Newest first, one page at a time: pass the previous page's `next` as `before`. `seller` matches every listing that
- * seller published.
+ * seller published, and `buyer` everything a wallet bought from any of its devices.
  */
 export async function listSales(
   sql: Sql,
-  filters: { listing?: string; seller?: string; payer?: string; before?: string } = {},
+  filters: { listing?: string; seller?: string; payer?: string; buyer?: string; before?: string } = {},
 ): Promise<{ sales: Sale[]; next: string | null }> {
   const rows = await sql.query(
     `SELECT id::text AS id, listing, kind, amount::text AS amount, asset, payer_account, pay_to, tx_id, created_at
@@ -62,9 +62,10 @@ export async function listSales(
        AND ($2::text IS NULL OR listing IN (SELECT listing FROM listings WHERE seller = $2))
        AND ($3::text IS NULL OR payer_account = $3)
        AND ($4::bigint IS NULL OR id < $4::bigint)
+       AND ($5::text IS NULL OR buyer_wallet = $5)
      ORDER BY sales.id DESC
      LIMIT ${SALES_PAGE + 1}`,
-    [filters.listing ?? null, filters.seller ?? null, filters.payer ?? null, filters.before ?? null],
+    [filters.listing ?? null, filters.seller ?? null, filters.payer ?? null, filters.before ?? null, filters.buyer ?? null],
   );
   const sales = rows.slice(0, SALES_PAGE).map((r) => ({
     id: String(r.id),
