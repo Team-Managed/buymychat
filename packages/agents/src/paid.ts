@@ -98,7 +98,10 @@ async function buyerWalletOf(sql: Sql, payer: string | undefined, accountAlias: 
   if (!accountAlias || !payer || !/^0\.0\.\d+$/.test(payer)) return null;
   try {
     const device = await accountAlias(payer);
-    return device ? ((await approvedOwner(sql, device))?.toLowerCase() ?? null) : null;
+    if (!device) return null;
+    // Not revoked is enough: a pocket still pays after its 30-day approval lapses, and the purchase is still the wallet's.
+    const [row] = await sql.query("SELECT owner FROM devices WHERE device = $1 AND revoked_at IS NULL", [device.toLowerCase()]);
+    return row ? String(row.owner) : null;
   } catch (error) {
     console.error(`buyer wallet lookup failed payer=${payer}:`, error instanceof Error ? error.message : "unknown error");
     return null;
@@ -338,11 +341,11 @@ export async function sell(
  * The wallet of the connected device that signed this download (DOWNLOAD_HEADERS, signDownload in @buymychat/vault),
  * or null: no signature, a bad or old one, or a device that's disconnected or was never connected.
  */
-async function downloadWallet(request: Request, listing: string, product: Product, sql: Sql, now = new Date()): Promise<string | null> {
+async function downloadWallet(request: Request, listing: string, product: Product, sql: Sql): Promise<string | null> {
   const signature = request.headers.get(DOWNLOAD_HEADERS.signature);
   const signedAt = Number(request.headers.get(DOWNLOAD_HEADERS.signedAt));
   if (!isHex(signature) || !Number.isSafeInteger(signedAt)) return null;
-  const age = Math.floor(now.getTime() / 1000) - signedAt;
+  const age = Math.floor(Date.now() / 1000) - signedAt;
   if (age > SIGNATURE_MAX_AGE_SECONDS || age < -60) return null;
   const device = await recoverTypedDataAddress({
     domain: SIGNING_DOMAIN,

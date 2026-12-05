@@ -8,7 +8,7 @@ import type { Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { signDownload } from "@buymychat/vault";
 import { handleSales } from "../src/free.ts";
-import { handlePaid, type ListingRecords, type PaidDeps } from "../src/paid.ts";
+import { handlePaid, mirrorAccountAlias, type ListingRecords, type PaidDeps } from "../src/paid.ts";
 import type { Sale } from "../src/sales.ts";
 import { replaceListing } from "../src/store.ts";
 import { testSql } from "./helpers.ts";
@@ -103,8 +103,24 @@ test("a settled sale stores the wallet behind the paying pocket, Asks too; a pla
   // The mirror node is down: no wallet, and the buyer still gets what they paid for.
   payer = "0.0.6006";
   assert.equal((await buy("pack", deps(sql, seller, () => Promise.reject(new Error("mirror down"))))).status, 200);
+  // A device whose 30-day approval lapsed still pays from its pocket, and the purchase is still the wallet's.
+  await sql.query("UPDATE devices SET expires_at = now() - interval '1 day' WHERE device = $1", [BROWSER.address.toLowerCase()]);
+  assert.equal((await buy("pack", deps(sql, seller))).status, 200);
   const wallet = WALLET.address.toLowerCase();
-  assert.deepEqual(await wallets(sql), [wallet, wallet, null, null]);
+  assert.deepEqual(await wallets(sql), [wallet, wallet, null, null, wallet]);
+});
+
+test("the mirror node's evm_address is the pocket's device; a missing account throws, so the sale stores no wallet", async () => {
+  const mirror = (async (input: string) => {
+    const account = String(input).split("/").at(-1);
+    if (account === "0.0.5005") return Response.json({ account, evm_address: LAPTOP.address.toLowerCase() });
+    if (account === "0.0.7007") return Response.json({ account, evm_address: "0x0000000000000000000000000000000000001b5f" });
+    return Response.json({ _status: { messages: [{ message: "Not found" }] } }, { status: 404 });
+  }) as typeof fetch;
+  const alias = mirrorAccountAlias(mirror);
+  assert.equal(await alias("0.0.5005"), LAPTOP.address);
+  assert.equal((await alias("0.0.7007"))?.toLowerCase(), "0x0000000000000000000000000000000000001b5f", "a plain account's long-zero address, which no device has");
+  await assert.rejects(alias("0.0.9999"), /404/);
 });
 
 test("GET /api/sales?buyer= lists a wallet's purchases from all its devices", async (t) => {
