@@ -24,6 +24,12 @@ export const SIGNED_TYPES = {
     { name: "contentHash", type: "bytes32" },
     { name: "signedAt", type: "uint256" },
   ],
+  // A buyer's device asks for a Pack or Chats its wallet already bought (BMC-76). No contentHash: a GET has no body.
+  Download: [
+    { name: "listing", type: "string" },
+    { name: "product", type: "string" },
+    { name: "signedAt", type: "uint256" },
+  ],
 } as const;
 
 export type ModelTask = "redact" | "extract";
@@ -87,4 +93,30 @@ export async function signModelCall(
     message: { owner, task, contentHash: hash, signedAt: BigInt(signedAt) },
   });
   return { owner, task, input, contentHash: hash, signedAt, signature };
+}
+
+export type DownloadProduct = "pack" | "chats";
+
+/** The headers that carry a download signature: `signedAt` in seconds, and the device's EIP-712 signature. */
+export const DOWNLOAD_HEADERS = { signedAt: "BUYMYCHAT-SIGNED-AT", signature: "BUYMYCHAT-SIGNATURE" } as const;
+
+/**
+ * Headers for `GET /api/l/<listing>/pack` or `/chats` that ask for a product the device's wallet already bought, free
+ * and at its current version (BMC-76). The server recovers the device from the signature. Without a purchase, or from
+ * a disconnected device or after 5 minutes, the route answers with its normal 402.
+ */
+export async function signDownload(
+  listing: string,
+  product: DownloadProduct,
+  account: TypedDataSigner,
+  now = new Date(),
+): Promise<Record<string, string>> {
+  const signedAt = nowSeconds(now);
+  const signature = await account.signTypedData({
+    domain: SIGNING_DOMAIN,
+    types: SIGNED_TYPES,
+    primaryType: "Download",
+    message: { listing: listing.toLowerCase(), product, signedAt: BigInt(signedAt) },
+  });
+  return { [DOWNLOAD_HEADERS.signedAt]: String(signedAt), [DOWNLOAD_HEADERS.signature]: signature };
 }

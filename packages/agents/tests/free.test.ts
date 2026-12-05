@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleListings, handlePreview, handleProject, handleSales, sellerParam } from "../src/free.ts";
+import { handleListings, handlePreview, handleProject, handleSales, liveProject, sellerParam } from "../src/free.ts";
 import { recordSale } from "../src/sales.ts";
 import { replaceListing } from "../src/store.ts";
 import { testSql } from "./helpers.ts";
@@ -83,4 +83,16 @@ test("a search matches titles only, best match first, and ?seller= narrows to on
   assert.equal(sellerParam(new URLSearchParams("q=x")), undefined);
   assert.deepEqual((await names({ q: "  " })).length, 2, "a blank search lists everything");
   assert.equal((await handleListings(sql, { q: "x".repeat(201) })).status, 400);
+});
+
+test("liveProject shows the stored project only while the seller is still a member", async () => {
+  const project = "buymychat.kunal.buymychat.eth";
+  const seller = "tyra.buymychat.eth";
+  const asked: string[] = [];
+  const members = (names: string[]) => async (name: string, who: string) => (asked.push(name), names.includes(who));
+  assert.equal(await liveProject(project, seller, members([seller])), project);
+  assert.equal(await liveProject(project, seller, members(["kunal.buymychat.eth"])), null);
+  assert.equal(await liveProject(project, seller, async () => { throw new Error("ENS down"); }), null);
+  assert.equal(await liveProject("", seller, members([seller])), null);
+  assert.deepEqual(asked, ["buymychat.kunal.buymychat.eth", "buymychat.kunal.buymychat.eth"]);
 });
