@@ -20,6 +20,12 @@ importers:
       '@buymychat/agents':
         specifier: workspace:*
         version: link:../../packages/agents
+      '@buymychat/vault':
+        specifier: workspace:*
+        version: link:../../packages/vault
+      '@buymychat/wallet':
+        specifier: workspace:*
+        version: link:../../packages/wallet
       gsap:
         specifier: ^3.15.1
         version: 3.15.1
@@ -35,6 +41,9 @@ importers:
       server-only:
         specifier: ^0.0.1
         version: 0.0.1
+      viem:
+        specifier: ^2.58.10
+        version: 2.58.10(typescript@7.0.2)(zod@4.6.7)
     devDependencies:
       '@types/node':
         specifier: ^26.6.11

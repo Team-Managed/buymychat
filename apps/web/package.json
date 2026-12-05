@@ -15,7 +15,10 @@
     "next": "^16.5.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "server-only": "^0.0.1"
+    "server-only": "^0.0.1",
+    "@buymychat/vault": "workspace:*",
+    "@buymychat/wallet": "workspace:*",
+    "viem": "^2.58.10"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
