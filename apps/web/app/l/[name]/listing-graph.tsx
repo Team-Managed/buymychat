@@ -71,6 +71,9 @@ export default function ListingGraph({ graph }: { graph: GraphInput }) {
         colorMode="dark"
         fitView
         minZoom={0.05}
+        // The wheel scrolls the page past the graph; zoom with the controls or a pinch, pan by dragging (BMC-42).
+        zoomOnScroll={false}
+        preventScrolling={false}
         nodesDraggable={false}
         nodesConnectable={false}
         elementsSelectable={false}
