@@ -3,13 +3,16 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { createBuyer, sepoliaEns } from "./buyer.ts";
+import { createSeller } from "./seller.ts";
 
 // The buyer MCP (BMC-23, Agent context §7.6): find, preview, ask and buy BuyMyChat listings from any MCP client.
 // It is a device (§7.15): its own key in ~/.config/buymychat/mcp.json and its own pocket on Hedera testnet.
 // stdout carries the MCP protocol, so nothing in this process may print to it: log to stderr only.
 
 const server = new McpServer({ name: "buymychat", version: "0.1.0" });
-const buyer = createBuyer({ ens: sepoliaEns(), fetchFn: fetch, env: process.env });
+const deps = { ens: sepoliaEns(), fetchFn: fetch, env: process.env };
+const buyer = createBuyer(deps);
+const seller = createSeller(deps, buyer);
 
 /** A tool's reply: plain text for messages, JSON text plus structured content for data, and the error's own words when it fails. */
 async function reply(run: () => Promise<unknown>) {
@@ -111,6 +114,23 @@ server.registerTool(
   "topup",
   { description: "Returns a local link where the user tops up this device's pocket with HBAR in MetaMask (Hedera testnet). Show the link and the code to the user. Needs a connected device." },
   () => reply(() => buyer.topup()),
+);
+
+// Seller tools (BMC-65). A listing is named by its label here: the seller's name is this device's.
+const label = z.string().describe("The listing's label: its permanent id and the first part of its ENS name <label>.<your name>, like x402-hedera-payments");
+
+server.registerTool(
+  "import",
+  {
+    description: "Import the seller's chats into a listing: each chat is read and redacted on this machine, then the model extracts its nodes (decisions, dead ends, fixes, files) as proposed drafts for review. Without chats it lists this project's chats and imports nothing: ask the user which ones belong in the listing. Only this project's chats (this repo, its git worktrees and subfolders) unless the user names another folder. Costs model calls; takes about a minute per chat.",
+    inputSchema: {
+      listing: label,
+      title: z.string().max(120).optional().describe("The listing's title. Needed for a new listing; on an existing one it renames the title"),
+      chats: z.array(z.string()).max(20).optional().describe("The chat ids to import, as listed by import without chats"),
+      folder: z.string().optional().describe("Another project folder to read chats from, only when the user names it"),
+    },
+  },
+  ({ listing, title, chats, folder }) => reply(() => seller.importChats(listing, title, chats, folder)),
 );
 
 await server.connect(new StdioServerTransport());
