@@ -3,19 +3,37 @@ import { closePocket, HASHSCAN_URL, login, pocketStatus, readDevice, refill, ret
 // Device commands (BMC-53, BMC-54): approve this computer as a device of your ENS name, and look after its pocket.
 // cli.ts loads this file only for these commands, so the rest of the vault never loads the Hedera SDK.
 
-const flag = (argv: string[], name: string) => {
-  const i = argv.indexOf(name);
-  return i >= 0 ? argv[i + 1] : undefined;
+// The flags each command takes, and how many plain arguments. Anything else stops with an error, like the rest of
+// the vault CLI: a mistyped flag must never fall back to a default name or API.
+const USAGE: Record<string, { flags: string[]; positionals: number }> = {
+  login: { flags: ["--name", "--fund", "--api-url"], positionals: 0 },
+  device: { flags: [], positionals: 0 },
+  refill: { flags: [], positionals: 1 },
+  logout: { flags: ["--api-url"], positionals: 0 },
 };
 
+function parseArgs(argv: string[]): { flags: Record<string, string>; positionals: string[] } {
+  const usage = USAGE[argv[0]!]!;
+  const flags: Record<string, string> = {};
+  const positionals: string[] = [];
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (usage.flags.includes(arg) && argv[i + 1] !== undefined) flags[arg] = argv[++i]!;
+    else if (!arg.startsWith("-") && positionals.length < usage.positionals) positionals.push(arg);
+    else throw new Error(`Unknown argument "${arg}". Run vault --help.`);
+  }
+  return { flags, positionals };
+}
+
 export async function runDeviceCli(argv: string[], runtime: { fetchFn?: typeof fetch } = {}): Promise<number> {
+  const args = parseArgs(argv);
   if (argv[0] === "login") {
-    const name = (flag(argv, "--name") ?? process.env.CREATOR_ENS_NAME)?.trim().toLowerCase();
-    const apiUrl = (flag(argv, "--api-url") ?? process.env.BUYMYCHAT_API_URL)?.replace(/\/+$/, "");
+    const name = (args.flags["--name"] ?? process.env.CREATOR_ENS_NAME)?.trim().toLowerCase();
+    const apiUrl = (args.flags["--api-url"] ?? process.env.BUYMYCHAT_API_URL)?.replace(/\/+$/, "");
     if (!name || !apiUrl) {
       throw new Error("Usage: vault login --name <your-name.eth> [--fund <hbar>]. Set BUYMYCHAT_API_URL (and optionally CREATOR_ENS_NAME) in .env.");
     }
-    const fund = flag(argv, "--fund");
+    const fund = args.flags["--fund"];
     const result = await login({ name, apiUrl, fundHbar: fund ? Number(fund) : undefined, fetchFn: runtime.fetchFn });
     console.log(JSON.stringify({ command: "login", ...result }, null, 2));
     return 0;
@@ -27,14 +45,14 @@ export async function runDeviceCli(argv: string[], runtime: { fetchFn?: typeof f
     return 1;
   }
   if (argv[0] === "refill") {
-    const hbar = Number(argv[1]);
+    const hbar = Number(args.positionals[0]);
     const result = await refill(device, hbar, { fetchFn: runtime.fetchFn });
     console.log(JSON.stringify({ command: "refill", hbar, ...result, hashscan: `${HASHSCAN_URL}/transaction/${result.txId}` }, null, 2));
     return 0;
   }
   if (argv[0] === "logout") {
     // Each step is skipped or repeatable, so after a failure the same command can run again.
-    const apiUrl = (flag(argv, "--api-url") ?? process.env.BUYMYCHAT_API_URL)?.replace(/\/+$/, "");
+    const apiUrl = (args.flags["--api-url"] ?? process.env.BUYMYCHAT_API_URL)?.replace(/\/+$/, "");
     if (device.approval && !apiUrl) throw new Error("Set BUYMYCHAT_API_URL in .env, so the API can stop accepting this device.");
     const closed = await closePocket(device, { fetchFn: runtime.fetchFn });
     const revoked = device.approval ? await revokeThisDevice(device, apiUrl!, runtime.fetchFn) : null;
