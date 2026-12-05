@@ -86,7 +86,7 @@ export default function ImportStep({
   const [read, setRead] = useState<ReadChat[]>([]);
   const [refused, setRefused] = useState<Refused[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [reading, setReading] = useState(false);
+  const [reading, setReading] = useState("");
   const [dragging, setDragging] = useState(false);
   const [target, setTarget] = useState(activeLabel || NEW);
   const [title, setTitle] = useState("");
@@ -100,8 +100,12 @@ export default function ImportStep({
       setRefused([{ fileName: files[0]?.name ?? "Selection", error: "No .jsonl files in this selection." }]);
       return;
     }
-    setReading(true);
-    const results = await Promise.all(jsonl.map(readChatFile));
+    // One file at a time, so a big folder doesn't hold every raw file in memory at once.
+    const results: Array<ReadChat | Refused> = [];
+    for (const [index, file] of jsonl.entries()) {
+      setReading(`Reading ${index + 1} of ${jsonl.length}…`);
+      results.push(await readChatFile(file));
+    }
     const ok = results.filter((result): result is ReadChat => "parsed" in result);
     setRefused(results.filter((result): result is Refused => "error" in result));
     setRead((current) => {
@@ -110,7 +114,7 @@ export default function ImportStep({
       return [...byHash.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
     });
     setSelected((current) => new Set([...current, ...ok.filter((chat) => !chats.some((c) => c.chatHash === chat.chatHash)).map((chat) => chat.chatHash)]));
-    setReading(false);
+    setReading("");
   }
 
   function onDrop(event: DragEvent) {
@@ -159,7 +163,7 @@ export default function ImportStep({
       >
         <input type="file" multiple accept=".jsonl,application/jsonl,application/x-ndjson" onChange={(event) => { void addFiles([...(event.target.files ?? [])]); event.target.value = ""; }} />
         <span className={styles.uploadMark}><PartnerLogo name="claude" size={22} decorative /></span>
-        <span><b>{reading ? "Reading…" : "Drop chat files here, or choose them"}</b><small>Claude Code .jsonl files · as many as you like</small></span>
+        <span><b>{reading || "Drop chat files here, or choose them"}</b><small>Claude Code .jsonl files · as many as you like</small></span>
         <span className={styles.fileAction}>Choose files</span>
       </label>
       <div className={styles.importHelp}>
