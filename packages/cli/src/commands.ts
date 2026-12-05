@@ -78,7 +78,12 @@ export function createSession(ctx: Context) {
       const headers = await signDownload(decodeURIComponent(product[1]!), product[2] as "pack" | "chats", privateKeyToAccount(file.privateKey));
       init = { ...init, headers: { ...(init?.headers as Record<string, string>), ...headers } };
     }
-    return ctx.fetchFn(input, init);
+    const response = await ctx.fetchFn(input, init);
+    // download never pays: a 402 here means this wallet has no purchase to download, so stop before any price check.
+    if (downloadOnly && product && response.status === 402) {
+      throw new Error(`This wallet hasn't bought ${paying}, or the seller withdrew it, so there's nothing to download. Nothing was paid. Purchases from before Dec 6 aren't tied to a wallet: buy it again to download it later.`);
+    }
+    return response;
   };
   const buyer = createBuyer({
     ens: ctx.ens,
@@ -89,7 +94,6 @@ export function createSession(ctx: Context) {
     log: (line) => console.error(dim(line)),
     // Runs after the buyer checked the 402 against the ENS price and the cap, and before anything is signed.
     pay: async (file, accepted, resource, options) => {
-      if (downloadOnly) throw new Error(`This wallet hasn't bought ${paying}, or the seller withdrew it, so there's nothing to download. Nothing was paid.`);
       if (!yes && !(await ctx.confirm(`Pay ${hbar(accepted.amount)} from this device's pocket for ${paying}?`))) throw new Error("Not paid.");
       return (ctx.pay ?? createPayment)(file, accepted, resource, options);
     },
