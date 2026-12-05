@@ -277,7 +277,7 @@ export function render(command: string, reply: Row): string[] {
     case "purchases":
     case "sales":
       return [
-        ...(rows("sales").length ? rows("sales").map((s) => `${String(s.createdAt).slice(0, 16).replace("T", " ")}  ${ens(String(s.listing))}  ${s.kind}  ${ens(hbar(String(s.amount)))}  ${dim(String(s.hashscan))}`) : [dim("No sales yet.")]),
+        ...(rows("sales").length ? rows("sales").map((s) => `${String(s.createdAt).slice(0, 16).replace("T", " ")}  ${ens(String(s.listing))}  ${s.kind}  ${ens(hbar(String(s.amount)))}  ${dim(String(s.hashscan))}`) : [dim(command === "purchases" ? "No purchases yet." : "No sales yet.")]),
         ...(r.next ? [dim(`More: --before ${r.next}`)] : []),
       ];
     case "price":
