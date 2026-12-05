@@ -91,6 +91,12 @@ importers:
       '@buymychat/vault':
         specifier: workspace:*
         version: link:../vault
+      '@buymychat/wallet':
+        specifier: workspace:*
+        version: link:../wallet
+      buymychat-mcp:
+        specifier: workspace:*
+        version: link:../mcp
 
   packages/governed:
     dependencies:

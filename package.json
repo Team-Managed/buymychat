@@ -11,8 +11,8 @@
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test",
     "specs:export": "node scripts/export-specs.ts",
-    "buymychat": "node packages/cli/src/main.ts",
-    "vault": "node packages/cli/src/main.ts"
+    "buymychat": "pnpm --silent --filter \"@buymychat/vault...\" build && node packages/cli/src/main.ts",
+    "vault": "pnpm --silent --filter \"@buymychat/vault...\" build && node packages/cli/src/main.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

@@ -19,6 +19,9 @@
   "bin": {
     "buymychat-mcp": "dist/server.js"
   },
+  "exports": {
+    "./buyer": "./src/buyer.ts"
+  },
   "files": [
     "dist"
   ],

@@ -151,22 +151,6 @@ function parseCliArgs(argv: string[]): CliOptions {
       }
     } else if (arg === "--api-url" && argv[i + 1]) {
       opts.apiUrl = argv[++i]!;
-    } else if (arg === "--help" || arg === "-h") {
-      console.log(
-        [
-          'Usage: buymychat import --listing <label> [--title "<title>"] [--source claude-code|local-agent] [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--conversation <id>] [--file <path>] [--limit <n>]',
-          "       buymychat chats export [--conversation <id>] [--file <path>] [--limit <n>]",
-          '       buymychat chats approve <chatHash> --consent "Name One,Name Two"',
-          "       buymychat review [<label> [--reject <nodeId>]... [--approve-all]]",
-          "       buymychat publish <label> [--project <name>]",
-          "       buymychat connect --name <your-ens.eth> [--fund <hbar>]   connect this computer as a device in MetaMask",
-          "       buymychat status                                          this device, its approval and its pocket",
-          "       buymychat topup <hbar>                                    top up this device's pocket from the wallet's budget",
-          "       buymychat disconnect                                      return the pocket's HBAR to the wallet and remove this device",
-          "       (vault and the old names ingest, login, logout, refill, device and trajectory still work)",
-        ].join("\n"),
-      );
-      process.exit(0);
     } else if (!arg!.startsWith("-") && (opts.command === "publish" || opts.command === "review") && !opts.featureId) {
       opts.featureId = arg;
     } else if (!arg!.startsWith("-") && opts.command === "chats-approve" && !opts.chatHash) {

@@ -11,12 +11,14 @@
     "node": ">=22"
   },
   "scripts": {
-    "pretypecheck": "pnpm --filter @buymychat/wallet build",
+    "pretypecheck": "pnpm --filter \"@buymychat/vault...\" build",
     "typecheck": "tsc --noEmit",
-    "pretest": "pnpm --filter @buymychat/wallet build",
+    "pretest": "pnpm --filter \"@buymychat/vault...\" build",
     "test": "node --test tests/*.test.ts"
   },
   "devDependencies": {
-    "@buymychat/vault": "workspace:*"
+    "@buymychat/vault": "workspace:*",
+    "@buymychat/wallet": "workspace:*",
+    "buymychat-mcp": "workspace:*"
   }
 }
