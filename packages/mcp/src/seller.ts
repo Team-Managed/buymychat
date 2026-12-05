@@ -176,11 +176,17 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
         const leaks = scanForLeaks(redacted.turns);
         if (leaks.length > 0) {
           // Only what was found and where, never the text itself.
-          results.push({ chat: chat.chatHash, refused: `The leak scanner still finds ${leaks.length} possible secret(s) after redaction: ${leaks.slice(0, 5).join("; ")}. Add rules to data/redactions.json and import it again.` });
+          results.push({ chat: chat.sessionId, refused: `The leak scanner still finds ${leaks.length} possible secret(s) after redaction: ${leaks.slice(0, 5).join("; ")}. Add rules to data/redactions.json and import it again.` });
           continue;
         }
         const imported = await importChatToDb(db, redacted, { featureId: id, ...(title?.trim() ? { featureTitle: title.trim() } : {}), modelCall, fetchFn: deps.fetchFn });
-        results.push({ chat: chat.chatHash, nodes: imported.nodes.length, ...(redacted.reviewError ? { warning: `Part of it fell back to rules-only redaction: ${redacted.reviewError}` } : {}) });
+        results.push({
+          chat: chat.sessionId,
+          nodes: imported.nodes.length,
+          ...(imported.nodes.length === 0 ? { note: "The model found no decisions, dead ends or fixes in this chat." } : {}),
+          modelTokens: imported.usage.inputTokens + imported.usage.outputTokens,
+          ...(redacted.reviewError ? { warning: `Part of it fell back to rules-only redaction: ${redacted.reviewError}` } : {}),
+        });
       }
       // The title can change at any time; the label can't.
       const node = getNodeById(db, id);
@@ -198,10 +204,8 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
   async function reviewList(label?: string) {
     return withDb((db) => {
       if (!label) {
-        return {
-          listings: listFeatureReviews(db).map((row) => ({ listing: row.featureId, title: `${row.synthetic ? "[Synthetic] " : ""}${row.title}`, proposed: row.proposed, approved: row.approved, rejected: row.rejected })),
-          next: "Call review_list with a listing to see its proposed nodes.",
-        };
+        const listings = listFeatureReviews(db).map((row) => ({ listing: row.featureId, title: `${row.synthetic ? "[Synthetic] " : ""}${row.title}`, proposed: row.proposed, approved: row.approved, rejected: row.rejected }));
+        return { listings, next: listings.length ? "Call review_list with a listing to see its proposed nodes." : "No draft listings in this project yet. Call import to start one." };
       }
       const id = listingLabel(label);
       const items = proposedNodes(db, id);
@@ -275,7 +279,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
    * shortcut: not available until BMC-60 merges; then open its local page here and return the link.
    */
   async function recordsLink(what: string, records: Record<string, unknown>): Promise<string> {
-    return `Writing ${what} to ENS from your wallet isn't available yet (it needs BMC-60). Nothing was written to ENS. These records are waiting: ${JSON.stringify(records)}`;
+    return `Writing ${what} to ENS from your wallet isn't available in this version yet, so nothing was written or saved. Call this again once it is. It would write: ${JSON.stringify(records)}`;
   }
 
   /**
@@ -333,6 +337,8 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
     const extras = checkExtras(input);
     if (Object.keys(prices).length + Object.keys(extras).length === 0) throw new Error("Give at least one price (askPrice, packPrice, chatsPrice), github or links.");
     const listing = `${listingLabel(input.listing)}.${seller().name}`;
+    const published = await deps.fetchFn(`${await buyer.api()}/api/l/${listing}`, { signal: AbortSignal.timeout(30_000) });
+    if (published.status === 404) throw new Error(`${listing} isn't published. Publish it first; publish takes the prices too.`);
     return recordsLink(`${listing}'s prices`, { ...prices, ...extras });
   }
 
@@ -387,7 +393,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
     } catch (error) {
       // shortcut: until BMC-80 merges our API has no withdraw route, so it answers 404 or 405. Remove this branch then.
       if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
-        return `Withdraw isn't available yet (it needs BMC-80 on our API). Nothing was withdrawn: ${message.listing} is still on sale.`;
+        return `Withdraw isn't available on our API yet, so nothing was withdrawn: ${message.listing} stays as it is.`;
       }
       throw error;
     }

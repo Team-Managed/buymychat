@@ -108,7 +108,7 @@ test("publish warns before replacing published nodes the draft lacks, then sends
   const body = sent.find((request) => request.url.endsWith("/api/publish"))!.body!;
   assert.equal(body.listing, LISTING);
   assert.deepEqual((body.nodes as Array<{ id: string }>).map((node) => node.id).sort(), ["c1", "d1", "demo"]);
-  assert.match(String(done.records), /isn't available yet \(it needs BMC-60\)/);
+  assert.match(String(done.records), /isn't available in this version yet, so nothing was written/);
 });
 
 test("withdraw sends BMC-80's Withdraw message signed by this device, and says so when the route isn't there yet", async () => {
@@ -126,7 +126,7 @@ test("withdraw sends BMC-80's Withdraw message signed by this device, and says s
   assert.equal(body.listing, LISTING);
 
   const missing = setup({ withdrawStatus: 404 });
-  assert.match(String(await missing.seller.withdraw("demo")), /isn't available yet.*still on sale/);
+  assert.match(String(await missing.seller.withdraw("demo")), /isn't available on our API yet, so nothing was withdrawn/);
 });
 
 test("sales show the product and HashScan link, never the amount", async () => {
