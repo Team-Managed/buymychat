@@ -1,5 +1,5 @@
 import "server-only";
-import type { OpenAiClientOptions } from "@buymychat/vault";
+import { DOWNLOAD_HEADERS, SIGNATURE_MAX_AGE_SECONDS, SIGNED_TYPES, SIGNING_DOMAIN, type OpenAiClientOptions } from "@buymychat/vault";
 import {
   FacilitatorResponseError,
   HTTPFacilitatorClient,
@@ -11,12 +11,14 @@ import {
 } from "@x402/core/server";
 import { HBAR_ASSET_ID, HEDERA_TESTNET_CAIP2, HEDERA_TESTNET_MIRROR_NODE_URL } from "@x402/hedera";
 import { ExactHederaScheme } from "@x402/hedera/exact/server";
+import { getAddress, isAddress, isHex, recoverTypedDataAddress, type Address } from "viem";
 import { normalize } from "viem/ens";
 import type { Sql } from "./db.ts";
 import { HttpError, sepoliaClient, type EnsReader } from "./auth.ts";
+import { approvedOwner } from "./devices.ts";
 import { askListing, chatsListing, MAX_QUESTION_CHARS, packListing } from "./knowledge.ts";
 import { respond, type HandlerResult } from "./publish.ts";
-import { recordSale, type SaleKind } from "./sales.ts";
+import { hasBought, recordSale, type SaleKind } from "./sales.ts";
 import { findListing, getChatsDatasheet } from "./store.ts";
 
 // The paid routes, POST /api/l/<name>/ask and GET /api/l/<name>/pack (BMC-48, Agent context 7.4). Imported as
@@ -78,6 +80,34 @@ export function mirrorHbarRate(fetchFn: typeof fetch = fetch): () => Promise<Hba
   };
 }
 
+/** The mirror node's `evm_address` for an account. A plain account's is its long-zero address, which is no device. */
+export function mirrorAccountAlias(fetchFn: typeof fetch = fetch): AccountAlias {
+  return async (account) => {
+    const response = await fetchFn(`${HEDERA_TESTNET_MIRROR_NODE_URL}/api/v1/accounts/${account}`, { signal: AbortSignal.timeout(5_000) });
+    if (!response.ok) throw new Error(`mirror account HTTP ${response.status}`);
+    const { evm_address: alias } = (await response.json()) as { evm_address?: string };
+    return alias && isAddress(alias) ? getAddress(alias) : null;
+  };
+}
+
+/**
+ * The wallet that approved the device whose pocket paid, lowercase, or null: a plain x402 buyer has no device. A
+ * failed lookup also gives null, because the buyer has paid and the reply must still go out.
+ */
+async function buyerWalletOf(sql: Sql, payer: string | undefined, accountAlias: AccountAlias | undefined): Promise<string | null> {
+  if (!accountAlias || !payer || !/^0\.0\.\d+$/.test(payer)) return null;
+  try {
+    const device = await accountAlias(payer);
+    if (!device) return null;
+    // Not revoked is enough: a pocket still pays after its 30-day approval lapses, and the purchase is still the wallet's.
+    const [row] = await sql.query("SELECT owner FROM devices WHERE device = $1 AND revoked_at IS NULL", [device.toLowerCase()]);
+    return row ? String(row.owner) : null;
+  } catch (error) {
+    console.error(`buyer wallet lookup failed payer=${payer}:`, error instanceof Error ? error.message : "unknown error");
+    return null;
+  }
+}
+
 /** A USD decimal string (an ENS price) in tinybars, rounded up. Null unless it's a positive decimal. */
 export function usdToTinybars(usd: string, rate: HbarRate): bigint | null {
   const match = /^(\d{1,9})(?:\.(\d{1,8}))?$/.exec(usd.trim());
@@ -104,12 +134,17 @@ export type Offer = {
   question?: string;
 };
 
+/** A Hedera account's EVM alias. A pocket's alias is its device's address (Agent context 7.15). */
+export type AccountAlias = (account: string) => Promise<Address | null>;
+
 export type PaidDeps = {
   sql: Sql;
   records: ListingReader;
   rate: () => Promise<HbarRate>;
   seller: x402ResourceServer;
   openAi?: OpenAiClientOptions;
+  /** Finds the paying pocket's device, so a sale records the buyer's wallet (BMC-76). Without it, none is recorded. */
+  accountAlias?: AccountAlias;
 };
 
 /**
@@ -219,13 +254,14 @@ export type Paid = { transaction: string; payer?: string };
  * only after it succeeds, and the body goes out only once settled: no payment, no node bodies, and a failed answer
  * costs the buyer nothing. With `upfront`, x402's upfront flow settles before `deliver` instead, for work that costs
  * real money (the broker's Asks): a replayed or drained payment then fails before anything is spent.
- * Each settled sale is recorded in `sales` (BMC-61) as `kind`, the offer's product unless given.
+ * Each settled sale is recorded in `sales` (BMC-61) as `kind`, the offer's product unless given, with the buyer's
+ * wallet when a connected device paid (BMC-76).
  */
 export async function sell(
   request: Request,
   offer: Offer,
   deliver: (paid?: Paid) => Promise<HandlerResult>,
-  { sql, seller }: Pick<PaidDeps, "sql" | "seller">,
+  { sql, seller, accountAlias }: Pick<PaidDeps, "sql" | "seller" | "accountAlias">,
   options: { upfront?: boolean; kind?: SaleKind } = {},
 ): Promise<Response> {
   const url = new URL(request.url);
@@ -294,6 +330,7 @@ export async function sell(
       payerAccount: settled.payer ?? null,
       payTo: offer.payTo,
       txId: settled.transaction,
+      buyerWallet: await buyerWalletOf(sql, settled.payer, accountAlias),
     };
     console.log(`sold ${sale.kind} listing=${sale.listing} payTo=${sale.payTo} tinybars=${sale.amount} tx=${sale.txId}`);
     // The buyer has paid, so the reply goes out even if the index write fails; the sale is still on HashScan.
@@ -308,8 +345,56 @@ export async function sell(
   }
 }
 
-/** The whole paid route: free checks, then the 402 or the verified sale. */
+/**
+ * The wallet of the connected device that signed this download (DOWNLOAD_HEADERS, signDownload in @buymychat/vault),
+ * or null: no signature, a bad or old one, or a device that's disconnected or was never connected.
+ */
+async function downloadWallet(request: Request, listing: string, product: Product, sql: Sql): Promise<string | null> {
+  const signature = request.headers.get(DOWNLOAD_HEADERS.signature);
+  const signedAt = Number(request.headers.get(DOWNLOAD_HEADERS.signedAt));
+  if (!isHex(signature) || !Number.isSafeInteger(signedAt)) return null;
+  const age = Math.floor(Date.now() / 1000) - signedAt;
+  if (age > SIGNATURE_MAX_AGE_SECONDS || age < -60) return null;
+  const device = await recoverTypedDataAddress({
+    domain: SIGNING_DOMAIN,
+    types: SIGNED_TYPES,
+    primaryType: "Download",
+    message: { listing, product, signedAt: BigInt(signedAt) },
+    signature,
+  }).catch(() => null);
+  return device ? ((await approvedOwner(sql, device))?.toLowerCase() ?? null) : null;
+}
+
+/**
+ * Download again (BMC-76, Agent context 7.4): any connected device of a wallet that bought this Pack gets it free, at
+ * the seller's current version. A withdrawn listing is gone, for earlier buyers too (BMC-80). Null means "sell it
+ * as usual", so a signature that doesn't check out gets the normal 402.
+ */
+async function downloadAgain(request: Request, listing: string, product: Product, deps: PaidDeps): Promise<Response | null> {
+  try {
+    const wallet = await downloadWallet(request, listing, product, deps.sql);
+    if (!wallet || !(await hasBought(deps.sql, wallet, listing, product))) return null;
+  } catch (error) {
+    console.error(`${product} again check failed listing=${listing}:`, error instanceof Error ? error.message : "unknown error");
+    return null;
+  }
+  const result = await respond(`${product} again`, async () => {
+    const found = await findListing(deps.sql, listing);
+    if (!found) throw new HttpError(404, `${listing} was withdrawn`);
+    // The ENS flag counts too, as in a sale; the store's flag stands alone if ENS is unreachable.
+    const records = await deps.records(listing).catch(() => null);
+    return packListing(deps.sql, listing, { synthetic: found.synthetic || records?.synthetic?.trim().toLowerCase() === "true" });
+  });
+  return Response.json(result.body, { status: result.status });
+}
+
+/** The whole paid route: free checks, then the 402 or the verified sale. A Pack bought before comes free. */
 export async function handlePaid(request: Request, name: string, product: Product, deps: PaidDeps): Promise<Response> {
+  // Asks are never served again: each Ask is a new question.
+  if (product !== "ask") {
+    const again = await downloadAgain(request, name.toLowerCase(), product, deps);
+    if (again) return again;
+  }
   const body = product === "ask" ? await request.json().catch(() => null) : null;
   const quoted = await quote(name, product, body, deps);
   if (quoted.status !== 200) return Response.json(quoted.body, { status: quoted.status });
