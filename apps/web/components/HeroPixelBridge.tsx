@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { animateWhenVisible } from "./animate-when-visible";
 
 interface Strand {
   color: string;
@@ -33,7 +34,7 @@ export function HeroPixelBridge({ side }: HeroPixelBridgeProps) {
     if (!ctx) return;
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let animId = 0;
+    let stop = () => {};
     let width = 0;
     let height = 0;
 
@@ -103,18 +104,11 @@ export function HeroPixelBridge({ side }: HeroPixelBridgeProps) {
       ctx.globalAlpha = 1;
     };
 
-    if (reducedMotion) {
-      drawFrame(0);
-    } else {
-      const loop = (now: number) => {
-        drawFrame(now);
-        animId = requestAnimationFrame(loop);
-      };
-      animId = requestAnimationFrame(loop);
-    }
+    if (reducedMotion) drawFrame(0);
+    else stop = animateWhenVisible(canvas, drawFrame);
 
     return () => {
-      cancelAnimationFrame(animId);
+      stop();
       observer.disconnect();
     };
   }, [side]);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { animateWhenVisible } from "./animate-when-visible";
 
 type Scene = "vault" | "publish" | "device" | "royalty" | "governance";
 const COLORS = ["#FDFCDC", "#00AFB9", "#0081A7", "#FED9B7", "#F07167", "#00AFB9", "#FDFCDC"];
@@ -29,7 +30,7 @@ export function FeaturePixelScene({ kind }: { kind: Scene }) {
     if (!canvas || !ctx) return;
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let frame = 0;
+    let stop = () => {};
     let width = 0;
     let height = 0;
     const resize = () => {
@@ -468,15 +469,9 @@ export function FeaturePixelScene({ kind }: { kind: Scene }) {
     };
 
     if (reducedMotion) draw(0);
-    else {
-      const loop = (now: number) => {
-        draw(now);
-        frame = requestAnimationFrame(loop);
-      };
-      frame = requestAnimationFrame(loop);
-    }
+    else stop = animateWhenVisible(canvas, draw);
     return () => {
-      cancelAnimationFrame(frame);
+      stop();
       observer.disconnect();
     };
   }, [kind]);
