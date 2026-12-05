@@ -1,6 +1,23 @@
 #!/usr/bin/env node
 import { runCli } from "@buymychat/vault/cli";
+import { BROKER, sepoliaEns } from "buymychat-mcp/buyer";
 import { helpText } from "./help.ts";
+
+/**
+ * BUYMYCHAT_API_URL from the environment or this folder's .env, else the host of the Broker's ENS url record, the way
+ * the MCP finds it. So `npx buymychat` works on a clean machine and no host is hard-coded.
+ */
+async function apiFromEns(): Promise<void> {
+  try {
+    process.loadEnvFile(".env"); // never overrides what's already set
+  } catch {
+    // No .env here.
+  }
+  if (process.env.BUYMYCHAT_API_URL) return;
+  const url = await sepoliaEns().text(BROKER, "url");
+  if (!url?.startsWith("https://")) throw new Error(`Set BUYMYCHAT_API_URL: ${BROKER} has no https url record to find the API from.`);
+  process.env.BUYMYCHAT_API_URL = new URL(url).origin;
+}
 
 // The buymychat command (BMC-64). `vault` is the same program under its old name.
 async function main(argv: string[]): Promise<number> {
@@ -8,6 +25,7 @@ async function main(argv: string[]): Promise<number> {
     console.log(helpText());
     return 0;
   }
+  await apiFromEns();
   // The import, review, publish and device commands always print JSON, so --json changes nothing for them.
   return runCli(argv.filter((arg) => arg !== "--json"));
 }
