@@ -1,6 +1,6 @@
 import "server-only";
 import fs from "node:fs";
-import { neon } from "@neondatabase/serverless";
+import { neon, neonConfig } from "@neondatabase/serverless";
 
 // The cloud store's connection (BMC-47). DATABASE_URL lives only in Vercel env, never on a laptop.
 
@@ -17,6 +17,9 @@ export function neonSql(url = process.env.DATABASE_URL): Sql {
   if (!url) {
     throw new Error("DATABASE_URL is not set");
   }
+  // A request that never answers fails after 20 s instead of holding the function until its time limit.
+  neonConfig.fetchFunction = (input: RequestInfo | URL, init?: RequestInit) =>
+    fetch(input, { ...init, signal: AbortSignal.timeout(20_000) });
   const sql = neon(url);
   return {
     query: (text, params = []) => sql.query(text, params) as Promise<Row[]>,
