@@ -27,6 +27,14 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
   await apiFromEns();
+  if (argv.length === 0) {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) {
+      console.log(helpText());
+      return 0;
+    }
+    const { runTui } = await import("./tui.ts");
+    return runTui();
+  }
   const ours = await createSession(defaultContext()).run(argv);
   if (ours !== null) return ours;
   // The import, review, publish and device commands always print JSON, so --json changes nothing for them.

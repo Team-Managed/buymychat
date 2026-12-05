@@ -17,6 +17,7 @@
     "test": "node --test tests/*.test.ts"
   },
   "dependencies": {
+    "@clack/prompts": "1.9.0",
     "@hiero-ledger/sdk": "2.90.1",
     "@x402/core": "~2.33.0",
     "@x402/hedera": "~2.33.0",
