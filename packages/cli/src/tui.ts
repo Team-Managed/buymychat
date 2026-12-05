@@ -166,7 +166,7 @@ export async function runTui(base: Context = defaultContext()): Promise<number> 
     async price() {
       const listing = await pickPublished("Which listing?");
       const current = await session.buyer.prices(listing);
-      const argv = priceArgv(listing, Object.fromEntries(chunk(await askPrices(current))), current);
+      const argv = priceArgv(listing, Object.fromEntries(chunk(await askPrices(current))));
       if (!argv) return;
       log.step("A page opens for MetaMask to write the prices on Sepolia.");
       await vault(argv, (line) => log.message(mint(line)));

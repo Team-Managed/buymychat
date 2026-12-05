@@ -56,17 +56,12 @@ const tx = (txId: string) => `${HASHSCAN_URL}/transaction/${txId}`;
 type Row = Record<string, unknown>;
 
 /**
- * The vault's `price` writes all three price records, so a price not named here keeps its current value, and
- * `--pack ""` stops selling the Pack. Null when no price was named: then price only shows them.
+ * The vault's `price` args for the prices named here: only those change (BMC-60's priceCalls), and `--pack ""`
+ * stops selling the Pack. Null when no price was named: then price only shows them.
  */
-export function priceArgv(listing: string, given: Record<string, unknown>, current: Partial<Record<Product, string>>): string[] | null {
-  if (!(["ask", "pack", "chats"] as const).some((p) => given[p] !== undefined)) return null;
-  const argv = ["price", listing];
-  for (const product of ["ask", "pack", "chats"] as const) {
-    const usd = given[product] !== undefined ? String(given[product]) : current[product];
-    if (usd !== undefined) argv.push(`--${product}`, usd);
-  }
-  return argv;
+export function priceArgv(listing: string, given: Record<string, unknown>): string[] | null {
+  const named = (["ask", "pack", "chats"] as const).filter((p) => given[p] !== undefined);
+  return named.length ? ["price", listing, ...named.flatMap((p) => [`--${p}`, String(given[p])])] : null;
 }
 
 type Command = {
@@ -203,9 +198,8 @@ export function createSession(ctx: Context) {
       usage: "price <label> [--ask <usd>] [--pack <usd>] [--chats <usd>]",
       run: async ({ values, positionals }) => {
         const listing = underMe(positionals[0]!);
-        const current = await pricesUsd(listing);
-        const argv = priceArgv(listing, values, current);
-        if (!argv) return { listing, pricesUsd: current };
+        const argv = priceArgv(listing, values);
+        if (!argv) return { listing, pricesUsd: await pricesUsd(listing) };
         const code = await runCli(argv);
         if (code !== 0) throw new Error("The prices weren't changed.");
         return undefined; // the vault printed its reply

@@ -157,11 +157,10 @@ test("withdraw asks first, then posts the seller's signed withdrawal; a no withd
   fs.rmSync(home, { recursive: true, force: true });
 });
 
-test("price keeps every price you don't name, and --pack \"\" stops selling the Pack", () => {
-  const current = { ask: "0.01", pack: "0.25" };
-  assert.equal(priceArgv("notes.seller.buymychat.eth", {}, current), null);
-  assert.deepEqual(priceArgv("notes.seller.buymychat.eth", { ask: "0.02" }, current), ["price", "notes.seller.buymychat.eth", "--ask", "0.02", "--pack", "0.25"]);
-  assert.deepEqual(priceArgv("notes.seller.buymychat.eth", { pack: "", chats: "1" }, current), ["price", "notes.seller.buymychat.eth", "--ask", "0.01", "--pack", "", "--chats", "1"]);
+test("price names only the prices given, and --pack \"\" stops selling the Pack", () => {
+  assert.equal(priceArgv("notes.seller.buymychat.eth", {}), null);
+  assert.deepEqual(priceArgv("notes.seller.buymychat.eth", { ask: "0.02" }), ["price", "notes.seller.buymychat.eth", "--ask", "0.02"]);
+  assert.deepEqual(priceArgv("notes.seller.buymychat.eth", { pack: "", chats: "1" }), ["price", "notes.seller.buymychat.eth", "--pack", "", "--chats", "1"]);
 });
 
 test("project members --add and --remove rewrite the members record from the seller's wallet", async () => {
