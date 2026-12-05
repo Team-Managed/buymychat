@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { recordEntries, submitPending, type LedgerEntry } from "../src/ledger.ts";
+import { readLedgerTopic, recordEntries, submitPending, type LedgerEntry } from "../src/ledger.ts";
 import { testSql } from "./helpers.ts";
 
 const at = "2026-12-05T10:00:00.000Z";
@@ -37,4 +37,21 @@ test("each booked entry goes to HCS once, in 7.7's format, and a failed submit i
     { kind: "spend", seq: "2" },
   ]);
   assert.equal(await submitPending(sql, submit), 0);
+});
+
+test("the topic is read from the mirror node page by page; strays are skipped and a resent entry counts once", async () => {
+  const earn = JSON.stringify({ ...entry, kind: "earn", amount: "0.50000000" });
+  const spend = JSON.stringify({ ...entry, kind: "spend", amount: "0.20000000" });
+  const message = (seq: number, text: string) => ({ sequence_number: seq, consensus_timestamp: `1796457000.00000000${seq}`, message: Buffer.from(text).toString("base64") });
+  const pages: Record<string, unknown> = {
+    "/api/v1/topics/0.0.77/messages?order=asc&limit=100": { messages: [message(1, earn), message(2, "hello"), message(3, earn)], links: { next: "/api/v1/topics/0.0.77/messages?order=asc&limit=100&sequencenumber=gt:3" } },
+    "/api/v1/topics/0.0.77/messages?order=asc&limit=100&sequencenumber=gt:3": { messages: [message(4, JSON.stringify({ ...entry, kind: "spend", amount: "lots" })), message(5, spend)], links: { next: null } },
+  };
+  const fetchFn = (async (url: string) => Response.json(pages[url.replace("https://testnet.mirrornode.hedera.com", "")])) as typeof fetch;
+  const read = await readLedgerTopic("0.0.77", fetchFn);
+  assert.deepEqual(read.map((e) => [e.seq, e.kind, e.amount]), [
+    [1, "earn", "0.50000000"],
+    [5, "spend", "0.20000000"],
+  ]);
+  assert.equal(read[0]!.consensusAt, "1796457000.000000001");
 });

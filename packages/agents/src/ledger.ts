@@ -91,3 +91,37 @@ export async function readLedger(sql: Sql, limit = 200): Promise<{ entries: Ledg
     totals: { token: "HBAR", ...(totals as Record<string, string>) },
   };
 }
+
+/** Hedera testnet's mirror node, as in the wallet's MIRROR_URL; written out here so free routes never load the Hedera SDK. */
+const MIRROR = "https://testnet.mirrornode.hedera.com";
+
+/** A ledger entry as it stands on the HCS topic: its sequence number and consensus time. */
+export type TopicEntry = LedgerEntry & { seq: number; consensusAt: string };
+
+/**
+ * The HCS ledger topic's entries, oldest first, from the mirror node (BMC-20). The P&L script and the market's ledger
+ * panel (BMC-22) both read it through here. Only the broker's key can submit, but anything that isn't a 7.7 entry is
+ * skipped anyway. An entry sent twice (its sequence number was lost before Neon stored it) counts once.
+ */
+export async function readLedgerTopic(topicId: string, fetchFn: typeof fetch = fetch): Promise<TopicEntry[]> {
+  const entries = new Map<string, TopicEntry>();
+  let next: string | null | undefined = `/api/v1/topics/${encodeURIComponent(topicId)}/messages?order=asc&limit=100`;
+  while (next) {
+    const response = await fetchFn(`${MIRROR}${next}`, { signal: AbortSignal.timeout(10_000) });
+    if (!response.ok) throw new Error(`The mirror node returned HTTP ${response.status} for topic ${topicId}`);
+    const page = (await response.json()) as { messages: Array<{ sequence_number: number; consensus_timestamp: string; message: string }>; links?: { next?: string | null } };
+    for (const m of page.messages) {
+      const text = Buffer.from(m.message, "base64").toString("utf8");
+      let entry: LedgerEntry | undefined;
+      try {
+        entry = JSON.parse(text) as LedgerEntry;
+      } catch {
+        continue;
+      }
+      const valid = entry?.v === 1 && ["earn", "spend", "offchain_cost"].includes(entry.kind) && /^\d+(\.\d{1,8})?$/.test(String(entry.amount));
+      if (valid && !entries.has(text)) entries.set(text, { ...entry, seq: m.sequence_number, consensusAt: m.consensus_timestamp });
+    }
+    next = page.links?.next;
+  }
+  return [...entries.values()];
+}
