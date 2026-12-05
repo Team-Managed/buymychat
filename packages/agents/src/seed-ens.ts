@@ -244,6 +244,7 @@ async function main(): Promise<void> {
                   synthetic: a.synthetic,
                   url: a.url,
                   hederaAccountId: a.hederaAccountId,
+                  address: a.address, // the owner the API trusts; check it after an --owner run
                   resolver: a.resolver,
                 }
               : null,
