@@ -120,7 +120,10 @@ const HEX64_RE = /\b0x[0-9a-fA-F]{64,}/g;
 const DASHED_HOME_PATH_RE =
   /(?:\b[A-Za-z]-|(?<![A-Za-z0-9-]))-(?:Users|home)-[A-Za-z0-9._-]+(?:[\\/][^\s"'`<>|()[\]{}]*)?/g;
 const API_TOKEN_RE =
-  /\b(?:sk-ant-[A-Za-z0-9_-]{8,}|sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|lin_api_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|AQ\.[A-Za-z0-9._-]{29,}[A-Za-z0-9_-])\b/g;
+  /\b(?:sk-ant-[A-Za-z0-9_-]{8,}|sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|lin_api_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|AQ\.[A-Za-z0-9._-]{29,}[A-Za-z0-9_-]|xox[abposr]-[A-Za-z0-9-]{10,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b/g;
+// Links that open private pages to whoever has them: Claude artifacts, shares and sessions, and Google Docs.
+const SHARE_LINK_RE =
+  /https?:\/\/(?:claude\.ai\/(?:artifact|share|chat|code\/artifact|code\/session)[/_][A-Za-z0-9_-]+|docs\.google\.com\/(?:document|spreadsheets|presentation)\/d\/[A-Za-z0-9_-]+)/g;
 const CREDENTIAL_URL_RE = /([a-z][a-z0-9+.-]*:\/\/)(?!\[REDACTED:)([^:\s"'`<>@/]+:[^@\s"'`<>]+)(@)/gi;
 const BEARER_RE = /\b(Bearer\s+)([A-Za-z0-9._~+/-]{12,}=*)/g;
 const ENV_SECRET_RE =
@@ -425,6 +428,20 @@ function redactString(text: string, turnId: string, ctx: CompiledContext): Redac
       end: match.index + match[0].length,
       kind: "secret",
       reason: "Redacted API token",
+      replacement: REDACTED_PLACEHOLDERS.secret,
+    }),
+    candidates,
+  );
+
+  addRegexMatches(
+    text,
+    SHARE_LINK_RE,
+    3,
+    (match) => ({
+      start: match.index,
+      end: match.index + match[0].length,
+      kind: "secret",
+      reason: "Redacted private share link",
       replacement: REDACTED_PLACEHOLDERS.secret,
     }),
     candidates,
@@ -1220,6 +1237,14 @@ const LEAK_CHECKS: Array<{ label: string; regex: RegExp }> = [
   {
     label: "Provider AIza or AQ. API key",
     regex: /\b(?:AIza[0-9A-Za-z_-]{30,}|AQ\.[A-Za-z0-9._-]{29,}[A-Za-z0-9_-])\b/,
+  },
+  {
+    label: "Slack, Stripe or JWT token",
+    regex: /\b(?:xox[abposr]-[A-Za-z0-9-]{10,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b/,
+  },
+  {
+    label: "private share link",
+    regex: /https?:\/\/(?:claude\.ai\/(?:artifact|share|chat|code\/artifact|code\/session)[/_][A-Za-z0-9_-]+|docs\.google\.com\/(?:document|spreadsheets|presentation)\/d\/[A-Za-z0-9_-]+)/,
   },
   { label: "Claude Code folder name with a home path", regex: /(?:\b[A-Za-z]-|(?<![A-Za-z0-9-]))-(?:Users|home)-[A-Za-z0-9._]+/ },
   { label: "64-hex private key", regex: /\b0x[0-9a-fA-F]{64}/ },
