@@ -45,13 +45,19 @@ async function published() {
   return sql;
 }
 
-/** A facilitator that answers like Blocky402, with a new transaction per settlement. */
-function blocky402Stub(payer: string) {
+/** A facilitator that answers like Blocky402, with a new transaction per settlement. `log` records the order across stubs. */
+function blocky402Stub(payer: string, log: string[] = [], options: { settles?: boolean } = {}) {
   const calls: string[] = [];
+  const record = (call: string) => (calls.push(call), log.push(`${payer}:${call}`));
   const client: FacilitatorClient = {
     getSupported: async () => ({ kinds: [{ x402Version: 2, scheme: "exact", network: "hedera:testnet", extra: { feePayer: "0.0.7162784" } }], extensions: [], signers: {} }),
-    verify: async () => (calls.push("verify"), { isValid: true, payer }),
-    settle: async () => (calls.push("settle"), { success: true, transaction: `0.0.7162784@1796457000.${calls.length}`, network: "hedera:testnet", payer }),
+    verify: async () => (record("verify"), { isValid: true, payer }),
+    settle: async () => (
+      record("settle"),
+      options.settles === false
+        ? { success: false, errorReason: "insufficient_payer_balance", transaction: "", network: "hedera:testnet" }
+        : { success: true, transaction: `0.0.7162784@1796457000.${calls.length}`, network: "hedera:testnet", payer }
+    ),
   };
   return { calls, seller: new x402ResourceServer(client).register("hedera:testnet", new ExactHederaScheme()) };
 }
@@ -67,12 +73,16 @@ function openAiStub(merged: string, seen: string[] = []): typeof fetch {
   }) as typeof fetch;
 }
 
-function setup(sql: Awaited<ReturnType<typeof published>>, options: { merged?: string; records?: typeof RECORDS } = {}) {
+function setup(sql: Awaited<ReturnType<typeof published>>, options: { merged?: string; records?: typeof RECORDS; buyerSettles?: boolean; answersFail?: boolean } = {}) {
   const records = options.records ?? RECORDS;
-  const listings = blocky402Stub(BROKER_ACCOUNT);
-  const broker = blocky402Stub("0.0.5005");
+  const log: string[] = [];
+  const listings = blocky402Stub(BROKER_ACCOUNT, log);
+  const broker = blocky402Stub("0.0.5005", log, { settles: options.buyerSettles });
   const seen: string[] = [];
-  const openAi = { apiKey: "server-key", fetchFn: openAiStub(options.merged ?? "HBAR [node:f-hbar], fees [node:f-fees], [node:made-up].", seen), maxRetries: 0 };
+  const model = options.answersFail
+    ? ((async () => new Response("{}", { status: 500 })) as typeof fetch)
+    : openAiStub(options.merged ?? "HBAR [node:f-hbar], fees [node:f-fees], [node:made-up].", seen);
+  const openAi = { apiKey: "server-key", fetchFn: model, maxRetries: 0 };
   const shared = { sql, records: async (name: string) => records[name]!, rate: async () => RATE, openAi };
   const slicePayments: string[] = [];
   // The broker's HTTP calls: the listing routes run in-process, and the mirror node shows the broker's balance.
@@ -87,8 +97,10 @@ function setup(sql: Awaited<ReturnType<typeof published>>, options: { merged?: s
     throw new Error(`unexpected fetch ${url}`);
   }) as typeof fetch;
   const payer = brokerPayer({ BROKER_ACCOUNT_ID: BROKER_ACCOUNT, BROKER_PRIVATE_KEY: generatePrivateKey() });
-  const deps: BrokerDeps = { ...shared, seller: broker.seller, payer, fetchFn };
-  return { deps, listings, broker, seen, slicePayments };
+  const refunds: Array<[to: string, tinybars: bigint]> = [];
+  const refund = async (_payer: unknown, to: string, tinybars: bigint) => (refunds.push([to, tinybars]), "0.0.11702582@1796457999.000000001");
+  const deps: BrokerDeps = { ...shared, seller: broker.seller, payer, fetchFn, refund };
+  return { deps, listings, broker, seen, slicePayments, log, refunds };
 }
 
 const ask = (body: unknown, headers: Record<string, string> = {}) =>
@@ -135,13 +147,15 @@ test("free checks run before the buyer is asked to pay; the 402 carries the brok
 test("a paid question buys slices within budget, one payment each, and returns one cited answer with every spend booked", async (t) => {
   const sql = await published();
   t.after(() => sql.close());
-  const { deps, broker, listings, seen, slicePayments } = setup(sql);
+  const { deps, broker, listings, seen, slicePayments, log } = setup(sql);
   const offered = decodePaymentRequiredHeader((await handleBrokerAsk(ask({ question: "Paying HBAR on Hedera" }), deps)).headers.get("PAYMENT-REQUIRED")!);
+  assert.equal(offered.accepts[0]!.extra?.paymentFlow, "upfront");
   const response = await handleBrokerAsk(ask({ question: "Paying HBAR on Hedera" }, { "PAYMENT-SIGNATURE": paymentFor(offered.accepts[0]!) }), deps);
   const body = await response.json();
 
   assert.equal(response.status, 200, JSON.stringify(body));
-  assert.deepEqual(broker.calls, ["verify", "settle"]); // the buyer pays once, after the answer is ready
+  assert.deepEqual(broker.calls, ["settle"]); // the buyer pays once,
+  assert.equal(log[0], "0.0.5005:settle"); // before the broker buys any slice
   assert.equal(body.answer, "[Synthetic] HBAR [node:f-hbar], fees [node:f-fees], [node:made-up]."); // the fees slice is synthetic
   assert.equal(body.synthetic, true);
   assert.deepEqual(body.citations, [
@@ -171,7 +185,7 @@ test("a paid question buys slices within budget, one payment each, and returns o
   assert.deepEqual(ledger.totals, { token: "HBAR", earn: "1.11160516", spend: "0.44464208", offchain_cost: "0.00266786", net: "0.66429522" });
 });
 
-test("if no slice can be bought, the buyer isn't charged and nothing is booked", async (t) => {
+test("if no listing can sell, the buyer is never charged and nothing is booked", async (t) => {
   const sql = await published();
   t.after(() => sql.close());
   const noPayout = Object.fromEntries(Object.entries(RECORDS).map(([name, r]) => [name, name === BROKER_ENS ? r : { ...r, payTo: null }]));
@@ -180,9 +194,38 @@ test("if no slice can be bought, the buyer isn't charged and nothing is booked",
   const response = await handleBrokerAsk(ask({ question: "HBAR" }, { "PAYMENT-SIGNATURE": paymentFor(offered.accepts[0]!) }), deps);
 
   assert.equal(response.status, 503);
-  assert.deepEqual(broker.calls, ["verify"]);
+  assert.match((await response.json()).error, /not charged/);
+  assert.deepEqual(broker.calls, []);
   assert.deepEqual(seen, []);
   assert.deepEqual((await readLedger(sql)).entries, []);
+});
+
+test("a payment that doesn't settle (replayed, or drained after signing) buys nothing", async (t) => {
+  const sql = await published();
+  t.after(() => sql.close());
+  const { deps, slicePayments, seen } = setup(sql, { buyerSettles: false });
+  const offered = decodePaymentRequiredHeader((await handleBrokerAsk(ask({ question: "HBAR" }), deps)).headers.get("PAYMENT-REQUIRED")!);
+  const response = await handleBrokerAsk(ask({ question: "HBAR" }, { "PAYMENT-SIGNATURE": paymentFor(offered.accepts[0]!) }), deps);
+
+  assert.equal(response.status, 402);
+  assert.deepEqual(slicePayments, []);
+  assert.deepEqual(seen, []);
+  assert.deepEqual((await readLedger(sql)).entries, []);
+});
+
+test("if every slice fails after the buyer paid, the buyer is refunded and both sides are booked", async (t) => {
+  const sql = await published();
+  t.after(() => sql.close());
+  const { deps, refunds } = setup(sql, { answersFail: true }); // the listing priced fine, then its answer model failed
+  const offered = decodePaymentRequiredHeader((await handleBrokerAsk(ask({ question: "HBAR" }), deps)).headers.get("PAYMENT-REQUIRED")!);
+  const response = await handleBrokerAsk(ask({ question: "HBAR" }, { "PAYMENT-SIGNATURE": paymentFor(offered.accepts[0]!) }), deps);
+
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).error, /refunded in 0\.0\.11702582@/);
+  assert.deepEqual(refunds, [["0.0.5005", 111_160_516n]]);
+  const ledger = await readLedger(sql);
+  assert.deepEqual(ledger.entries.map((e) => [e.kind, e.counterparty]).sort(), [["earn", "0.0.5005"], ["spend", "0.0.5005"]]);
+  assert.equal(ledger.totals.net, "0.00000000");
 });
 
 test("if the merge fails, the buyer still gets the slices as sold, and no model cost is booked", async (t) => {

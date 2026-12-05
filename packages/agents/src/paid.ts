@@ -202,12 +202,22 @@ function toResponse(instructions: HTTPResponseInstructions): Response {
   });
 }
 
+/** The buyer's settled payment, passed to `deliver` when the sale collects upfront. */
+export type Paid = { transaction: string; payer?: string };
+
 /**
  * Charges for one request through x402, then delivers. The payment is verified before `deliver` runs and settled
  * only after it succeeds, and the body goes out only once settled: no payment, no node bodies, and a failed answer
- * costs the buyer nothing.
+ * costs the buyer nothing. With `upfront`, x402's upfront flow settles before `deliver` instead, for work that costs
+ * real money (the broker's slices): a replayed or drained payment then fails before anything is spent.
  */
-export async function sell(request: Request, offer: Offer, deliver: () => Promise<HandlerResult>, seller: x402ResourceServer): Promise<Response> {
+export async function sell(
+  request: Request,
+  offer: Offer,
+  deliver: (paid?: Paid) => Promise<HandlerResult>,
+  seller: x402ResourceServer,
+  options: { upfront?: boolean } = {},
+): Promise<Response> {
   const url = new URL(request.url);
   const header = (name: string) => request.headers.get(name) ?? undefined;
   const adapter: HTTPAdapter = {
@@ -228,6 +238,7 @@ export async function sell(request: Request, offer: Offer, deliver: () => Promis
       payTo: offer.payTo,
       price: { asset: HBAR_ASSET_ID, amount: offer.amount },
       maxTimeoutSeconds: 120,
+      ...(options.upfront ? { extra: { paymentFlow: "upfront" } } : {}),
     },
     description: `${offer.product === "ask" ? "One answer" : "The feature pack"} from ${offer.listing} ($${offer.priceUsd})`,
     mimeType: "application/json",
@@ -249,7 +260,7 @@ export async function sell(request: Request, offer: Offer, deliver: () => Promis
     }
     claimed = true;
 
-    const delivered = await deliver();
+    const delivered = await deliver(result.beforeHandlerSettlement?.result);
     if (delivered.status !== 200) {
       await result.cancellationDispatcher.cancel({ reason: "handler_failed", responseStatus: delivered.status });
       return Response.json(delivered.body, { status: delivered.status });
