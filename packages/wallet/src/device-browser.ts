@@ -1,5 +1,5 @@
 import type { Address, Hex } from "viem";
-import { bytesToHex } from "viem";
+import { bytesToHex, hexToBytes } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import type { DeviceApproval } from "./approval.ts";
 
@@ -74,10 +74,4 @@ export async function loadOrCreateBrowserDevice(): Promise<BrowserDevice> {
   const device: BrowserDevice = { privateKey, address: account.address, createdAt: new Date().toISOString() };
   await saveBrowserDevice(device);
   return device;
-}
-
-function hexToBytes(hex: Hex): Uint8Array {
-  const bytes = new Uint8Array((hex.length - 2) / 2);
-  for (let i = 0; i < bytes.length; i++) bytes[i] = Number.parseInt(hex.slice(2 + i * 2, 4 + i * 2), 16);
-  return bytes;
 }
