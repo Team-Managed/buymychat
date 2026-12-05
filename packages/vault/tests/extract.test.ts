@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { runCli } from "../src/cli.ts";
 import { writeAllowlist } from "../src/discover.ts";
-import { hashSessionId } from "../src/parse.ts";
+import { chatHash } from "../src/parse.ts";
 import {
   getNodeById,
   getProvenanceForNode,
@@ -406,13 +406,13 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
   );
 
   // The PLANNER_RESPONSE record (step 1) becomes this turn; extracted items must cite a real turn.
-  const modelTurnId = `${hashSessionId(convId)}:step-1`;
+  const modelTurnId = `${chatHash("local-agent", convId)}:step-1`;
 
   // Antigravity chats named with --file must be in the project's allowlist.
   writeAllowlist(path.join(repoRoot, "data", "sessions.json"), "proj-test", [
     {
       sessionId: convId,
-      sessionHash: hashSessionId(convId),
+      sessionHash: chatHash("local-agent", convId),
       projectId: "proj-test",
       transcriptPath,
       // Agent-written metadata: must reach the graph redacted, with the parent ID hashed.
@@ -520,7 +520,7 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
 
     const [sessionNode] = listNodes(db, { type: "session" });
     assert.equal(sessionNode?.title, "Store graph for [REDACTED:path]");
-    assert.equal(sessionNode?.data.parentSessionHash, hashSessionId("raw-parent-conversation"));
+    assert.equal(sessionNode?.data.parentSessionHash, chatHash("local-agent", "raw-parent-conversation"));
     assert.equal(JSON.stringify(sessionNode).includes("raw-parent-conversation"), false);
   } finally {
     db.close();

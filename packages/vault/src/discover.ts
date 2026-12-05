@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { deriveSessionIdFromPath, hashSessionId } from "./parse.ts";
+import { chatHash, claudeCodeSessionId } from "./parse.ts";
 
 export type DiscoveredSession = {
   sessionId: string;
@@ -92,15 +92,22 @@ export function discoverClaudeCodeSessions(
   const sessions: DiscoveredSession[] = [];
   const skipped: Array<{ id: string; reason: string }> = [];
   for (const file of files) {
-    const sessionId = path.basename(file, ".jsonl");
+    const name = path.basename(file, ".jsonl");
     if (path.dirname(file) !== projectDir || !file.endsWith(".jsonl")) {
-      skipped.push({ id: sessionId, reason: "Not a session file in this repo's Claude Code folder" });
+      skipped.push({ id: name, reason: "Not a session file in this repo's Claude Code folder" });
     } else if (!fs.existsSync(file)) {
-      skipped.push({ id: sessionId, reason: "Transcript file not found" });
+      skipped.push({ id: name, reason: "Transcript file not found" });
     } else {
+      let sessionId: string;
+      try {
+        sessionId = claudeCodeSessionId(fs.readFileSync(file, "utf8").split(/\r?\n/));
+      } catch (error) {
+        skipped.push({ id: name, reason: error instanceof Error ? error.message : "No session id inside the file" });
+        continue;
+      }
       sessions.push({
         sessionId,
-        sessionHash: hashSessionId(sessionId),
+        sessionHash: chatHash("claude-code", sessionId),
         projectId: path.basename(projectDir),
         transcriptPath: file,
       });
@@ -177,7 +184,7 @@ function mapRawConversation(
       : projectId;
   return {
     sessionId: conv.id,
-    sessionHash: hashSessionId(conv.id),
+    sessionHash: chatHash("local-agent", conv.id),
     projectId: resolvedProjectId,
     ...(typeof conv.annotations?.title === "string" && conv.annotations.title.length > 0
       ? { title: conv.annotations.title }
@@ -236,7 +243,11 @@ export async function discoverProjectSessions(
       ...explicitIds.map((id) => ({ id, file: resolveTranscriptFile(id, appDataDir) })),
       ...explicitFiles.map((filePath) => {
         const file = path.resolve(filePath);
-        return { id: deriveSessionIdFromPath(file), file: fs.existsSync(file) ? file : null };
+        // The path only finds the allowlist entry; the chat's id is the ConversationService id stored there.
+        const id =
+          /\/brain\/([^/]+)\/\.system_generated\/logs\/[^/]+$/.exec(file.replaceAll("\\", "/"))?.[1] ??
+          path.basename(file, path.extname(file));
+        return { id, file: fs.existsSync(file) ? file : null };
       }),
     ];
 

@@ -11,7 +11,7 @@ import {
   resolveTranscriptFile,
   writeAllowlist,
 } from "../src/discover.ts";
-import { hashSessionId } from "../src/parse.ts";
+import { chatHash } from "../src/parse.ts";
 
 function makeTempDir(t: test.TestContext): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-discover-"));
@@ -52,7 +52,7 @@ test("discoverProjectSessions accepts explicit chats only when they are in the p
   const ours = writeTranscript(appDataDir, "conv-ours", "transcript_full.jsonl", mentionsRepo);
   const other = writeTranscript(appDataDir, "conv-other-project", "transcript_full.jsonl", mentionsRepo);
   writeAllowlist(allowlistPath, "proj-bmc", [
-    { sessionId: "conv-ours", sessionHash: hashSessionId("conv-ours"), projectId: "proj-bmc", transcriptPath: ours },
+    { sessionId: "conv-ours", sessionHash: chatHash("local-agent", "conv-ours"), projectId: "proj-bmc", transcriptPath: ours },
   ]);
 
   const result = await discoverProjectSessions({
@@ -225,16 +225,20 @@ test("discoverClaudeCodeSessions lists this repo's sessions and skips anything o
   const otherProject = path.join(tmp, "projects", "-Users-demo-other-client");
   fs.mkdirSync(path.join(projectDir, "s2", "subagents"), { recursive: true });
   fs.mkdirSync(otherProject, { recursive: true });
+  // The id comes from inside each file, never from its name; a file without one is skipped.
   for (const name of ["s2.jsonl", "s1.jsonl", "notes.txt", "s2/subagents/agent-1.jsonl"]) {
-    fs.writeFileSync(path.join(projectDir, name), "{}\n", "utf8");
+    fs.writeFileSync(path.join(projectDir, name), `{"type":"user","sessionId":"inner-${name.slice(0, 2)}"}\n`, "utf8");
   }
+  fs.writeFileSync(path.join(projectDir, "s3.jsonl"), "{}\n", "utf8");
   const foreign = path.join(otherProject, "x.jsonl");
   fs.writeFileSync(foreign, "{}\n", "utf8");
 
   const all = discoverClaudeCodeSessions({ projectDir });
   assert.equal(all.source, "claude-code");
-  assert.deepEqual(all.sessions.map((s) => s.sessionId), ["s1", "s2"]);
+  assert.deepEqual(all.sessions.map((s) => s.sessionId), ["inner-s1", "inner-s2"]);
+  assert.equal(all.sessions[0]?.sessionHash, chatHash("claude-code", "inner-s1"));
   assert.equal(all.sessions[0]?.transcriptPath, path.join(projectDir, "s1.jsonl"));
+  assert.deepEqual(all.skipped.map((s) => [s.id, /no session id/.test(s.reason)]), [["s3", true]]);
 
   const picked = discoverClaudeCodeSessions({
     projectDir,
@@ -242,7 +246,7 @@ test("discoverClaudeCodeSessions lists this repo's sessions and skips anything o
     files: [foreign],
   });
   assert.equal(picked.source, "explicit");
-  assert.deepEqual(picked.sessions.map((s) => s.sessionId), ["s1"]);
+  assert.deepEqual(picked.sessions.map((s) => s.sessionId), ["inner-s1"]);
   assert.deepEqual(
     picked.skipped.map((s) => [s.id, s.reason.startsWith("Not a session file")]),
     [["x", true], ["missing", false], ["x", true]],

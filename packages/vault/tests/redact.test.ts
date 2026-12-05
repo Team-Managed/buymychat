@@ -11,7 +11,7 @@ import {
   scanForLeaks,
 } from "../src/redact.ts";
 import { loadKeepList, loadManualRedactions } from "../src/redact-node.ts";
-import { hashSessionId } from "../src/parse.ts";
+import { chatHash } from "../src/parse.ts";
 import type { Turn } from "../src/types.ts";
 
 // An OpenAI Chat Completions reply carrying a JSON-schema answer.
@@ -568,7 +568,7 @@ test("redactSession redacts the title and summary and drops raw session ids and 
   const addr = server.address();
   assert.ok(addr && typeof addr === "object");
 
-  const sessionHash = hashSessionId("raw-session-id");
+  const sessionHash = chatHash("claude-code", "raw-session-id");
   const result = await redactSession(
     {
       meta: {
@@ -593,7 +593,7 @@ test("redactSession redacts the title and summary and drops raw session ids and 
     synthetic: false,
     title: "Fix [REDACTED:path] for [REDACTED:manual]",
     summary: "Asked [REDACTED:email]",
-    parentSessionHash: hashSessionId("raw-parent-id"),
+    parentSessionHash: chatHash("claude-code", "raw-parent-id"),
   });
   assert.deepEqual(result.turns.map((turn) => turn.id), ["u1"]);
   assert.ok(result.spans.every((span) => span.turnId === "u1"));

@@ -1,6 +1,6 @@
 import type { callModel } from "./openai.ts";
 import type { JsonSchemaRequest, OpenAiClientOptions } from "./openai.ts";
-import { hashSessionId } from "./parse-core.ts";
+import { chatHash } from "./parse-core.ts";
 import type {
   ManualRedactionRule,
   ParsedSession,
@@ -1193,8 +1193,8 @@ export async function redactSessionCore(
       ...(summary ? { summary } : {}),
       ...(meta.createTime ? { createTime: meta.createTime } : {}),
       ...(meta.updateTime ? { updateTime: meta.updateTime } : {}),
-      ...(meta.parentConversationId ? { parentSessionHash: hashSessionId(meta.parentConversationId) } : {}),
-      ...(meta.rootConversationId ? { rootSessionHash: hashSessionId(meta.rootConversationId) } : {}),
+      ...(meta.parentConversationId ? { parentSessionHash: chatHash(meta.source, meta.parentConversationId) } : {}),
+      ...(meta.rootConversationId ? { rootSessionHash: chatHash(meta.source, meta.rootConversationId) } : {}),
     },
     turns: result.turns.filter((t) => !isMetaId(t.id)),
     spans: result.spans.filter((s) => !isMetaId(s.turnId)),

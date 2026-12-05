@@ -1,16 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { hashSessionId, parseTranscriptWithMeta, type ParseOptions } from "./parse-core.ts";
+import { chatHash, parseTranscriptWithMeta, type ParseOptions } from "./parse-core.ts";
 import type { ParsedSession, Turn } from "./types.ts";
 
 export * from "./parse-core.ts";
-
-export function deriveSessionIdFromPath(transcriptPath: string): string {
-  const normalized = transcriptPath.replaceAll("\\", "/");
-  const match = normalized.match(/\/brain\/([^/]+)\/\.system_generated\/logs\/[^/]+$/);
-  if (match?.[1]) return match[1];
-  return path.basename(transcriptPath, path.extname(transcriptPath));
-}
 
 function readLines(filePath: string): string[] {
   return fs.readFileSync(filePath, "utf8").split(/\r?\n/);
@@ -30,15 +23,14 @@ function subagentLines(transcriptPath: string): string[] {
 /** Node-only file reader around the shared in-memory transcript parser. */
 export function parseSessionWithMeta(transcriptPath: string, options: ParseOptions = {}): ParsedSession {
   const source = options.source ?? "claude-code";
-  const sessionId = options.sessionId ?? deriveSessionIdFromPath(transcriptPath);
   const lines = readLines(transcriptPath);
   if (source === "claude-code") lines.push(...subagentLines(transcriptPath));
-  const parsed = parseTranscriptWithMeta(lines.join("\n"), { ...options, sessionId });
+  const parsed = parseTranscriptWithMeta(lines.join("\n"), options);
   const title = options.title ?? parsed.title;
   return {
     meta: {
-      sessionId,
-      sessionHash: hashSessionId(sessionId),
+      sessionId: parsed.sessionId,
+      sessionHash: chatHash(source, parsed.sessionId),
       ...(options.projectId ? { projectId: options.projectId } : {}),
       ...(title ? { title } : {}),
       ...(options.summary ? { summary: options.summary } : {}),
