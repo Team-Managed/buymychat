@@ -43,7 +43,6 @@ type ListingRow = Listing & {
   packPrice: number | null;
   records: "ready" | "missing" | "unavailable";
   salesCount: number;
-  earningsTinybars: bigint;
 };
 
 type Sale = {
@@ -193,16 +192,13 @@ export default function CreatorDashboard() {
   const approved = Boolean(nameVerified && approvalCurrent && ownerConnected && approvalMatchesName);
 
   const salesByListing = useMemo(() => {
-    const grouped = new Map<string, { count: number; earnings: bigint }>();
+    const grouped = new Map<string, number>();
     for (const sale of sales) {
       const key = sale.listing.toLowerCase();
-      const current = grouped.get(key) ?? { count: 0, earnings: BigInt(0) };
-      grouped.set(key, { count: current.count + 1, earnings: current.earnings + saleTinybars(sale) });
+      grouped.set(key, (grouped.get(key) ?? 0) + 1);
     }
     return grouped;
   }, [sales]);
-
-  const totalEarnings = useMemo(() => sales.reduce((sum, sale) => sum + saleTinybars(sale), BigInt(0)), [sales]);
 
   const loadDashboard = useCallback(async (owner: string, isActive: () => boolean) => {
     setLoadingData(true);
@@ -216,7 +212,6 @@ export default function CreatorDashboard() {
         ...listing,
         ...(await readListingRecords(listing)),
         salesCount: 0,
-        earningsTinybars: BigInt(0),
       }));
       if (!isActive()) return;
       setListings(withRecords);
@@ -364,12 +359,7 @@ export default function CreatorDashboard() {
   }
 
   const listingRows = useMemo(() => listings.map((listing) => {
-    const summary = salesByListing.get(listing.listing.toLowerCase());
-    return {
-      ...listing,
-      salesCount: summary?.count ?? 0,
-      earningsTinybars: summary?.earnings ?? BigInt(0),
-    };
+    return { ...listing, salesCount: salesByListing.get(listing.listing.toLowerCase()) ?? 0 };
   }), [listings, salesByListing]);
 
   return (
@@ -479,7 +469,6 @@ export default function CreatorDashboard() {
           <section className={styles.metrics} aria-label="Seller sales summary">
             <div><span>Published listings</span><strong>{loadingData && !listings.length ? "…" : listingsError ? "—" : listings.length}</strong></div>
             <div><span>Sales indexed</span><strong>{loadingData && !sales.length ? "…" : salesError ? "—" : sales.length}</strong></div>
-            <div><span>Indexed earnings</span><strong>{loadingData && !sales.length ? "…" : salesError ? "—" : formatTinybars(totalEarnings)}</strong></div>
           </section>
 
           {!pocket?.pocket ? (
@@ -513,7 +502,7 @@ export default function CreatorDashboard() {
             {listingsError ? <div className={styles.errorState} role="alert"><strong>Listings could not be loaded.</strong><span>{listingsError}</span></div> : loadingData && listings.length === 0 ? <p className={styles.loading} role="status">Loading your published listings and ENS records…</p> : listingRows.length ? (
               <div className={styles.tableWrap}>
                 <table className={styles.table}>
-                  <thead><tr><th>Listing</th><th>Status</th><th>Ask</th><th>Pack</th><th>Sales</th><th>Earnings</th></tr></thead>
+                  <thead><tr><th>Listing</th><th>Status</th><th>Ask</th><th>Pack</th><th>Sales</th></tr></thead>
                   <tbody>
                     {listingRows.map((listing) => (
                       <tr key={listing.listing}>
@@ -526,7 +515,6 @@ export default function CreatorDashboard() {
                         <td>{listing.askPrice === null ? "—" : <Price usd={listing.askPrice} />}</td>
                         <td>{listing.packPrice === null ? "—" : <Price usd={listing.packPrice} />}</td>
                         <td>{salesError || (loadingData && !sales.length) ? "—" : listing.salesCount}</td>
-                        <td>{salesError || (loadingData && !sales.length) ? "—" : formatTinybars(listing.earningsTinybars)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -540,7 +528,7 @@ export default function CreatorDashboard() {
           </section>
 
           <section className={styles.section} aria-labelledby="sales-title">
-            <div className={styles.sectionHead}><div><p className={styles.eyebrow}>STORE INDEX / NEWEST FIRST</p><h2 id="sales-title">Sales and earnings</h2></div></div>
+            <div className={styles.sectionHead}><div><p className={styles.eyebrow}>NEWEST FIRST</p><h2 id="sales-title">Sales</h2></div></div>
             {salesError ? <div className={styles.errorState} role="alert"><strong>Sales could not be loaded.</strong><span>{salesError}</span></div> : loadingData && sales.length === 0 ? <p className={styles.loading} role="status">Loading paginated sales…</p> : sales.length ? (
               <div className={styles.tableWrap}>
                 <table className={styles.table}>
@@ -556,7 +544,7 @@ export default function CreatorDashboard() {
                     </tr>
                   ))}</tbody>
                 </table>
-                {sales.length > 20 ? <p className={styles.priceNote}>Showing the 20 most recent sales. Earnings above include every page returned for this creator.</p> : null}
+                {sales.length > 20 ? <p className={styles.priceNote}>Showing the 20 most recent sales. The counts above include every sale.</p> : null}
               </div>
             ) : !salesError && !loadingData ? <EmptyState title="No sales yet" description="Settled purchases will appear here with their HBAR amount and HashScan receipt." /> : null}
           </section>
