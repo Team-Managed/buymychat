@@ -1,3 +1,4 @@
+import Image from "next/image";
 import { Button, Card } from '../../components/ui/components';
 import { NodeTypeChip, SyntheticBadge } from '../../components/ui/domain';
 import { EmptyState, StatTile } from '../../components/ui/utility';
@@ -154,10 +155,10 @@ export default function KitDemo() {
             <Card><h3>Copy command</h3><CopyCommand command="pnpm dlx @buymychat/mcp" /></Card>
           </div>
           <div className="kit-cell">
-            <div className="stat-example"><StatTile label="Published listings" value="—" source="Live API" /></div>
+            <div className="stat-example"><StatTile label="Published listings" value="—" source="ENS" /></div>
           </div>
           <div className="kit-cell">
-            <div className="stat-example"><StatTile label="Ledger entries" value="—" source="Live ledger" /></div>
+            <div className="stat-example"><StatTile label="Ledger entries" value="—" source="HCS" /></div>
           </div>
           <div className="kit-cell wide">
             <Card>

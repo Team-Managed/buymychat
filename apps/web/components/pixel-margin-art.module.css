@@ -11,7 +11,7 @@
 
 .art svg { display: block; width: 100%; height: auto; overflow: visible; }
 .buy { --content-width: 1120px; }
-.sell { --content-width: 1160px; }
+.listing, .sell { --content-width: 1240px; }
 
 @media (min-width: 1280px) {
   .art {
