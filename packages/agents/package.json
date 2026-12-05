@@ -32,7 +32,9 @@
     "ledger": "node --conditions=react-server --env-file-if-exists=../../.env src/ledger-pnl.ts",
     "preseed:ens": "pnpm --filter \"@buymychat/agents^...\" build",
     "seed:ens": "node src/seed-ens.ts",
-    "names:registrar": "node --env-file-if-exists=../../.env src/names-registrar.ts"
+    "names:registrar": "node --env-file-if-exists=../../.env src/names-registrar.ts",
+    "preagent:identity": "pnpm --filter \"@buymychat/agents^...\" build",
+    "agent:identity": "node --conditions=react-server --env-file-if-exists=../../.env src/agent-identity.ts"
   },
   "dependencies": {
     "@buymychat/vault": "workspace:*",
