@@ -13,7 +13,8 @@ export function skillName(listing: string): string {
 export function withSkillHeader(markdown: string, pack: { listing: string; title: string; synthetic: boolean }): string {
   if (markdown.startsWith("---\n")) return markdown;
   const seller = pack.listing.slice(pack.listing.indexOf(".") + 1);
-  const description = `${pack.synthetic ? "[SYNTHETIC] " : ""}Use when working on ${pack.title.replace(/\s+/g, " ").trim()}: third-party notes on decisions, dead ends and fixes from ${pack.listing}`;
+  // The title is seller-written and the agent reads the description, so it's kept to one short line.
+  const description = `${pack.synthetic ? "[SYNTHETIC] " : ""}Use when working on ${pack.title.replace(/\s+/g, " ").trim().slice(0, 120)}: third-party notes on decisions, dead ends and fixes from ${pack.listing}`;
   return [
     "---",
     `name: ${skillName(pack.listing)}`,
