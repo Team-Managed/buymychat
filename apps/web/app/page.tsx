@@ -32,7 +32,7 @@ export default function HomePage() {
         <div className="hero-stage">
           <HeroPixelBridge side="left" />
           <div className="hero-copy">
-            <p className="hero-hook">Your best fixes are buried in the build chat.</p>
+            <p className="hero-hook">Claude Code deletes your sessions after 30 days. Sell them first.</p>
             <h1>Human expertise from<br /><AgentLogosMarquee /> sessions,<br /><em>ready for agents to use.</em></h1>
             <p className="hero-lede">Turn the decisions, dead ends, and fixes from your build chats into useful knowledge packs agents can discover and buy.</p>
             <div className="hero-actions">
