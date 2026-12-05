@@ -64,12 +64,51 @@ export type ListingRecordInput = {
   owner: string;
   label: string;
   title: string;
+  /** The project's ENS name, or "" for none. */
   project: string;
+  /** USD; "" means that product isn't for sale. */
   askPrice: string;
   packPrice: string;
+  chatsPrice: string;
   tags: string;
   synthetic: boolean;
+  /** owner/repo, or "". */
+  github: string;
+  links: Array<{ label: string; url: string }>;
 };
+
+const PRICE = /^\d+(?:\.\d{1,4})?$/;
+
+/** Checks the records before any signature (Agent context §7.8). Returns a plain message, or null when they're fine. */
+export function checkListingRecords(input: ListingRecordInput): string | null {
+  const prices = [input.askPrice, input.packPrice, input.chatsPrice].map((price) => price.trim());
+  if (prices.some((price) => price && (!PRICE.test(price) || Number(price) <= 0))) return "Prices are positive USD amounts with at most 4 decimals. Leave a price empty to not sell that product.";
+  if (prices.every((price) => !price)) return "Set at least one price, or buyers can't buy anything.";
+  if (input.github && !/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(input.github)) return "The GitHub repo should look like owner/repo.";
+  if (input.links.length > 5) return "Add at most 5 links.";
+  for (const link of input.links) {
+    if (!link.label.trim() || link.label.length > 40) return "Each link needs a label of at most 40 characters.";
+    try { if (new URL(link.url).protocol !== "https:") throw new Error(); } catch { return `“${link.label}” needs an https:// link.`; }
+  }
+  if (JSON.stringify(input.links).length > 1024) return "The links are too long together (1 KB at most).";
+  return null;
+}
+
+/** The exact text records a publish or a price change writes. An empty value clears a record: that product isn't for sale. */
+export function listingRecordValues(input: ListingRecordInput, listing: string): Array<[string, string]> {
+  return [
+    ["description", input.title],
+    ["url", publicApiUrl(`/api/l/${encodeURIComponent(listing)}`)],
+    ["eth.buymychat.ask_price", input.askPrice.trim()],
+    ["eth.buymychat.pack_price", input.packPrice.trim()],
+    ["eth.buymychat.chats_price", input.chatsPrice.trim()],
+    ["eth.buymychat.tags", input.tags.split(",").map((tag) => tag.trim()).filter(Boolean).join(",")],
+    ["eth.buymychat.synthetic", String(input.synthetic)],
+    ["eth.buymychat.project", input.project ? normalize(input.project) : ""],
+    ["com.github", input.github ? `https://github.com/${input.github}` : ""],
+    ["eth.buymychat.links", input.links.length ? JSON.stringify(input.links.map(({ label, url }) => ({ label: label.trim(), url: url.trim() }))) : ""],
+  ];
+}
 
 export type ListingRecordWrite = {
   listing: string;
@@ -221,6 +260,8 @@ export async function writeListingEnsRecords(accountInput: Address, input: Listi
   const account = getAddress(accountInput);
   const client = createPublicClient({ chain: sepolia, transport: custom(ethereum as never) });
   const wallet = createWalletClient({ account, chain: sepolia, transport: custom(ethereum as never) });
+  const problem = checkListingRecords(input);
+  if (problem) throw new Error(problem);
   const owner = normalize(input.owner);
   const label = input.label.trim().toLowerCase();
   if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) throw new Error("Use one ENS label with letters, numbers, or internal hyphens.");
@@ -248,16 +289,8 @@ export async function writeListingEnsRecords(accountInput: Address, input: Listi
   }
 
   const dnsName = bytesToHex(packetToBytes(listing));
-  const apiUrl = publicApiUrl(`/api/l/${encodeURIComponent(listing)}`);
-  const values: Array<[string, string]> = [
-    ["description", input.title],
-    ["url", apiUrl],
-    ["eth.buymychat.ask_price", input.askPrice],
-    ["eth.buymychat.pack_price", input.packPrice],
-    ["eth.buymychat.tags", input.tags.split(",").map((tag) => tag.trim()).filter(Boolean).join(",")],
-    ["eth.buymychat.synthetic", String(input.synthetic)],
-    ["eth.buymychat.project", normalize(input.project)],
-  ];
+  // shortcut: this writer stays until BMC-60's shared listingRecordCalls merges; then /sell switches to it.
+  const values = listingRecordValues(input, listing);
   const calls = values.map(([key, value]) => encodeFunctionData({ abi: resolverAbi, functionName: "setText", args: [dnsName, key, value] }));
   const { hash } = await writeAndWait(wallet, client, {
     address: resolver,

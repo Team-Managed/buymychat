@@ -18,6 +18,7 @@ import {
 import ImportStep, { type ImportTarget, type ReadChat } from "./import-step";
 import RedactionReview, { finalTurns } from "./redaction-review";
 import NodeReview from "./node-review";
+import PublishStep from "./publish-step";
 import styles from "./sell.module.css";
 
 export type Notice = { kind: "info" | "success" | "error"; text: string };
@@ -276,7 +277,7 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
         onImport={(picked, target) => void importChats(picked, target)}
       />
 
-      {activeChats.length ? <RedactionReview key={activeLabel} chats={activeChats} onEdit={editRedaction} /> : null}
+      {activeChats.length ? <RedactionReview key={`redaction-${activeLabel}`} chats={activeChats} onEdit={editRedaction} /> : null}
 
       {active && activeChats.some((chat) => !chat.extracted) ? (
         <div className={styles.extractBar}>
@@ -301,6 +302,19 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
           onMove={(nodeId, to) => moveNode(active, nodeId, to)}
           onApproveFullChat={(chat, consent) => void approveFullChat(chat, consent)}
           onDropFullChat={(chat) => void persist([], [{ ...chat, fullChat: undefined }])}
+        />
+      ) : null}
+
+      {active && active.nodes.some((node) => node.status === "approved" && node.id !== active.rootId && node.type !== "chat") ? (
+        <PublishStep
+          key={`publish-${active.label}`}
+          draft={active}
+          chats={activeChats}
+          seller={seller}
+          device={device}
+          onSettings={(patch) => void persist([{ ...active, settings: { ...active.settings, ...patch }, updatedAt: new Date().toISOString() }], [])}
+          onPublished={(published) => void persist([{ ...active, published }], [])}
+          onNotice={setNotice}
         />
       ) : null}
 
