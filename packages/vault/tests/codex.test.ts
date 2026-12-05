@@ -71,6 +71,9 @@ test("discovery keeps only Codex chats run in this repo, reading compressed and 
   write("sessions/2026/12/06/rollout-2026-12-06T11-00-00-y.jsonl.zst", rollout(`${repo}-old`, "lookalike"), true); // starts the same way
   write("sessions/2026/12/06/rollout-2026-12-06T12-00-00-z.jsonl.zst", rollout("/Users/fakeuser/other-repo", "other"), true);
   write("sessions/2026/12/06/notes.txt", "not a rollout", false);
+  // A rollout we can't read (no permission) or decompress is passed over; it never crashes the import.
+  fs.chmodSync(write("sessions/2026/12/06/rollout-2026-12-06T13-00-00-locked.jsonl.zst", rollout(repo, "locked"), true), 0o000);
+  write("sessions/2026/12/06/rollout-2026-12-06T14-00-00-broken.jsonl.zst", "not zstd at all", false);
 
   const found = await discoverCodexChats({ repoRoot: repo, codexDir });
   assert.equal(found.source, "codex");

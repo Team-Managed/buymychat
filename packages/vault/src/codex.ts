@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pipeline } from "node:stream";
 import zlib from "node:zlib";
 import { chatHash } from "./parse-core.ts";
 import { codexSessionId, codexWorkingFolder } from "./codex-core.ts";
@@ -26,7 +27,8 @@ export function readCodexFile(file: string): string {
 /** Only the first line (session_meta): enough to tell whose chat it is without reading the rest. */
 async function firstLine(file: string): Promise<string> {
   const raw = fs.createReadStream(file);
-  const stream = file.endsWith(".zst") ? raw.pipe(zlib.createZstdDecompress()) : raw;
+  // pipeline, not pipe: a read error (say, no permission) must reach the loop below instead of crashing the process.
+  const stream = file.endsWith(".zst") ? pipeline(raw, zlib.createZstdDecompress(), () => {}) : raw;
   stream.setEncoding("utf8");
   let head = "";
   try {
