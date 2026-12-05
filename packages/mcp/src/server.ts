@@ -3,19 +3,23 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { createBuyer, sepoliaEns } from "./buyer.ts";
+import { createSeller } from "./seller.ts";
 
 // The buyer MCP (BMC-23, Agent context §7.6): find, preview, ask and buy BuyMyChat listings from any MCP client.
 // It is a device (§7.15): its own key in ~/.config/buymychat/mcp.json and its own pocket on Hedera testnet.
 // stdout carries the MCP protocol, so nothing in this process may print to it: log to stderr only.
 
 const server = new McpServer({ name: "buymychat", version: "0.1.0" });
-const buyer = createBuyer({ ens: sepoliaEns(), fetchFn: fetch, env: process.env });
+const deps = { ens: sepoliaEns(), fetchFn: fetch, env: process.env };
+const buyer = createBuyer(deps);
+const seller = createSeller(deps, buyer);
 
-/** A tool's reply: JSON for data, plain text for messages, and the error's own words when it fails. */
+/** A tool's reply: plain text for messages, JSON text plus structured content for data, and the error's own words when it fails. */
 async function reply(run: () => Promise<unknown>) {
   try {
     const result = await run();
-    return { content: [{ type: "text" as const, text: typeof result === "string" ? result : JSON.stringify(result, null, 2) }] };
+    if (typeof result === "string") return { content: [{ type: "text" as const, text: result }] };
+    return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }], structuredContent: result as Record<string, unknown> };
   } catch (error) {
     return { isError: true, content: [{ type: "text" as const, text: error instanceof Error ? error.message : String(error) }] };
   }
@@ -98,6 +102,133 @@ server.registerTool(
   "balance",
   { description: "This device's pocket on Hedera testnet: its HBAR balance, its refill budget, and how to top it up." },
   () => reply(() => buyer.balance()),
+);
+
+server.registerTool(
+  "status",
+  { description: "Onboarding status: your <label>.buymychat.eth name, this device and until when it's approved, its pocket's HBAR balance and refill budget, and this session's spend cap. Free." },
+  () => reply(() => buyer.status()),
+);
+
+server.registerTool(
+  "topup",
+  { description: "Returns a local link where the user tops up this device's pocket with HBAR in MetaMask (Hedera testnet). Show the link and the code to the user. Needs a connected device." },
+  () => reply(() => buyer.topup()),
+);
+
+// Seller tools (BMC-65). A listing is named by its label here: the seller's name is this device's.
+const label = z.string().describe("The listing's label: its permanent id and the first part of its ENS name <label>.<your name>, like x402-hedera-payments");
+
+server.registerTool(
+  "import",
+  {
+    description: "Import the seller's chats into a listing: each chat is read and redacted on this machine, then the model extracts its nodes (decisions, dead ends, fixes, files) as proposed drafts for review. Without chats it lists this project's chats and imports nothing: ask the user which ones belong in the listing. Only this project's chats (this repo, its git worktrees and subfolders) unless the user names another folder. Costs model calls; takes about a minute per chat.",
+    inputSchema: {
+      listing: label,
+      title: z.string().max(120).optional().describe("The listing's title. Needed for a new listing; on an existing one it renames the title"),
+      chats: z.array(z.string()).max(20).optional().describe("The chat ids to import, as listed by import without chats"),
+      folder: z.string().optional().describe("Another project folder to read chats from, only when the user names it"),
+    },
+  },
+  ({ listing, title, chats, folder }) => reply(() => seller.importChats(listing, title, chats, folder)),
+);
+
+server.registerTool(
+  "review_list",
+  {
+    description: "Review step. Without a listing: the seller's draft listings with how many nodes are proposed, approved and rejected. With a listing: its next proposed nodes, each with its body and the chat quotes that would be published with it. Show these to the user before anything is approved.",
+    inputSchema: { listing: label.optional() },
+  },
+  ({ listing }) => reply(() => seller.reviewList(listing)),
+);
+
+server.registerTool(
+  "review_set",
+  {
+    description: "Approve or reject a listing's nodes by id. Only approve nodes the user has seen (with their quotes) and said yes to: approval is what lets them be published. The listing's own node (its id is the label) must be approved too. A node id that isn't in the listing changes nothing.",
+    inputSchema: {
+      listing: label,
+      nodeIds: z.array(z.string()).min(1).max(200),
+      status: z.enum(["approved", "rejected"]),
+    },
+  },
+  ({ listing, nodeIds, status }) => reply(() => seller.reviewSet(listing, nodeIds, status)),
+);
+
+const usd = (product: string) => z.string().optional().describe(`USD per ${product}, like 0.05. Leave it out and ${product} isn't for sale`);
+const prices = { askPrice: usd("Ask (one answered question)"), packPrice: usd("Pack (all nodes as one file)"), chatsPrice: usd("Chats (the redacted full chats)") };
+const extras = {
+  github: z.string().optional().describe("The GitHub repo, as owner/repo or its URL"),
+  links: z.array(z.object({ label: z.string().max(40), url: z.string() })).max(5).optional().describe("Up to 5 more https links, like docs or a demo"),
+};
+
+server.registerTool(
+  "publish",
+  {
+    description: "Publish a listing's approved nodes to BuyMyChat, signed by this device, then return the MetaMask link that writes its ENS records (prices, tags, links) from the seller's wallet. Every sale pays the seller's own <label>.buymychat.eth name. A missing price means that product isn't for sale. Publishing replaces the whole listing: if the published listing has nodes this draft lacks, it stops and returns a warning; ask the user, and only on their yes call again with replace: true.",
+    inputSchema: {
+      listing: label,
+      project: z.string().optional().describe("A project's ENS name to publish into. The seller must be one of its members"),
+      ...prices,
+      tags: z.array(z.string().max(32)).max(10).optional(),
+      ...extras,
+      replace: z.boolean().optional().describe("Only after the user agreed to replace a published listing that has nodes this draft lacks"),
+    },
+  },
+  (input) => reply(() => seller.publish(input)),
+);
+
+server.registerTool(
+  "price",
+  {
+    description: "Change a published listing's prices (and its GitHub repo or links) on ENS. Returns the MetaMask link where the seller signs the change. A missing price means that product isn't for sale. There's no payout setting: every sale pays the seller's own name.",
+    inputSchema: { listing: label, ...prices, ...extras },
+  },
+  (input) => reply(() => seller.price(input)),
+);
+
+const member = z.string().describe("A seller's <label>.buymychat.eth name");
+
+server.registerTool(
+  "project_create",
+  {
+    description: "Create a project <label>.<your name>: an ENS name that groups listings from its members. The seller becomes its first member. Show the user the member list and get their yes first. Returns the MetaMask link that writes it. Refuses a name that's already a listing.",
+    inputSchema: { label: z.string().describe("The project's label, like my-app"), members: z.array(member).max(20).optional().describe("Other sellers who may publish into it"), ...extras },
+  },
+  (input) => reply(() => seller.projectCreate(input)),
+);
+
+server.registerTool(
+  "project_members",
+  {
+    description: "Add or remove members of a project. Show the user the new member list and get their yes first. Returns the MetaMask link where an owner of the project signs the change.",
+    inputSchema: { project: z.string().describe("The project's ENS name"), add: z.array(member).max(20).optional(), remove: z.array(member).max(20).optional() },
+  },
+  (input) => reply(() => seller.projectMembers(input)),
+);
+
+server.registerTool(
+  "withdraw",
+  {
+    description: "Take one of the seller's published listings off sale, or only one chat from its Chats. Nobody can buy or download it again; the sales history stays. Run it only after the user has said yes to withdrawing exactly this.",
+    inputSchema: { listing: label, chat: z.string().optional().describe("Only this chat's id, to remove it from the listing's Chats") },
+  },
+  ({ listing, chat }) => reply(() => seller.withdraw(listing, chat)),
+);
+
+server.registerTool(
+  "my_listings",
+  { description: "The seller's published listings, each with its project, node count and the products it sells (ask, pack, chats) with their USD prices from ENS. Free." },
+  () => reply(() => seller.myListings()),
+);
+
+server.registerTool(
+  "sales",
+  {
+    description: "The seller's sales, newest first (up to 50), each with its product and a HashScan link to the payment. Free.",
+    inputSchema: { listing: label.optional() },
+  },
+  ({ listing }) => reply(() => seller.sales(listing)),
 );
 
 await server.connect(new StdioServerTransport());
