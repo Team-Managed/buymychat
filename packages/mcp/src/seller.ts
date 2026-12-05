@@ -6,11 +6,17 @@ import {
   importChatToDb,
   loadKeepList,
   loadManualRedactions,
+  listFeatureReviews,
   openGraphDb,
   parseChatFileWithMeta,
+  proposedNodes,
   redactChat,
+  rejectNodes,
+  ReviewRefused,
   scanForLeaks,
+  setReviewStatus,
   updateNodeTitleAndBody,
+  withTransaction,
   type callModel,
 } from "@buymychat/vault";
 import fs from "node:fs";
@@ -31,6 +37,8 @@ export type SellerDeps = Deps & {
 
 /** How many of the project's chats import lists when none were picked, newest first. */
 const MAX_LISTED_CHATS = 30;
+/** How many proposed nodes review_list shows at once. Reviewed ones drop out, so the next call shows the next ones. */
+const MAX_REVIEW_NODES = 20;
 
 /** A listing's label: one normalized ENS label, its permanent id, and the first part of <label>.<seller>. */
 export function listingLabel(label: string): string {
@@ -141,5 +149,62 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
     });
   }
 
-  return { importChats };
+  /** Without a listing: every draft listing with its review counts. With one: its next proposed nodes, each with its quotes. */
+  async function reviewList(label?: string) {
+    return withDb((db) => {
+      if (!label) {
+        return {
+          listings: listFeatureReviews(db).map((row) => ({ listing: row.featureId, title: `${row.synthetic ? "[Synthetic] " : ""}${row.title}`, proposed: row.proposed, approved: row.approved, rejected: row.rejected })),
+          next: "Call review_list with a listing to see its proposed nodes.",
+        };
+      }
+      const id = listingLabel(label);
+      const items = proposedNodes(db, id);
+      return {
+        listing: id,
+        proposed: items.length,
+        nodes: items.slice(0, MAX_REVIEW_NODES).map(({ node, quotes, leaks }) => ({
+          id: node.id,
+          type: node.type,
+          title: node.title,
+          ...(node.synthetic ? { synthetic: true } : {}),
+          body: node.body,
+          // Published with the node, so the user sees each one exactly as it will go out.
+          quotes: quotes.map((row) => ({ chat: row.chatHash, quote: row.quote, ...(row.marks.length ? { redacted: row.marks } : {}) })),
+          ...(leaks.length ? { cannotApprove: `The leak scanner still finds: ${leaks.join("; ")}. Reject it.` } : {}),
+        })),
+        next: items.length
+          ? `Show the user each node's title, body and quotes, and ask which to approve and which to reject. Never approve without the user's yes. The listing's own node (id ${id}) must be approved too, or publish refuses.`
+          : `Nothing left to review. Call publish with ${id} when the user is ready.`,
+      };
+    });
+  }
+
+  /**
+   * Approves or rejects the listed nodes, all or nothing: a node that isn't in the listing changes nothing. Approving a
+   * node the leak scanner still flags is refused for that node only.
+   */
+  async function reviewSet(label: string, nodeIds: string[], status: "approved" | "rejected") {
+    const id = listingLabel(label);
+    return withDb((db) => {
+      if (status === "rejected") {
+        rejectNodes(db, id, nodeIds);
+        return { listing: id, rejected: nodeIds, stillProposed: proposedNodes(db, id).length };
+      }
+      const refused: string[] = [];
+      withTransaction(db, () => {
+        for (const nodeId of nodeIds) {
+          try {
+            setReviewStatus(db, id, nodeId, "approved");
+          } catch (error) {
+            if (!(error instanceof ReviewRefused)) throw error; // an unknown node rolls back the whole call
+            refused.push(error.message);
+          }
+        }
+      });
+      return { listing: id, approved: nodeIds.length - refused.length, ...(refused.length ? { refused } : {}), stillProposed: proposedNodes(db, id).length };
+    });
+  }
+
+  return { importChats, reviewList, reviewSet };
 }

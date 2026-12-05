@@ -133,4 +133,26 @@ server.registerTool(
   ({ listing, title, chats, folder }) => reply(() => seller.importChats(listing, title, chats, folder)),
 );
 
+server.registerTool(
+  "review_list",
+  {
+    description: "Review step. Without a listing: the seller's draft listings with how many nodes are proposed, approved and rejected. With a listing: its next proposed nodes, each with its body and the chat quotes that would be published with it. Show these to the user before anything is approved.",
+    inputSchema: { listing: label.optional() },
+  },
+  ({ listing }) => reply(() => seller.reviewList(listing)),
+);
+
+server.registerTool(
+  "review_set",
+  {
+    description: "Approve or reject a listing's nodes by id. Only approve nodes the user has seen (with their quotes) and said yes to: approval is what lets them be published. The listing's own node (its id is the label) must be approved too. A node id that isn't in the listing changes nothing.",
+    inputSchema: {
+      listing: label,
+      nodeIds: z.array(z.string()).min(1).max(200),
+      status: z.enum(["approved", "rejected"]),
+    },
+  },
+  ({ listing, nodeIds, status }) => reply(() => seller.reviewSet(listing, nodeIds, status)),
+);
+
 await server.connect(new StdioServerTransport());
