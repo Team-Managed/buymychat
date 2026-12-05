@@ -260,7 +260,7 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
       return { answer, citations: cited, spent: slices.map((s) => ({ listing: s.listing, amount: hbar(s.amount), txId: s.txId })), synthetic };
     });
   // Upfront: the buyer's payment settles before any slice is bought, so a replayed or drained payment costs nothing.
-  const response = await sell(request, offer, deliver, deps.seller, { upfront: true });
+  const response = await sell(request, offer, deliver, deps, { upfront: true, kind: "broker" });
 
   // Book what happened: every slice bought is a spend, and so is a refund.
   const ts = new Date().toISOString();

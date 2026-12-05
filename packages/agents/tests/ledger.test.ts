@@ -56,18 +56,17 @@ test("the topic is read from the mirror node page by page; strays are skipped an
   assert.equal(read[0]!.consensusAt, "1796457000.000000001");
 });
 
-test("totals: outside revenue leaves out the team's payments and anything refunded to an outside buyer", () => {
+test("totals: every earn, spend and off-chain cost, with a refund counted as a spend", () => {
   const e = (kind: LedgerEntry["kind"], amount: string, counterparty: string, note = ""): LedgerEntry => ({ ...entry, kind, amount, counterparty, note });
   const totals = ledgerTotals(
     [
-      e("earn", "1.10000000", "0.0.500"), // an outside buyer...
+      e("earn", "1.10000000", "0.0.500"), // a buyer...
       e("spend", "1.10000000", "0.0.500", REFUND_NOTE), // ...paid back in full
-      e("earn", "1.10000000", "0.0.600"), // an outside buyer who got an answer
-      e("earn", "1.10000000", "0.0.900"), // the team testing
+      e("earn", "1.10000000", "0.0.600"), // a buyer who got an answer
+      e("earn", "1.10000000", "0.0.900"),
       e("spend", "0.22000000", "0.0.101"), // a slice from a seller
       e("offchain_cost", "0.00100000", "openai"),
     ],
-    new Set(["0.0.900"]),
   );
-  assert.deepEqual(totals, { earn: 330_000_000n, outside: 110_000_000n, spend: 132_000_000n, offchain_cost: 100_000n, net: 197_900_000n });
+  assert.deepEqual(totals, { earn: 330_000_000n, spend: 132_000_000n, offchain_cost: 100_000n, net: 197_900_000n });
 });

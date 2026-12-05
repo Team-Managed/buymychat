@@ -87,11 +87,13 @@ function toSummary(row: Record<string, unknown>): ListingSummary {
   };
 }
 
-/** Free: every published listing, or one project's listings from all its creators. */
-export async function listListings(sql: Sql, options: { project?: string } = {}): Promise<ListingSummary[]> {
+/** Free: every published listing, or those of one project, one creator, or a given set of names. */
+export async function listListings(sql: Sql, options: { project?: string; owner?: string; listings?: string[] } = {}): Promise<ListingSummary[]> {
   const rows = await sql.query(
-    `SELECT ${SUMMARY_COLUMNS} FROM features f WHERE ($1::text IS NULL OR f.project = $1) ORDER BY f.published_at DESC, f.listing`,
-    [options.project ?? null],
+    `SELECT ${SUMMARY_COLUMNS} FROM features f
+     WHERE ($1::text IS NULL OR f.project = $1) AND ($2::text IS NULL OR f.owner = $2) AND ($3::text[] IS NULL OR f.listing = ANY($3))
+     ORDER BY f.published_at DESC, f.listing`,
+    [options.project ?? null, options.owner ?? null, options.listings ?? null],
   );
   return rows.map(toSummary);
 }
