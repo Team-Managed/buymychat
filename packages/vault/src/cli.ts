@@ -8,8 +8,11 @@ import {
   discoverProjectSessions,
   type DiscoveredSession,
 } from "./discover.ts";
+import { creatorCredentials, postToApi } from "./api.ts";
 import { ingestSessionToDb } from "./extract.ts";
 import { parseSessionWithMeta } from "./parse.ts";
+import { buildPublishBody, defaultProjectName } from "./publish.ts";
+import { signPublish } from "./sign.ts";
 import {
   loadKeepList,
   loadManualRedactions,
@@ -35,7 +38,7 @@ import type {
   Turn,
 } from "./types.ts";
 
-type CliCommand = "ingest" | "ingest-parse" | "trajectory-export" | "trajectory-approve";
+type CliCommand = "ingest" | "ingest-parse" | "trajectory-export" | "trajectory-approve" | "publish";
 
 export type CliRuntimeOptions = {
   fetchFn?: typeof fetch;
@@ -55,6 +58,8 @@ type CliOptions = {
   apiUrl?: string;
   sessionHash?: string;
   consent: string[];
+  listing?: string;
+  project?: string;
 };
 
 type ProcessedSessionReport = {
@@ -95,6 +100,13 @@ function parseCliArgs(argv: string[]): CliOptions {
       if (opts.command === "trajectory-approve" && argv[i + 1] && !argv[i + 1]!.startsWith("--")) {
         opts.sessionHash = argv[++i]!;
       }
+    } else if (arg === "publish" && argv[i + 1] && !argv[i + 1]!.startsWith("--")) {
+      opts.command = "publish";
+      opts.featureId = argv[++i]!;
+    } else if (arg === "--listing" && argv[i + 1]) {
+      opts.listing = argv[++i]!.toLowerCase();
+    } else if (arg === "--project" && argv[i + 1]) {
+      opts.project = argv[++i]!.toLowerCase();
     } else if (arg === "--consent" && argv[i + 1]) {
       opts.consent.push(...argv[++i]!.split(","));
     } else if (arg === "--source" && argv[i + 1]) {
@@ -130,6 +142,7 @@ function parseCliArgs(argv: string[]): CliOptions {
           "Usage: vault <ingest|ingest-parse> [--source claude-code|local-agent] [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--feature-id <id>] [--conversation <id>] [--file <path>] [--limit <n>] [--out <data/out.json>]",
           "       vault trajectory export [--conversation <id>] [--file <path>] [--limit <n>]",
           '       vault trajectory approve <sessionHash> --consent "Name One,Name Two"',
+          "       vault publish <featureId> --listing <name.your-ens.eth> [--project <project.your-ens.eth>] [--db <data/graph.sqlite>]",
         ].join("\n"),
       );
       process.exit(0);
@@ -227,6 +240,28 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
     dir: path.join(opts.repoRoot, DEFAULT_TRAJECTORY_DIR),
     approvalsPath: path.join(opts.repoRoot, DEFAULT_APPROVALS_FILE),
   };
+
+  if (opts.command === "publish") {
+    if (!opts.featureId || !opts.listing) {
+      throw new Error("Usage: vault publish <featureId> --listing <name.your-ens.eth>");
+    }
+    const creator = creatorCredentials();
+    const db = openGraphDb(opts.dbPath, opts.repoRoot);
+    let body;
+    try {
+      body = buildPublishBody(db, opts.featureId, {
+        owner: creator.owner,
+        listing: opts.listing,
+        project: opts.project ?? defaultProjectName(readProjectName(opts.repoRoot), creator.owner),
+      });
+    } finally {
+      db.close();
+    }
+    const signed = await signPublish(body, creator.privateKey);
+    const reply = await postToApi<Record<string, unknown>>(creator.apiUrl, "/api/publish", signed, runtime.fetchFn);
+    console.log(JSON.stringify({ command: "publish", ...reply }, null, 2));
+    return 0;
+  }
 
   if (opts.command === "trajectory-approve") {
     if (!opts.sessionHash) {

@@ -9,3 +9,4 @@ export * from "./extract.ts";
 export * from "./trajectory.ts";
 export * from "./publish.ts";
 export * from "./sign.ts";
+export * from "./api.ts";

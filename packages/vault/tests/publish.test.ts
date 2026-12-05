@@ -4,7 +4,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { openGraphDb, upsertEdge, upsertNode, upsertProvenance } from "../src/db.ts";
+import { recoverTypedDataAddress } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { runCli } from "../src/cli.ts";
 import { buildPublishBody, datasetListingName, defaultProjectName } from "../src/publish.ts";
+import { SIGNED_TYPES, SIGNING_DOMAIN, type SignedPublish } from "../src/sign.ts";
 import type { NodeStatus, NodeType } from "../src/types.ts";
 
 test("the publish body holds approved nodes, edges between them and their quotes, and no other field", (t) => {
@@ -51,4 +55,54 @@ test("project and dataset names are ENS names under the creator, whatever the pa
   assert.equal(datasetListingName("buymychat.kunal.buymychat.eth", "kunal.buymychat.eth"), "buymychat-data.kunal.buymychat.eth");
   // A team member's dataset for someone else's project still sits under their own name.
   assert.equal(datasetListingName("buymychat.kunal.buymychat.eth", "tyra.buymychat.eth"), "buymychat-data.tyra.buymychat.eth");
+});
+
+test("vault publish signs the approved feature with the creator's key and posts it to the API", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-publish-cli-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "buymychat" }));
+  const db = openGraphDb(path.join(dir, "data", "graph.sqlite"), dir);
+  upsertNode(db, { id: "feat", type: "feature", title: "x402", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
+  upsertNode(db, { id: "prop", type: "decision", title: "draft", body: "PROPOSED", status: "proposed", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
+  upsertEdge(db, { src: "prop", dst: "feat", type: "DECIDED_FOR" });
+  db.close();
+
+  const KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"; // Hardhat account 0, test only
+  const saved = { ...process.env };
+  t.after(() => {
+    for (const name of ["BUYMYCHAT_API_URL", "CREATOR_ENS_NAME", "CREATOR_EVM_PRIVATE_KEY"]) {
+      if (saved[name] === undefined) delete process.env[name];
+      else process.env[name] = saved[name];
+    }
+  });
+  Object.assign(process.env, { BUYMYCHAT_API_URL: "https://api.test/", CREATOR_ENS_NAME: "Kunal.buymychat.eth", CREATOR_EVM_PRIVATE_KEY: KEY });
+
+  let sent: { url: string; body: SignedPublish } | undefined;
+  const fetchFn = (async (url: string, init: RequestInit) => {
+    sent = { url, body: JSON.parse(String(init.body)) };
+    return new Response(JSON.stringify({ ok: true, listing: "x402.kunal.buymychat.eth" }));
+  }) as typeof fetch;
+  const logs: string[] = [];
+  const origLog = console.log;
+  console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+  try {
+    assert.equal(await runCli(["publish", "feat", "--listing", "x402.kunal.buymychat.eth", "--repo", dir], { fetchFn }), 0);
+  } finally {
+    console.log = origLog;
+  }
+
+  assert.equal(sent?.url, "https://api.test/api/publish");
+  assert.equal(sent?.body.project, "buymychat.kunal.buymychat.eth");
+  assert.deepEqual(sent?.body.nodes.map((n) => n.id), ["feat"]);
+  assert.equal(JSON.stringify(sent).includes("PROPOSED"), false);
+  assert.equal(JSON.stringify(sent).includes(KEY.slice(2)), false); // the key signs, it is never sent
+  const signer = await recoverTypedDataAddress({
+    domain: SIGNING_DOMAIN,
+    types: SIGNED_TYPES,
+    primaryType: "Publish",
+    message: { owner: sent!.body.owner, featureId: "feat", contentHash: sent!.body.contentHash, signedAt: BigInt(sent!.body.signedAt) },
+    signature: sent!.body.signature,
+  });
+  assert.equal(signer, privateKeyToAccount(KEY).address);
+  assert.match(logs.join("\n"), /"ok": true/);
 });
