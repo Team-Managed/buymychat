@@ -36,6 +36,8 @@ export async function replaceListing(sql: Sql, rows: ListingRows, publishedAt = 
   await sql.transaction([
     // Nodes, edges and provenance go with it (on delete cascade).
     ["DELETE FROM listings WHERE seller = $1 AND feature_id = $2", key],
+    // Publishing a withdrawn listing again puts it back on sale (BMC-80).
+    ["DELETE FROM withdrawn_listings WHERE listing = $1", [rows.listing]],
     [
       "INSERT INTO listings (seller, feature_id, project, listing, synthetic, content_hash, published_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
       [...key, rows.project, rows.listing, rows.synthetic, rows.contentHash, publishedAt.toISOString()],
@@ -58,6 +60,41 @@ export async function replaceListing(sql: Sql, rows: ListingRows, publishedAt = 
       [...key, JSON.stringify(rows.provenance)],
     ],
   ]);
+}
+
+// Chats no listing of their seller links any more. A chat is stored once per seller and linked per listing (§7.14).
+const UNLINKED_CHATS = `DELETE FROM chats c WHERE c.seller = $1
+  AND NOT EXISTS (SELECT 1 FROM listing_chats lc WHERE lc.seller = c.seller AND lc.chat_hash = c.chat_hash)`;
+
+/**
+ * Withdraw (BMC-80): deletes one of this seller's listings in one transaction, as a republish would: its nodes, edges,
+ * quotes and chat links, and any chat no other listing of theirs still links. Sales stay. The name is remembered as
+ * withdrawn only when the seller had it published, so a name that was never published stays "not published".
+ * Withdrawing again changes nothing.
+ */
+export async function withdrawListing(sql: Sql, seller: string, listing: string): Promise<void> {
+  await sql.transaction([
+    ["DELETE FROM listing_chats WHERE seller = $1 AND listing = $2", [seller, listing]],
+    [UNLINKED_CHATS, [seller]],
+    [
+      `WITH gone AS (DELETE FROM listings WHERE seller = $1 AND listing = $2 RETURNING listing)
+       INSERT INTO withdrawn_listings (listing, seller) SELECT listing, $1 FROM gone ON CONFLICT (listing) DO NOTHING`,
+      [seller, listing],
+    ],
+  ]);
+}
+
+/** Withdraw one chat from one listing's Chats. The chat itself goes only when no other listing of the seller links it. */
+export async function withdrawChat(sql: Sql, seller: string, listing: string, chatHash: string): Promise<void> {
+  await sql.transaction([
+    ["DELETE FROM listing_chats WHERE seller = $1 AND listing = $2 AND chat_hash = $3", [seller, listing, chatHash]],
+    [UNLINKED_CHATS, [seller]],
+  ]);
+}
+
+/** Was this listing withdrawn (and not published again)? */
+export async function isWithdrawn(sql: Sql, listing: string): Promise<boolean> {
+  return (await sql.query("SELECT 1 FROM withdrawn_listings WHERE listing = $1", [listing])).length > 0;
 }
 
 /** Listings held by this seller and by everyone, not counting the one being republished. */

@@ -10,7 +10,7 @@ import { signDownload } from "@buymychat/vault";
 import { handleSales } from "../src/free.ts";
 import { handlePaid, mirrorAccountAlias, type ListingRecords, type PaidDeps } from "../src/paid.ts";
 import type { Sale } from "../src/sales.ts";
-import { replaceListing, storeChat } from "../src/store.ts";
+import { replaceListing, storeChat, withdrawListing } from "../src/store.ts";
 import { chatRecord, testSql } from "./helpers.ts";
 
 // Download again (BMC-76): a purchase belongs to the buyer's wallet, and every connected device of that wallet can
@@ -204,8 +204,7 @@ test("withdrawn content is gone, for earlier buyers too", async (t) => {
   const { seller } = facilitator(() => "0.0.5005");
   const d = deps(sql, seller);
   assert.equal((await buy("pack", d)).status, 200);
-  // BMC-80 deletes a withdrawn listing's rows and keeps its sales.
-  await sql.query("DELETE FROM listings WHERE listing = $1", [LISTING]);
+  await withdrawListing(sql, "kunal.buymychat.eth", LISTING); // BMC-80: its rows go, its sales stay
   const gone = await handlePaid(packRequest(await signDownload(LISTING, "pack", LAPTOP)), LISTING, "pack", d);
   assert.equal(gone.status, 404);
   assert.match((await gone.json()).error, /withdrawn/);

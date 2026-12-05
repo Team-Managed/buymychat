@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline/promises";
-import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 import { DEFAULT_GRAPH_DB_REL, getNodeById, openGraphDb } from "./db.ts";
 import {
@@ -14,7 +13,7 @@ import { importChatToDb } from "./extract-node.ts";
 import { parseChatFileWithMeta } from "./parse.ts";
 import { buildPublishBody, defaultProjectName } from "./publish.ts";
 import { approveAll, listFeatureReviews, proposedNodes, rejectNodes, ReviewRefused, setReviewStatus, type ReviewItem } from "./review.ts";
-import { signPublish, signPublishChat } from "./sign.ts";
+import { signPublish } from "./sign.ts";
 import {
   redactChat,
   scanForLeaks,
@@ -25,6 +24,7 @@ import {
   approveChats,
   checkChatsApproval,
   DEFAULT_APPROVALS_FILE,
+  publishChat,
   DEFAULT_CHATS_DIR,
   exportChats,
   ChatsRefused,
@@ -42,7 +42,7 @@ import type {
   Turn,
 } from "./types.ts";
 
-type CliCommand = "ingest" | "ingest-parse" | "chats-export" | "chats-approve" | "publish" | "review";
+type CliCommand = "import" | "ingest-parse" | "chats-export" | "chats-approve" | "publish" | "review";
 
 export type CliRuntimeOptions = {
   fetchFn?: typeof fetch;
@@ -66,6 +66,7 @@ type CliOptions = {
   listing?: string;
   project?: string;
   approveAll: boolean;
+  yes: boolean;
   reject: string[];
 };
 
@@ -89,7 +90,7 @@ type RedactionSettings = {
 
 function parseCliArgs(argv: string[]): CliOptions {
   const opts: CliOptions = {
-    command: "ingest",
+    command: "import",
     source: "claude-code",
     repoRoot: process.cwd(),
     dbPath: DEFAULT_GRAPH_DB_REL,
@@ -97,25 +98,31 @@ function parseCliArgs(argv: string[]): CliOptions {
     files: [],
     consent: [],
     approveAll: false,
+    yes: false,
     reject: [],
   };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "ingest" || arg === "ingest-parse") {
+    if (i === 0 && (arg === "import" || arg === "ingest-parse")) {
       opts.command = arg;
-    } else if (arg === "chats") {
+    } else if (i === 0 && arg === "chats") {
       const sub = argv[++i];
       if (sub !== "export" && sub !== "approve") {
-        throw new Error("Usage: vault chats <export|approve>. Run vault --help.");
+        throw new Error("Usage: buymychat chats <export|approve>. Run buymychat --help.");
       }
       opts.command = sub === "export" ? "chats-export" : "chats-approve";
-    } else if (arg === "publish" || arg === "review") {
+    } else if (i === 0 && (arg === "publish" || arg === "review")) {
       opts.command = arg;
+    } else if (arg === "--listing" && argv[i + 1] && opts.command === "import") {
+      opts.featureId = argv[++i]!; // the label fills featureId until BMC-79
     } else if (arg === "--listing" && argv[i + 1]) {
+      // Before BMC-64 publish took the whole name: vault publish <label> --listing <label>.<your-name>.
       opts.listing = argv[++i]!.toLowerCase();
     } else if (arg === "--project" && argv[i + 1]) {
       opts.project = argv[++i]!.toLowerCase();
+    } else if (arg === "--yes" || arg === "-y") {
+      opts.yes = true;
     } else if (arg === "--approve-all") {
       opts.approveAll = true;
     } else if (arg === "--reject" && argv[i + 1]) {
@@ -135,8 +142,8 @@ function parseCliArgs(argv: string[]): CliOptions {
     } else if (arg === "--project-id" && argv[i + 1]) {
       opts.projectId = argv[++i]!;
     } else if (arg === "--feature-id" && argv[i + 1]) {
-      opts.featureId = argv[++i]!;
-    } else if (arg === "--feature-title" && argv[i + 1]) {
+      opts.featureId = argv[++i]!; // the flag before BMC-64, still accepted
+    } else if ((arg === "--title" || arg === "--feature-title") && argv[i + 1]) {
       opts.featureTitle = argv[++i]!;
     } else if (arg === "--conversation" && argv[i + 1]) {
       opts.conversationIds.push(argv[++i]!);
@@ -151,30 +158,13 @@ function parseCliArgs(argv: string[]): CliOptions {
       }
     } else if (arg === "--api-url" && argv[i + 1]) {
       opts.apiUrl = argv[++i]!;
-    } else if (arg === "--help" || arg === "-h") {
-      console.log(
-        [
-          "Usage: vault <ingest|ingest-parse> [--source claude-code|local-agent] [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--feature-id <id> [--feature-title <title>]] [--conversation <id>] [--file <path>] [--limit <n>] [--out <data/out.json>]",
-          "       vault chats export [--conversation <id>] [--file <path>] [--limit <n>]",
-          '       vault chats approve <chatHash> --consent "Name One,Name Two"    sells the whole chat, so name everyone in it',
-          "       vault review [--db <data/graph.sqlite>]               list features with their proposed, approved and rejected node counts",
-          "       vault review <featureId>                              approve or reject the feature's proposed nodes one at a time",
-          "       vault review <featureId> [--reject <nodeId>]... [--approve-all]   no prompts: reject those nodes, then approve the rest",
-          "       vault publish <featureId> --listing <name.your-ens.eth> [--project <project.your-ens.eth>] [--db <data/graph.sqlite>]",
-          "       vault login --name <your-ens.eth> [--fund <hbar>]   approve this computer as a device in MetaMask",
-          "       vault device                                        show this device, its approval and its pocket",
-          "       vault refill <hbar>                                 top up this device's pocket from the owner's refill budget",
-          "       vault logout                                        return the pocket's HBAR to the owner and remove this device",
-        ].join("\n"),
-      );
-      process.exit(0);
     } else if (!arg!.startsWith("-") && (opts.command === "publish" || opts.command === "review") && !opts.featureId) {
       opts.featureId = arg;
     } else if (!arg!.startsWith("-") && opts.command === "chats-approve" && !opts.chatHash) {
       opts.chatHash = arg;
     } else {
       // Never fall back to the default command: a mistyped publish must not start a paid import.
-      throw new Error(`Unknown argument "${arg}". Run vault --help.`);
+      throw new Error(`Unknown argument "${arg}". Run buymychat --help.`);
     }
   }
   return opts;
@@ -283,7 +273,7 @@ function renderReviewItem({ node, quotes, leaks }: ReviewItem, index: number, to
 async function reviewInteractively(db: DatabaseSync, featureId: string): Promise<void> {
   const items = proposedNodes(db, featureId);
   if (items.length > 0 && !process.stdin.isTTY) {
-    throw new Error(`vault review ${featureId} needs a terminal to prompt. In scripts, use --approve-all or --reject <nodeId>.`);
+    throw new Error(`buymychat review ${featureId} needs a terminal to prompt. In scripts, use --approve-all or --reject <nodeId>.`);
   }
   const tally = { approved: 0, rejected: 0, skipped: 0 };
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -316,13 +306,44 @@ async function reviewInteractively(db: DatabaseSync, featureId: string): Promise
     rl.close();
   }
   console.log(`\nApproved ${tally.approved}, rejected ${tally.rejected}, skipped ${tally.skipped}; ${proposedNodes(db, featureId).length} still proposed.`);
-  console.log(`Next: vault publish ${featureId} --listing <name.your-ens.eth>`);
+  console.log(`Next: buymychat publish ${featureId}`);
 }
 
-// Handled by device-cli.ts, which is loaded only for these, so the rest of the vault never loads the Hedera SDK.
-const DEVICE_COMMANDS = new Set(["login", "device", "refill", "logout"]);
+type PublishedNode = { id: string; type: string; title: string };
 
-export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): Promise<number> {
+/**
+ * The nodes the store holds for this listing that the draft lacks, read from the free preview. Publish replaces the
+ * whole listing, so these would go (BMC-64). A listing that isn't published yet answers 404: nothing to lose.
+ * shortcut: the CLI's own copy; swap it for BMC-63's shared helper in @buymychat/vault/core once that merges.
+ */
+export async function publishWouldRemove(apiUrl: string, listing: string, draftIds: string[], fetchFn: typeof fetch = fetch): Promise<PublishedNode[]> {
+  const response = await fetchFn(`${apiUrl}/api/l/${encodeURIComponent(listing)}/preview`, { signal: AbortSignal.timeout(30_000) });
+  if (response.status === 404) return [];
+  if (!response.ok) throw new Error(`Couldn't check what ${listing} holds now (HTTP ${response.status}), so nothing was published. Try again.`);
+  const { nodes } = (await response.json()) as { nodes?: PublishedNode[] };
+  const draft = new Set(draftIds);
+  return (nodes ?? []).filter((node) => !draft.has(node.id));
+}
+
+// Handled by device-cli.ts, which is loaded only for these, so the rest of the CLI never loads the Hedera SDK.
+const DEVICE_COMMANDS = new Set(["connect", "status", "topup", "disconnect"]);
+
+/** The names before BMC-64 (Agent context §9), still accepted so older docs and scripts keep working. */
+export const OLD_COMMAND_NAMES: Record<string, string> = {
+  ingest: "import",
+  login: "connect",
+  logout: "disconnect",
+  refill: "topup",
+  device: "status",
+  trajectory: "chats",
+};
+
+export async function runCli(givenArgv: string[], runtime: CliRuntimeOptions = {}): Promise<number> {
+  const argv = givenArgv[0] && OLD_COMMAND_NAMES[givenArgv[0]] ? [OLD_COMMAND_NAMES[givenArgv[0]]!, ...givenArgv.slice(1)] : givenArgv;
+  // The command comes first, always: `buymychat --json` must never fall through to an import that calls the model.
+  if (!["import", "ingest-parse", "chats", "publish", "review", ...DEVICE_COMMANDS].includes(argv[0] ?? "")) {
+    throw new Error(argv[0] ? `Unknown command "${argv[0]}". Run buymychat --help.` : "Name a command first. Run buymychat --help.");
+  }
   if (DEVICE_COMMANDS.has(argv[0] ?? "")) {
     loadRepoEnv(process.cwd());
     const { runDeviceCli } = await import("./device-cli.ts");
@@ -330,7 +351,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
   }
   const opts = parseCliArgs(argv);
   if (opts.featureTitle && !opts.featureId) {
-    throw new Error('--feature-title names a new feature, so it needs an ID too: --feature-id <id> --feature-title "<title>"');
+    throw new Error('--title names a new listing, so it needs its label too: --listing <label> --title "<title>"');
   }
   loadRepoEnv(opts.repoRoot);
   const chatsFiles = {
@@ -340,12 +361,13 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
 
   if (opts.command === "review") {
     if (!opts.featureId && (opts.approveAll || opts.reject.length > 0)) {
-      throw new Error("Name the feature: vault review <featureId> --approve-all");
+      throw new Error("Name the listing: buymychat review <label> --approve-all");
     }
     const db = openGraphDb(opts.dbPath, opts.repoRoot);
     try {
       if (!opts.featureId) {
-        console.log(JSON.stringify({ command: "review", features: listFeatureReviews(db) }, null, 2));
+        const listings = listFeatureReviews(db).map(({ featureId, ...counts }) => ({ listing: featureId, ...counts }));
+        console.log(JSON.stringify({ command: "review", listings }, null, 2));
         return 0;
       }
       if (opts.approveAll || opts.reject.length > 0) {
@@ -355,7 +377,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
         const { approved, refused } = opts.approveAll ? approveAll(db, featureId) : { approved: [], refused: [] };
         console.log(
           JSON.stringify(
-            { command: "review", featureId, rejected: opts.reject, approved, refused, next: `vault publish ${featureId} --listing <name.your-ens.eth>` },
+            { command: "review", listing: featureId, rejected: opts.reject, approved, refused, next: `buymychat publish ${featureId}` },
             null,
             2,
           ),
@@ -371,20 +393,36 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
   }
 
   if (opts.command === "publish") {
-    if (!opts.featureId || !opts.listing) {
-      throw new Error("Usage: vault publish <featureId> --listing <name.your-ens.eth>");
+    if (!opts.featureId) {
+      throw new Error("Usage: buymychat publish <label> [--project <name>]");
     }
     const creds = sellerCredentials();
+    const underSeller = (name: string) => (name.includes(".") ? name : `${name}.${creds.seller}`);
     const db = openGraphDb(opts.dbPath, opts.repoRoot);
     let body;
     try {
       body = buildPublishBody(db, opts.featureId, {
         owner: creds.seller,
-        listing: opts.listing,
-        project: opts.project ?? defaultProjectName(readProjectName(opts.repoRoot), creds.seller),
+        listing: opts.listing ?? underSeller(opts.featureId.toLowerCase()),
+        // Without --project, the repo's own project under the seller's name, as before BMC-64.
+        project: opts.project ? underSeller(opts.project) : defaultProjectName(readProjectName(opts.repoRoot), creds.seller),
       });
     } finally {
       db.close();
+    }
+    const removed = await publishWouldRemove(creds.apiUrl, body.listing, body.nodes.map((node) => node.id), runtime.fetchFn);
+    if (removed.length > 0 && !opts.yes) {
+      const list = removed.map((node) => `  ${node.id} ${node.type}: ${visible(node.title)}`).join("\n");
+      const warning = `${body.listing} is published with ${removed.length} node(s) your local draft doesn't have. Publishing replaces the whole listing, so these go:\n${list}`;
+      if (!process.stdin.isTTY) throw new Error(`${warning}\nRun again with --yes to publish anyway.`);
+      console.error(warning);
+      const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
+      const answer = await rl.question("Publish anyway? [y/N] ").catch(() => "");
+      rl.close();
+      if (answer.trim().toLowerCase() !== "y") {
+        console.error("Not published.");
+        return 1;
+      }
     }
     const signed = await signPublish(body, creds.account);
     const reply = await postToApi<Record<string, unknown>>(creds.apiUrl, "/api/publish", signed, runtime.fetchFn);
@@ -398,9 +436,9 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
         continue;
       }
       const jsonl = fs.readFileSync(path.join(chatsFiles.dir, `${chatHash}.jsonl`), "utf8");
-      const upload = await signPublishChat({ seller: creds.seller, listing: opts.listing, chatHash, sha256: check.approval.sha256, jsonl }, creds.account);
+      const chat = { seller: creds.seller, listing: body.listing, chatHash, sha256: check.approval.sha256, jsonl };
       try {
-        chats.push({ chatHash, uploaded: true, ...(await postToApi<Record<string, unknown>>(creds.apiUrl, "/api/publish/chat", upload, runtime.fetchFn)) });
+        chats.push({ ...(await publishChat(creds.apiUrl, chat, creds.account, runtime.fetchFn)), chatHash, uploaded: true });
       } catch (error) {
         chats.push({ chatHash, uploaded: false, reason: error instanceof Error ? error.message : "upload failed" });
       }
@@ -411,7 +449,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
 
   if (opts.command === "chats-approve") {
     if (!opts.chatHash) {
-      throw new Error('Name the chat: vault chats approve <chatHash> --consent "Name One,Name Two"');
+      throw new Error('Name the chat: buymychat chats approve <chatHash> --consent "Name One,Name Two"');
     }
     const approval = approveChats(opts.chatHash, opts.consent, chatsFiles);
     console.error(WHOLE_CHAT_WARNING);
@@ -460,7 +498,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
           review: path.relative(opts.repoRoot, written.markdownPath),
           jsonl: path.relative(opts.repoRoot, written.jsonlPath),
           sha256: written.sha256,
-          next: `vault chats approve ${written.chatHash} --consent "Name One,Name Two"`,
+          next: `buymychat chats approve ${written.chatHash} --consent "Name One,Name Two"`,
         });
       } catch (error) {
         if (!(error instanceof ChatsRefused)) throw error;
@@ -472,12 +510,12 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
     return refused > 0 ? 1 : 0;
   }
 
-  if (opts.command === "ingest") {
+  if (opts.command === "import") {
     const db = openGraphDb(opts.dbPath, opts.repoRoot);
     try {
       // Checked before the loop: redaction already calls the model, and a mistyped ID must cost nothing.
       if (opts.featureId && !opts.featureTitle?.trim() && !getNodeById(db, opts.featureId)) {
-        throw new Error(`Feature node not found: ${opts.featureId}. Add --feature-title "<title>" to create it.`);
+        throw new Error(`No listing ${opts.featureId} yet. Add --title "<title>" to create it.`);
       }
       const chatSummaries: Array<Record<string, unknown>> = [];
       let totalNodes = 0;
@@ -530,7 +568,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
       console.log(
         JSON.stringify(
           {
-            command: "ingest",
+            command: "import",
             discoverySource: discovery.source,
             dbPath: path.isAbsolute(opts.dbPath)
               ? path.relative(opts.repoRoot, opts.dbPath) || path.basename(opts.dbPath)
@@ -620,16 +658,4 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
   );
 
   return totalLeaks > 0 ? 1 : 0;
-}
-
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  runCli(process.argv.slice(2))
-    .then((code) => {
-      process.exitCode = code;
-    })
-    .catch((err: unknown) => {
-      const msg = err instanceof Error ? err.message : "Unknown error";
-      console.error(`Vault CLI error: ${msg}`);
-      process.exitCode = 1;
-    });
 }
