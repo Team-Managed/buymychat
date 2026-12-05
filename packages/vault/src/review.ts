@@ -1,12 +1,15 @@
 import type { DatabaseSync } from "node:sqlite";
-import { getFeatureSubgraph, listNodes } from "./db.ts";
-import type { NodeStatus } from "./types.ts";
+import { getFeatureSubgraph, getNodeById, listNodes, setNodeStatus } from "./db.ts";
+import type { GraphNode, NodeStatus, ProvenanceRow } from "./types.ts";
 
 // The review step (BMC-57, Agent context 7.16 step 6): a person approves or rejects each proposed node
 // before `vault publish` uploads the approved ones. The CLI and the MCP's seller tools both call these
 // functions, so no prompt code lives here.
 
 export type FeatureReviewCounts = { featureId: string; title: string } & Record<NodeStatus, number>;
+
+/** A proposed node with the quotes that get published with it, and the redaction marks in each quote. */
+export type ReviewItem = { node: GraphNode; quotes: Array<ProvenanceRow & { marks: string[] }> };
 
 /** Every feature in the graph, with how many of its nodes are proposed, approved and rejected. */
 export function listFeatureReviews(db: DatabaseSync): FeatureReviewCounts[] {
@@ -17,4 +20,30 @@ export function listFeatureReviews(db: DatabaseSync): FeatureReviewCounts[] {
     }
     return counts;
   });
+}
+
+function featureNodes(db: DatabaseSync, featureId: string, status?: NodeStatus) {
+  if (getNodeById(db, featureId)?.type !== "feature") {
+    throw new Error(`No feature ${featureId} in the graph. Run vault review to list features.`);
+  }
+  return getFeatureSubgraph(db, featureId, status ? { status } : {});
+}
+
+/** The feature's proposed nodes, oldest first, each with its quotes. */
+export function proposedNodes(db: DatabaseSync, featureId: string): ReviewItem[] {
+  const graph = featureNodes(db, featureId, "proposed");
+  return graph.nodes.map((node) => ({
+    node,
+    quotes: graph.provenance
+      .filter((row) => row.nodeId === node.id)
+      .map((row) => ({ ...row, marks: [...(row.quote ?? "").matchAll(/\[REDACTED:([a-z_]+)\]/g)].map((m) => m[1]!) })),
+  }));
+}
+
+/** Approves or rejects one node of the feature. The only status writer is setNodeStatus() in db.ts. */
+export function setReviewStatus(db: DatabaseSync, featureId: string, nodeId: string, status: "approved" | "rejected"): void {
+  if (!featureNodes(db, featureId).nodes.some((node) => node.id === nodeId)) {
+    throw new Error(`Node ${nodeId} is not part of feature ${featureId}.`);
+  }
+  setNodeStatus(db, nodeId, status);
 }

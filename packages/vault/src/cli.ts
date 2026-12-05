@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import readline from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 import { DEFAULT_GRAPH_DB_REL, openGraphDb } from "./db.ts";
@@ -12,7 +13,7 @@ import { creatorCredentials, postToApi } from "./api.ts";
 import { ingestSessionToDb } from "./extract.ts";
 import { parseSessionWithMeta } from "./parse.ts";
 import { buildPublishBody, defaultProjectName } from "./publish.ts";
-import { listFeatureReviews } from "./review.ts";
+import { listFeatureReviews, proposedNodes, setReviewStatus, type ReviewItem } from "./review.ts";
 import { signPublish } from "./sign.ts";
 import {
   loadKeepList,
@@ -29,6 +30,7 @@ import {
   TrajectoryRefused,
   writeTrajectoryExport,
 } from "./trajectory.ts";
+import type { DatabaseSync } from "node:sqlite";
 import type {
   GraphNode,
   ManualRedactionRule,
@@ -144,6 +146,7 @@ function parseCliArgs(argv: string[]): CliOptions {
           "       vault trajectory export [--conversation <id>] [--file <path>] [--limit <n>]",
           '       vault trajectory approve <sessionHash> --consent "Name One,Name Two"',
           "       vault review [--db <data/graph.sqlite>]               list features with their proposed, approved and rejected node counts",
+          "       vault review <featureId>                              approve or reject the feature's proposed nodes one at a time",
           "       vault publish <featureId> --listing <name.your-ens.eth> [--project <project.your-ens.eth>] [--db <data/graph.sqlite>]",
           "       vault login --name <your-ens.eth> [--fund <hbar>]   approve this computer as a device in MetaMask",
           "       vault device                                        show this device, its approval and its pocket",
@@ -152,7 +155,7 @@ function parseCliArgs(argv: string[]): CliOptions {
         ].join("\n"),
       );
       process.exit(0);
-    } else if (!arg!.startsWith("-") && opts.command === "publish" && !opts.featureId) {
+    } else if (!arg!.startsWith("-") && (opts.command === "publish" || opts.command === "review") && !opts.featureId) {
       opts.featureId = arg;
     } else if (!arg!.startsWith("-") && opts.command === "trajectory-approve" && !opts.sessionHash) {
       opts.sessionHash = arg;
@@ -246,6 +249,49 @@ async function prepareRedactedSession(
   return { redacted, leakFindings: scanForLeaks(redacted.turns) };
 }
 
+function renderReviewItem({ node, quotes }: ReviewItem, index: number, total: number): string {
+  const lines = [``, `[${index + 1}/${total}] ${node.type}  ${node.id}${node.synthetic ? "  (synthetic)" : ""}`, `Title: ${node.title}`];
+  if (node.body) lines.push("", node.body);
+  // The quotes are published with the node, so the reviewer sees each one exactly as it will go out.
+  for (const quote of quotes) {
+    lines.push("", `Quote from session ${quote.sessionHash}${quote.marks.length ? ` (redacted: ${quote.marks.join(", ")})` : ""}:`, `  > ${quote.quote ?? "(no quote)"}`);
+  }
+  return lines.join("\n");
+}
+
+async function reviewInteractively(db: DatabaseSync, featureId: string): Promise<void> {
+  const items = proposedNodes(db, featureId);
+  if (items.length > 0 && !process.stdin.isTTY) {
+    throw new Error(`vault review ${featureId} needs a terminal to prompt. In scripts, use --approve-all or --reject <nodeId>.`);
+  }
+  const tally = { approved: 0, rejected: 0, skipped: 0 };
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    walk: for (const [index, item] of items.entries()) {
+      console.log(renderReviewItem(item, index, items.length));
+      for (;;) {
+        // Ctrl+D or a closed stdin counts as quit, so the summary still prints.
+        const key = (await rl.question("[a]pprove, [r]eject, [s]kip, [q]uit? ").catch(() => "q")).trim().toLowerCase();
+        if (key === "a" || key === "r") {
+          const status = key === "a" ? "approved" : "rejected";
+          setReviewStatus(db, featureId, item.node.id, status);
+          tally[status]++;
+          break;
+        }
+        if (key === "s") {
+          tally.skipped++;
+          break;
+        }
+        if (key === "q") break walk;
+      }
+    }
+  } finally {
+    rl.close();
+  }
+  console.log(`\nApproved ${tally.approved}, rejected ${tally.rejected}, skipped ${tally.skipped}; ${proposedNodes(db, featureId).length} still proposed.`);
+  console.log(`Next: vault publish ${featureId} --listing <name.your-ens.eth>`);
+}
+
 // Handled by device-cli.ts, which is loaded only for these, so the rest of the vault never loads the Hedera SDK.
 const DEVICE_COMMANDS = new Set(["login", "device", "refill", "logout"]);
 
@@ -265,7 +311,11 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
   if (opts.command === "review") {
     const db = openGraphDb(opts.dbPath, opts.repoRoot);
     try {
-      console.log(JSON.stringify({ command: "review", features: listFeatureReviews(db) }, null, 2));
+      if (!opts.featureId) {
+        console.log(JSON.stringify({ command: "review", features: listFeatureReviews(db) }, null, 2));
+        return 0;
+      }
+      await reviewInteractively(db, opts.featureId);
     } finally {
       db.close();
     }
