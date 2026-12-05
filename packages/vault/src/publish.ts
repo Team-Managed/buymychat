@@ -13,6 +13,7 @@ export type PublishBody = {
   seller: string;
   /** The listing's label, its id: the top node's id, and the first part of its ENS name `<label>.<seller>`. */
   label: string;
+  /** The project's ENS name, or "" for none. The seller must be in its eth.buymychat.members (BMC-60). */
   project: string;
   listing: string;
   synthetic: boolean;
@@ -28,14 +29,6 @@ export function isNormalizedEnsName(name: string): boolean {
   } catch {
     return false;
   }
-}
-
-// A project is any repo, named by an ENS name so it is unique across the whole market. By default it sits
-// under its seller: <package-name>.<seller>. Other sellers can publish into it only if the project's
-// ENS record eth.buymychat.members lists them (checked by the API), so teams of any size share one project.
-export function defaultProjectName(packageName: string, seller: string): string {
-  const label = packageName.toLowerCase().replace(/^@/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "project";
-  return `${label}.${seller}`;
 }
 
 /** A listing is a subname of its seller, so a seller can only publish under their own name. */
@@ -54,7 +47,7 @@ export function buildPublishBody(
   label: string,
   target: { seller: string; project: string },
 ): PublishBody {
-  if (!isNormalizedEnsName(target.project)) {
+  if (target.project && !isNormalizedEnsName(target.project)) {
     throw new Error(`The project "${target.project}" must be a normalized ENS name, like buymychat.${target.seller}`);
   }
   const listing = listingName(label, target.seller);
@@ -63,11 +56,11 @@ export function buildPublishBody(
   }
   const graph = getListingSubgraph(db, label, { status: "approved" });
   if (graph.nodes.length === 0) {
-    throw new Error(`Listing ${label} has no approved nodes. Approve them first, then publish.`);
+    throw new Error(`The listing ${label} has no approved nodes. Approve them first, then publish.`);
   }
   // The store takes the listing's title from its top node, so a listing without it would have no title.
   if (!graph.nodes.some((node) => node.id === label)) {
-    throw new Error(`Approve the listing's top node ${label} itself before publishing: vault review ${label}`);
+    throw new Error(`Approve the listing's top node ${label} before publishing: buymychat review ${label}`);
   }
   // Fields are copied one by one, so a new column in the local graph never leaks by default.
   return {

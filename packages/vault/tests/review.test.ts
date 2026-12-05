@@ -49,8 +49,8 @@ test("review lists features with node counts, shows each proposed node's quotes 
   assert.equal(status("sess"), "rejected");
   assert.deepEqual(listListingReviews(db), [{ label: "feat", title: "feat title", synthetic: false, proposed: 2, approved: 1, rejected: 1 }]);
 
-  assert.throws(() => setReviewStatus(db, "feat", "other", "approved"), /not part of listing feat/);
-  assert.throws(() => rejectNodes(db, "feat", ["fix", "typo"]), /Not part of listing feat: typo\. Nothing was rejected/);
+  assert.throws(() => setReviewStatus(db, "feat", "other", "approved"), /not part of the listing feat/);
+  assert.throws(() => rejectNodes(db, "feat", ["fix", "typo"]), /Not part of the listing feat: typo\. Nothing was rejected/);
   assert.equal(status("fix"), "proposed");
   assert.throws(() => proposedNodes(db, "dec"), /No listing dec/);
   assert.equal(status("other"), "proposed");
@@ -78,22 +78,22 @@ test("vault review --reject then --approve-all works without prompts; without a 
   t.mock.method(console, "log", (line: string) => logs.push(line));
 
   await assert.rejects(cli("feat"), /needs a terminal.*--approve-all or --reject/);
-  await assert.rejects(cli("--approve-all"), /Name the feature/);
+  await assert.rejects(cli("--approve-all"), /Name the listing/);
   await assert.rejects(cli("feat", "--approvee-all"), /Unknown argument "--approvee-all"/);
 
   assert.equal(await cli("feat", "--reject", "fix", "--approve-all"), 0);
   assert.deepEqual(JSON.parse(logs.at(-1)!), {
     command: "review",
-    label: "feat",
+    listing: "feat",
     rejected: ["fix"],
     approved: ["dec", "feat", "sess"],
     refused: [],
-    next: "vault publish feat",
+    next: "buymychat publish feat",
   });
   assert.deepEqual(["feat", "sess", "dec", "fix", "other"].map(status), ["approved", "approved", "approved", "rejected", "proposed"]);
 
   assert.equal(await cli(), 0);
-  assert.deepEqual(JSON.parse(logs.at(-1)!).listings, [{ label: "feat", title: "feat title", synthetic: false, proposed: 0, approved: 3, rejected: 1 }]);
+  assert.deepEqual(JSON.parse(logs.at(-1)!).listings, [{ listing: "feat", title: "feat title", synthetic: false, proposed: 0, approved: 3, rejected: 1 }]);
 });
 
 test("vault review --approve-all exits 1 when the leak scanner refuses a node", async (t) => {

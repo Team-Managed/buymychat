@@ -35,7 +35,7 @@ const register = (sql: Parameters<typeof registerDevice>[0], request: unknown) =
 const body: PublishBody = {
   seller: "kunal.buymychat.eth",
   label: "x402",
-  project: "buymychat.kunal.buymychat.eth",
+  project: "",
   listing: "x402.kunal.buymychat.eth",
   synthetic: false,
   nodes: [{ id: "x402", type: "listing", title: "x402", body: "", data: {}, createdAt: "2026-12-05T10:00:00Z" }],

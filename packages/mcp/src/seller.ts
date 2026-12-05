@@ -3,7 +3,6 @@ import {
   ApiError,
   buildPublishBody,
   createBrowserModelCaller,
-  defaultProjectName,
   discoverClaudeCodeChats,
   getNodeById,
   importChat,
@@ -312,10 +311,8 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
       if (!list) throw new Error(`${project} isn't a project: it has no ${MEMBERS_KEY} record in ENS. Create it with project_create, or publish without a project.`);
       if (!list.includes(name)) throw new Error(`${name} isn't a member of ${project}. One of its owners must add you with project_members first.`);
     }
-    const body = await withDb((db) =>
-      // shortcut: the API still needs a project, so without one this uses the CLI's default <package>.<seller>. Drop it when BMC-60 makes the project optional.
-      buildPublishBody(db, id, { seller: name, project: project ?? defaultProjectName(projectName(repo), name) }),
-    );
+    // No project is "" since BMC-60 made the project optional.
+    const body = await withDb((db) => buildPublishBody(db, id, { seller: name, project: project ?? "" }));
     const apiUrl = await buyer.api();
     const draft = new Set(body.nodes.map((node) => node.id));
     const lost = (await publishedNodeIds(apiUrl, listing)).filter((nodeId) => !draft.has(nodeId));

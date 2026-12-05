@@ -35,7 +35,7 @@ function importTarget(db: DatabaseSync, options: ExtractOptions): { label?: stri
   const label = options.listing ?? options.featureId;
   const title = (options.listingTitle ?? options.featureTitle)?.trim();
   if (label && !title && !getNodeById(db, label)) {
-    throw new Error(`Listing not found: ${label}. Give it a title to create it (--feature-title "<title>").`);
+    throw new Error(`No listing ${label} yet. Add a title to create it (--title "<title>").`);
   }
   return { ...(label ? { label } : {}), ...(title ? { title } : {}) };
 }

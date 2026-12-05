@@ -46,6 +46,7 @@ const MIGRATIONS = [
   "006b_drop_old_names.sql",
   "007_buyer_wallet.sql",
   "008_name_claims.sql",
+  "009_optional_project.sql",
   "010_withdrawn_listings.sql",
   "011_listing_label.sql",
   "011b_drop_feature_id.sql",

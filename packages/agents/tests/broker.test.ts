@@ -16,9 +16,11 @@ const at = "2026-12-05T10:00:00.000Z";
 const ORIGIN = "https://buymychat.vercel.app";
 const RATE = { cents: 134_940, hbars: 30_000 }; // about $0.045 per HBAR
 const BROKER_ACCOUNT = "0.0.900";
+/** The broker account's EVM alias, which broker.buymychat.eth's ETH address must be. */
+const BROKER_WALLET = "0x0bf46da0c6b846affe63c6f4a00740bd73f03ea8";
 const listing = (label: string) => `${label}.kunal.buymychat.eth`;
 const RECORDS: Record<string, ListingRecords> = {
-  [BROKER_ENS]: { askPrice: null, price: "0.05", packPrice: null, chatsPrice: null, payTo: BROKER_ACCOUNT, synthetic: "false" },
+  [BROKER_ENS]: { askPrice: null, price: "0.05", packPrice: null, chatsPrice: null, payTo: null, synthetic: "false", payee: BROKER_WALLET },
   [listing("hbar")]: { askPrice: null, price: "0.01", packPrice: null, chatsPrice: null, payTo: "0.0.101", synthetic: "false" },
   [listing("fees")]: { askPrice: null, price: "0.01", packPrice: null, chatsPrice: null, payTo: "0.0.102", synthetic: "true" },
   // Above the broker's whole budget (70% of $0.05), so it's never bought.
@@ -94,7 +96,8 @@ function setup(sql: Awaited<ReturnType<typeof published>>, options: { merged?: s
       if (payment) askPayments.push(payment);
       return handlePaid(new Request(url, init), decodeURIComponent(route[1]!), "ask", { ...shared, seller: listings.seller });
     }
-    if (url.endsWith(`/accounts/${BROKER_ACCOUNT}`)) return Response.json({ account: BROKER_ACCOUNT, balance: { balance: 10e8 } });
+    if (url.endsWith(`/accounts/${BROKER_ACCOUNT}`) || url.endsWith(`/accounts/${BROKER_WALLET}`)) return Response.json({ account: BROKER_ACCOUNT, balance: { balance: 10e8 } });
+    if (url.includes("/accounts/0x")) return new Response("{}", { status: 404 });
     throw new Error(`unexpected fetch ${url}`);
   }) as typeof fetch;
   const payer = brokerPayer({ BROKER_ACCOUNT_ID: BROKER_ACCOUNT, BROKER_PRIVATE_KEY: generatePrivateKey() });
@@ -133,13 +136,17 @@ test("free checks run before the buyer is asked to pay; the 402 carries the brok
   for (const maxAsks of [0, 4, 1.5, "2"]) assert.equal((await handleBrokerAsk(ask({ question: "HBAR", maxAsks }), deps)).status, 400);
   assert.equal((await handleBrokerAsk(ask({ question: "HBAR" }), { ...deps, payer: null })).status, 503);
   assert.equal((await handleBrokerAsk(ask({ question: "kubernetes" }), deps)).status, 404);
-  const elsewhere = { ...RECORDS, [BROKER_ENS]: { ...RECORDS[BROKER_ENS]!, payTo: "0.0.999" } };
+  // The broker's name must resolve to its own account: another address, or another old payout record, is refused.
+  const elsewhere = { ...RECORDS, [BROKER_ENS]: { ...RECORDS[BROKER_ENS]!, payee: "0x64a5e52b3e0412f5A094a1A810f83491fC743c5b" } };
   assert.equal((await handleBrokerAsk(ask({ question: "HBAR" }), setup(sql, { records: elsewhere }).deps)).status, 503);
+  const oldRecord = (payTo: string) => ({ ...RECORDS, [BROKER_ENS]: { ...RECORDS[BROKER_ENS]!, payee: null, payTo } });
+  assert.equal((await handleBrokerAsk(ask({ question: "HBAR" }), setup(sql, { records: oldRecord("0.0.999") }).deps)).status, 503);
+  assert.equal((await handleBrokerAsk(ask({ question: "HBAR" }), setup(sql, { records: oldRecord(BROKER_ACCOUNT) }).deps)).status, 402);
 
   const response = await handleBrokerAsk(ask({ question: "HBAR" }), deps);
   assert.equal(response.status, 402);
   const offered = decodePaymentRequiredHeader(response.headers.get("PAYMENT-REQUIRED")!).accepts[0]!;
-  assert.equal(offered.payTo, BROKER_ACCOUNT);
+  assert.equal(offered.payTo, BROKER_WALLET);
   assert.equal(offered.amount, "111160516"); // $0.05 at the rate, rounded up
   assert.deepEqual(seen, []); // nothing bought or merged without a payment
   assert.deepEqual(listings.calls, []);
@@ -189,7 +196,7 @@ test("a paid question buys Asks within budget, one payment each, and returns one
   assert.deepEqual(sales.map((s) => [s.kind, s.listing, s.payerAccount, s.payTo, s.amount]).sort(), [
     ["ask", listing("fees"), BROKER_ACCOUNT, "0.0.102", "22232104"],
     ["ask", listing("hbar"), BROKER_ACCOUNT, "0.0.101", "22232104"],
-    ["broker", BROKER_ENS, "0.0.5005", BROKER_ACCOUNT, "111160516"],
+    ["broker", BROKER_ENS, "0.0.5005", BROKER_WALLET, "111160516"],
   ]);
 });
 

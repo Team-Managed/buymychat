@@ -437,8 +437,8 @@ test("ingest with a feature title creates the feature node and links the chat; w
   }) as typeof fetch;
   const options = { apiKey: "test-openai-key", fetchFn, listing: "x402" };
 
-  await assert.rejects(importChatToDb(db, makeSession(), options), /Listing not found: x402\. Give it a title/);
-  await assert.rejects(importChatToDb(db, makeSession(), { ...options, listingTitle: "  " }), /Give it a title/);
+  await assert.rejects(importChatToDb(db, makeSession(), options), /No listing x402 yet\. Add a title/);
+  await assert.rejects(importChatToDb(db, makeSession(), { ...options, listingTitle: "  " }), /Add a title/);
   assert.equal(calls, 0);
 
   const imported = await importChatToDb(db, makeSession(), { ...options, listingTitle: "x402 on Hedera" });
@@ -448,7 +448,7 @@ test("ingest with a feature title creates the feature node and links the chat; w
 
   await importChatToDb(db, makeSession(), { ...options, listingTitle: "Renamed" });
   assert.equal(getNodeById(db, "x402")?.title, "x402 on Hedera");
-  await assert.rejects(runCli(["ingest", "--feature-title", "x402"]), /needs an ID too/);
+  await assert.rejects(runCli(["import", "--title", "x402"]), /needs its label too/);
 });
 
 test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs token usage", async (t) => {
@@ -575,7 +575,7 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
     command: string;
     totals: { nodes: number; inputTokens: number; outputTokens: number };
   };
-  assert.equal(output.command, "ingest");
+  assert.equal(output.command, "import");
   assert.equal(output.totals.nodes, 4);
   assert.equal(output.totals.inputTokens, 210);
   assert.equal(output.totals.outputTokens, 55);
@@ -622,7 +622,7 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
   // A mistyped feature ID fails before redaction or extraction, so it costs no model call.
   await assert.rejects(
     runCli(["ingest", "--source", "local-agent", "--repo", repoRoot, "--file", transcriptPath, "--feature-id", "typo", "--api-url", `http://127.0.0.1:${addr.port}/v1/chat/completions`]),
-    /Listing not found: typo/,
+    /No listing typo yet\. Add --title/,
   );
   assert.equal(modelRequests, before);
 });

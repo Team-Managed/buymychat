@@ -45,7 +45,7 @@ export const listFeatureReviews = listListingReviews;
 
 function requireListing(db: DatabaseSync, label: string): void {
   if (getNodeById(db, label)?.type !== "listing") {
-    throw new Error(`No listing ${label} in the graph. Run vault review to list listings.`);
+    throw new Error(`No listing ${label} in the graph. Run buymychat review to list them.`);
   }
 }
 
@@ -75,7 +75,7 @@ export function setReviewStatus(db: DatabaseSync, label: string, nodeId: string,
   const graph = listingNodes(db, label);
   const node = graph.nodes.find((candidate) => candidate.id === nodeId);
   if (!node) {
-    throw new Error(`Node ${nodeId} is not part of listing ${label}.`);
+    throw new Error(`Node ${nodeId} is not part of the listing ${label}.`);
   }
   if (status === "approved") {
     const leaks = leakFindings(node, graph.provenance.filter((row) => row.nodeId === nodeId));
@@ -93,7 +93,7 @@ export function rejectNodes(db: DatabaseSync, label: string, nodeIds: string[]):
   const inListing = new Set(listingNodes(db, label).nodes.map((node) => node.id));
   const unknown = nodeIds.filter((id) => !inListing.has(id));
   if (unknown.length > 0) {
-    throw new Error(`Not part of listing ${label}: ${unknown.join(", ")}. Nothing was rejected.`);
+    throw new Error(`Not part of the listing ${label}: ${unknown.join(", ")}. Nothing was rejected.`);
   }
   withTransaction(db, () => {
     for (const id of nodeIds) setNodeStatus(db, id, "rejected");

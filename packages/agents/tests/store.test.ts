@@ -83,3 +83,12 @@ test("republishing a listing replaces its rows and leaves other sellers untouche
   await assert.rejects(replaceListing(sql, feature({ edges: [{ src: "d1", dst: "gone", type: "SOLVES" }] })));
   assert.equal((await getNodes(sql, "x402.kunal.buymychat.eth")).length, 2);
 });
+
+test("a listing with no project is stored without one (migration 009)", async (t) => {
+  const sql = await testSql();
+  t.after(() => sql.close());
+  await replaceListing(sql, feature({ project: "" }), new Date(at));
+  const [listing] = await listListings(sql);
+  assert.equal(listing?.project, null);
+  assert.deepEqual(await listListings(sql, { project: "buymychat.kunal.buymychat.eth" }), []);
+});

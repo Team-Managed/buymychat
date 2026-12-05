@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { privateKeyToAccount } from "viem/accounts";
 import { isAddressEqual } from "viem";
 import { signModelCall, signPublish, type PublishBody } from "@buymychat/vault";
-import { ensAddressCheck, ensMembersCheck, HttpError, verifyModelCall, verifyPublish, type ControllerCheck, type EnsReader } from "../src/auth.ts";
+import { ensAddressCheck, ensMembers, ensMembersCheck, ensProjectCheck, HttpError, limitedFetch, verifyModelCall, verifyPublish, type ControllerCheck, type EnsReader } from "../src/auth.ts";
 
 // Throwaway test keys (Hardhat accounts 0 and 1). Never fund them.
 const SELLER_KEY = privateKeyToAccount("0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80");
@@ -17,7 +17,7 @@ const isController: ControllerCheck = async (owner, signer) =>
 const body: PublishBody = {
   seller: "kunal.buymychat.eth",
   label: "x402",
-  project: "buymychat.kunal.buymychat.eth",
+  project: "",
   listing: "x402.kunal.buymychat.eth",
   synthetic: false,
   nodes: [{ id: "x402", type: "listing", title: "x402", body: "", data: {}, createdAt: "2026-12-05T10:00:00Z" }],
@@ -44,12 +44,39 @@ test("verifyPublish accepts the seller's signature and rejects anything else", a
   await assert.rejects(verifyPublish(await signPublish({ ...body, project: "My App" }, SELLER_KEY, now), { isController, now }), status(400));
 });
 
-test("a seller publishes into someone else's project only when that project lists them as a member", async () => {
-  const team = await signPublish({ ...body, project: "buymychat.tyra.buymychat.eth" }, SELLER_KEY, now);
-  await assert.rejects(verifyPublish(team, { isController, now }), status(403));
-  await assert.rejects(verifyPublish(team, { isController, now, isMember: async () => false }), status(403));
-  const isMember = async (project: string, owner: string) => project === "buymychat.tyra.buymychat.eth" && owner === "kunal.buymychat.eth";
-  assert.equal((await verifyPublish(team, { isController, now, isMember })).project, "buymychat.tyra.buymychat.eth");
+test("a named project must exist and list the seller; owners are no exception, and no project is fine", async () => {
+  const PROJECT = "buymychat.kunal.buymychat.eth";
+  const members: Record<string, string[]> = { [PROJECT]: ["tyra.buymychat.eth"], "app.tyra.buymychat.eth": ["tyra.buymychat.eth", "kunal.buymychat.eth"] };
+  const isMember = async (project: string, seller: string) => (members[project] ?? []).includes(seller);
+  const publish = (project: string) => signPublish({ ...body, project }, SELLER_KEY, now);
+  // A listing with no project is allowed.
+  assert.equal((await verifyPublish(await publish(""), { isController, now, isMember })).project, "");
+  // A member is allowed.
+  assert.equal((await verifyPublish(await publish("app.tyra.buymychat.eth"), { isController, now, isMember })).project, "app.tyra.buymychat.eth");
+  // An owner who isn't a member is refused: the project sits under kunal's own name, but doesn't list kunal.
+  await assert.rejects(verifyPublish(await publish(PROJECT), { isController, now, isMember }), status(403));
+  // A project that doesn't exist (no members record) is refused, and so is anything without a members check.
+  await assert.rejects(verifyPublish(await publish("ghost.kunal.buymychat.eth"), { isController, now, isMember }), status(403));
+  await assert.rejects(verifyPublish(await publish("app.tyra.buymychat.eth"), { isController, now }), status(403));
+});
+
+test("a listing label that is already a project's name is refused", async () => {
+  const signed = await signPublish(body, SELLER_KEY, now);
+  const isProject = async (name: string) => name === "x402.kunal.buymychat.eth";
+  await assert.rejects(verifyPublish(signed, { isController, now, isProject }), status(409));
+  assert.equal((await verifyPublish(signed, { isController, now, isProject: async () => false })).listing, "x402.kunal.buymychat.eth");
+});
+
+test("members come from eth.buymychat.members, trimmed and lowercased, read once a minute per project", async () => {
+  let reads = 0;
+  const client = { getEnsText: async () => (reads++, " Kunal.buymychat.eth, tyra.buymychat.eth ,") } as unknown as EnsReader;
+  const members = ensMembers(client);
+  assert.equal(await ensMembersCheck(client, members)("buymychat.kunal.buymychat.eth", "kunal.buymychat.eth"), true);
+  assert.equal(await ensMembersCheck(client, members)("buymychat.kunal.buymychat.eth", "alice.buymychat.eth"), false);
+  assert.equal(await ensProjectCheck(client, members)("buymychat.kunal.buymychat.eth"), true);
+  assert.equal(reads, 1);
+  const none = { getEnsText: async () => null } as unknown as EnsReader;
+  assert.equal(await ensProjectCheck(none)("x402.kunal.buymychat.eth"), false);
 });
 
 test("names must be in normalized ENS form, so one seller can't get a second daily cap by changing case", async () => {
@@ -94,4 +121,24 @@ test("the ENS checks: the address record must match the signer, and members are 
   assert.equal(await members("buymychat.tyra.buymychat.eth", "alice.eth"), false);
   assert.equal(await ensMembersCheck(fake(null, null))("buymychat.tyra.buymychat.eth", "kunal.buymychat.eth"), false);
   assert.equal(await ensMembersCheck(fake(null, ""))("buymychat.tyra.buymychat.eth", ""), false);
+});
+
+test("limitedFetch keeps at most 6 RPC requests in flight and finishes every one", async (t) => {
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  let inFlight = 0;
+  let peak = 0;
+  globalThis.fetch = (async () => {
+    peak = Math.max(peak, ++inFlight);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    inFlight--;
+    return new Response("{}");
+  }) as typeof fetch;
+  const responses = await Promise.all(Array.from({ length: 20 }, () => limitedFetch("https://rpc.example")));
+  assert.equal(responses.length, 20);
+  assert.equal(peak, 6);
+  globalThis.fetch = (async () => { throw new Error("down"); }) as typeof fetch;
+  await assert.rejects(limitedFetch("https://rpc.example"));
+  globalThis.fetch = (async () => new Response("{}")) as typeof fetch;
+  assert.equal((await limitedFetch("https://rpc.example")).status, 200, "a failed request gives its slot back");
 });

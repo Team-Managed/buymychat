@@ -272,13 +272,13 @@ test("buildListingRecordsPreview, listingInputFromFeatureNode, and batch calls b
   const preview = buildListingRecordsPreview(input);
   assert.equal(preview.ens, "x402-on-hedera-with-blocky402.kunal.buymychat.eth");
   assert.equal(preview.parentAgentEns, "kunal.buymychat.eth");
-  assert.equal(preview.texts[ENS_TEXT_KEYS.feature], "a5be3ce3ecb5");
   assert.equal(preview.texts[ENS_TEXT_KEYS.askPrice], "0.01");
   assert.equal(preview.texts[ENS_TEXT_KEYS.packPrice], "1.50");
   assert.equal(preview.texts[ENS_TEXT_KEYS.url], "https://agent.trycloudflare.com");
   assert.equal(preview.texts[ENS_TEXT_KEYS.tags], "hedera,x402");
   assert.equal(preview.texts[ENS_TEXT_KEYS.synthetic], "false");
-  assert.equal(preview.texts[ENS_TEXT_KEYS.hederaAccount], "0.0.11712677");
+  assert.equal(preview.texts[ENS_TEXT_KEYS.hederaAccount], undefined); // sales pay the seller name's address (BMC-60)
+  assert.equal(preview.texts[ENS_TEXT_KEYS.feature], undefined);
   assert.ok(preview.datas["payment-preference"]);
   assert.ok(preview.datas[formatEnsip28AccountKey(296, 0)]);
 
@@ -343,7 +343,7 @@ test("buildSeedTreePlan builds broker, tyra and kunal agents, unwraps JSON title
 
   const byEns = new Map(plan.agents.map((a) => [a.ens, a]));
   assert.equal(byEns.get("broker.buymychat.eth")?.texts[ENS_TEXT_KEYS.synthetic], "false");
-  assert.equal(byEns.get("broker.buymychat.eth")?.texts[ENS_TEXT_KEYS.hederaAccount], "0.0.11702582");
+  assert.equal(byEns.get("broker.buymychat.eth")?.texts[ENS_TEXT_KEYS.hederaAccount], undefined);
   assert.equal(byEns.get("broker.buymychat.eth")?.texts[ENS_TEXT_KEYS.mcpEndpoint], "https://mcp.buymychat.example/mcp");
   assert.ok(byEns.get("broker.buymychat.eth")?.datas["payment-preference"]);
 
@@ -358,7 +358,7 @@ test("buildSeedTreePlan builds broker, tyra and kunal agents, unwraps JSON title
     plan.listings[0]!.ens,
     "bmc-10-thread-testing-and-stitcher-use-cases.kunal.buymychat.eth",
   );
-  assert.equal(plan.listings[0]!.texts[ENS_TEXT_KEYS.feature], "a5be3ce3ecb5");
+  assert.equal(plan.listings[0]!.texts[ENS_TEXT_KEYS.feature], undefined);
   assert.equal(plan.listings[0]!.texts[ENS_TEXT_KEYS.askPrice], "0.01");
   assert.equal(plan.listings[0]!.texts[ENS_TEXT_KEYS.packPrice], "0.25");
   assert.equal(
