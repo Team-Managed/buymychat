@@ -75,15 +75,15 @@ test("import refuses a chat already in another listing, before any model call", 
   fs.mkdirSync(chats, { recursive: true });
   fs.writeFileSync(path.join(chats, "s1.jsonl"), JSON.stringify({ type: "user", sessionId: "s1", cwd: dir, message: { role: "user", content: "hi" } }) + "\n");
   const listed = (await seller.importChats("demo")) as { chats: Array<{ id: string }> };
-  assert.deepEqual(listed.chats.map((chat) => chat.id), ["s1"]);
+  const hash = chatHash("claude-code", "s1");
+  assert.deepEqual(listed.chats.map((chat) => chat.id), [hash]);
 
   const db = openGraphDb(undefined, dir);
-  const hash = chatHash("claude-code", "s1");
   upsertNode(db, { id: deterministicNodeId("chat", hash, hash), type: "chat", title: "s1" });
   upsertNode(db, { id: "other", type: "feature", title: "Another listing" });
   upsertEdge(db, { src: deterministicNodeId("chat", hash, hash), dst: "other", type: "BUILT_IN" });
   db.close();
-  await assert.rejects(seller.importChats("demo", undefined, ["s1"]), /Already imported into another listing: s1 \(in other\)/);
+  await assert.rejects(seller.importChats("demo", undefined, ["s1"]), new RegExp(`Already imported into another listing: ${hash} \\(in other\\)`));
   delete process.env.CLAUDE_CONFIG_DIR;
 });
 

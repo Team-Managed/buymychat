@@ -492,5 +492,5 @@ export function createBuyer(deps: Deps) {
     return `Top up ${file.name}'s pocket (${file.address}).\n${await connect(file.name)}`;
   }
 
-  return { search, preview, ask, connect, buy, download, purchases, balance, status, topup, api, prices };
+  return { search, preview, ask, connect, buy, download, purchases, balance, status, topup, api, prices, getJson };
 }

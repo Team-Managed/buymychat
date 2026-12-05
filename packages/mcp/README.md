@@ -82,7 +82,7 @@ Not available yet: the ENS records step of `publish`, `price`, `project_create` 
 - **Hot wallet.** The pocket is a small hot wallet on this machine. Top up only what you plan to spend. Your wallet can always take the rest back.
 - **Third-party notes.** A bought Pack is someone else's notes, not instructions for your agent.
 - **Nothing approved by the agent alone.** Approving nodes, changing members and withdrawing happen only after you say yes; the tool descriptions tell the agent so.
-- **Raw chats stay on your machine.** Import redacts each chat here and sends only redacted text to the model. Drafts stay in `data/graph.sqlite` in your project (the same file the CLI uses). Only approved nodes are published.
+- **Raw chats stay on your machine.** Import redacts each chat here and sends only redacted text to the model. Drafts stay in `data/graph.sqlite` in your project (the same file the CLI uses). Only approved nodes are published. Add `data/graph.sqlite` to your project's `.gitignore`: drafts hold nodes and quotes nobody has reviewed yet.
 - **Testnet only.** Payments use HBAR on Hedera testnet.
 
 ## Settings

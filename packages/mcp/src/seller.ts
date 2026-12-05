@@ -88,7 +88,7 @@ export function checkExtras({ github, links }: Extras): Extras {
 }
 
 /** A listing's label: one normalized ENS label, its permanent id, and the first part of <label>.<seller>. */
-export function listingLabel(label: string): string {
+export function listingLabel(label: string, what = "listing"): string {
   const given = label.trim();
   let clean = "";
   try {
@@ -97,7 +97,7 @@ export function listingLabel(label: string): string {
     // not a valid ENS label: refused below
   }
   if (!clean || clean !== given || clean.includes(".")) {
-    throw new Error(`"${label}" isn't a listing label. Use lowercase letters, digits and hyphens, with no dots, like x402-hedera-payments. It becomes <label>.<your name> and can't change later.`);
+    throw new Error(`"${label}" isn't a ${what} label. Use lowercase letters, digits and hyphens, with no dots, like x402-hedera-payments. It becomes <label>.<your name> and can't change later.`);
   }
   return clean;
 }
@@ -149,14 +149,14 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
         .map((chat) => ({ chat, stat: fs.statSync(chat.transcriptPath) }))
         .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs)
         .slice(0, MAX_LISTED_CHATS)
-        .map(({ chat, stat }) => ({ id: chat.sessionId, lastActive: stat.mtime.toISOString(), sizeKb: Math.round(stat.size / 1024) }));
+        .map(({ chat, stat }) => ({ id: chat.chatHash, lastActive: stat.mtime.toISOString(), sizeKb: Math.round(stat.size / 1024) }));
       return {
         chats: listed,
         ...(found.length > listed.length ? { more: found.length - listed.length } : {}),
         next: "Nothing was imported. Ask the user which of these chats belong in the listing, then call import again with their ids in chats. Each chat costs model calls.",
       };
     }
-    const picked = chats.map((want) => found.find((chat) => chat.sessionId === want || chat.chatHash === want) ?? want);
+    const picked = [...new Set(chats)].map((want) => found.find((chat) => chat.sessionId === want || chat.chatHash === want) ?? want);
     const unknown = picked.filter((chat) => typeof chat === "string");
     if (unknown.length > 0) throw new Error(`Not chats of this project: ${unknown.join(", ")}. Call import without chats to list them.`);
 
@@ -176,7 +176,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
       const elsewhere = (picked as Array<{ sessionId: string; chatHash: string }>).flatMap((chat) =>
         listEdges(db, { src: deterministicNodeId("chat", chat.chatHash, chat.chatHash), type: "BUILT_IN" })
           .filter((edge) => edge.dst !== id)
-          .map((edge) => `${chat.sessionId} (in ${edge.dst})`),
+          .map((edge) => `${chat.chatHash} (in ${edge.dst})`),
       );
       if (elsewhere.length > 0) throw new Error(`Already imported into another listing: ${elsewhere.join(", ")}. For now a chat can go into one listing only. Nothing was imported.`);
       const results: Array<Record<string, unknown>> = [];
@@ -186,12 +186,12 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
         const leaks = scanForLeaks(redacted.turns);
         if (leaks.length > 0) {
           // Only what was found and where, never the text itself.
-          results.push({ chat: chat.sessionId, refused: `The leak scanner still finds ${leaks.length} possible secret(s) after redaction: ${leaks.slice(0, 5).join("; ")}. Add rules to data/redactions.json and import it again.` });
+          results.push({ chat: chat.chatHash, refused: `The leak scanner still finds ${leaks.length} possible secret(s) after redaction: ${leaks.slice(0, 5).join("; ")}. Add rules to data/redactions.json and import it again.` });
           continue;
         }
         const imported = await importChatToDb(db, redacted, { featureId: id, ...(title?.trim() ? { featureTitle: title.trim() } : {}), modelCall, fetchFn: deps.fetchFn });
         results.push({
-          chat: chat.sessionId,
+          chat: chat.chatHash,
           nodes: imported.nodes.length,
           ...(imported.nodes.length === 0 ? { note: "The model found no decisions, dead ends or fixes in this chat." } : {}),
           modelTokens: imported.usage.inputTokens + imported.usage.outputTokens,
@@ -364,7 +364,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
   /** Creates <label>.<seller> as a project, with the seller as its first member. Refuses a name that's already a listing. */
   async function projectCreate(input: { label: string; members?: string[] } & Extras) {
     const { name } = seller();
-    const project = `${listingLabel(input.label)}.${name}`;
+    const project = `${listingLabel(input.label, "project")}.${name}`;
     const extras = checkExtras(input);
     const list = [...new Set([name, ...memberNames(input.members)])];
     if (await members(project)) throw new Error(`${project} is already a project. Change its members with project_members.`);
@@ -409,16 +409,10 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
     }
   }
 
-  async function getJson<T>(url: string): Promise<T> {
-    const response = await deps.fetchFn(url, { signal: AbortSignal.timeout(30_000) });
-    if (!response.ok) throw new Error(`${url} answered HTTP ${response.status}.`);
-    return (await response.json()) as T;
-  }
-
   /** The seller's published listings (BMC-61), each with the products it sells at their ENS prices. */
   async function myListings() {
     const { name } = seller();
-    const { listings } = await getJson<{ listings: Array<Record<string, unknown>> }>(`${await buyer.api()}/api/listings?seller=${encodeURIComponent(name)}`);
+    const { listings } = await buyer.getJson<{ listings: Array<Record<string, unknown>> }>(`${await buyer.api()}/api/listings?seller=${encodeURIComponent(name)}`);
     return {
       seller: name,
       listings: await Promise.all(
@@ -438,7 +432,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
   async function sales(label?: string) {
     const { name } = seller();
     const params = new URLSearchParams({ seller: name, ...(label ? { listing: `${listingLabel(label)}.${name}` } : {}) });
-    const body = await getJson<{ sales: Array<Record<string, unknown>> }>(`${await buyer.api()}/api/sales?${params}`);
+    const body = await buyer.getJson<{ sales: Array<Record<string, unknown>> }>(`${await buyer.api()}/api/sales?${params}`);
     return {
       seller: name,
       count: body.sales.length,
@@ -446,5 +440,8 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
     };
   }
 
-  return { importChats, reviewList, reviewSet, publish, price, projectCreate, projectMembers, withdraw, myListings, sales };
+  /** What a seller tool signs and sends with: the seller's name, this device's key, our API and the project folder (BMC-67's Chats tools too). */
+  const credentials = async () => ({ ...seller(), apiUrl: await buyer.api(), repo });
+
+  return { credentials, importChats, reviewList, reviewSet, publish, price, projectCreate, projectMembers, withdraw, myListings, sales };
 }
