@@ -1,7 +1,7 @@
 import "server-only";
 import type { Sql } from "./db.ts";
 import { HttpError } from "./auth.ts";
-import { respond, type HandlerResult } from "./publish.ts";
+import { PUBLISH_LIMITS, respond, type HandlerResult } from "./publish.ts";
 import { readLedger } from "./ledger.ts";
 import { listSales } from "./sales.ts";
 import { getPreview, listListings, rankListings } from "./store.ts";
@@ -18,8 +18,8 @@ export function handleListings(sql: Sql, filters: { project?: string; owner?: st
   return respond("listings", async () => {
     const q = filters.q?.trim();
     if (q && q.length > MAX_QUERY_CHARS) throw new HttpError(400, `A search may be at most ${MAX_QUERY_CHARS} characters`);
-    // shortcut: a search sees the 500 best title matches before the owner and project filters; fine below that many listings.
-    const ranked = q ? await rankListings(sql, q, 500) : undefined;
+    // Every listing the store can hold, so the owner and project filters below never miss a match.
+    const ranked = q ? await rankListings(sql, q, PUBLISH_LIMITS.maxFeaturesTotal) : undefined;
     const listings = await listListings(sql, {
       ...(filters.project ? { project: filters.project.toLowerCase() } : {}),
       ...(filters.owner ? { owner: filters.owner.toLowerCase() } : {}),
