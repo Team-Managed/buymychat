@@ -256,7 +256,7 @@ export async function writeListingEnsRecords(accountInput: Address, input: Listi
     ["eth.buymychat.pack_price", input.packPrice],
     ["eth.buymychat.tags", input.tags.split(",").map((tag) => tag.trim()).filter(Boolean).join(",")],
     ["eth.buymychat.synthetic", String(input.synthetic)],
-    ["eth.buymychat.project", normalize(input.project)],
+    ["eth.buymychat.project", input.project ? normalize(input.project) : ""],
   ];
   const calls = values.map(([key, value]) => encodeFunctionData({ abi: resolverAbi, functionName: "setText", args: [dnsName, key, value] }));
   const { hash } = await writeAndWait(wallet, client, {
