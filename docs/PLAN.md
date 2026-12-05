@@ -116,7 +116,7 @@ Outside revenue is the hard part. Our first listing is "x402 on Hedera with Bloc
 
 ## Web app
 
-What judges see: a landing page (`/`), the market (`/market`), a page for every listing and agent name (`/l/<name>`, `/a/<name>`), a fork tree (`/l/<name>/lineage`), and buying from the browser. A local-only creator studio (`/studio`) covers picking sessions, reviewing redactions, approving and publishing. Everything is built from one shared UI kit. One Next.js app on Vercel serves these pages and the public API under `/api`, which the CLI, the buyer MCP, the broker and other teams' agents all call. Deployed pages read titles through the shared free functions, never node bodies. The route map and data sources are in the Linear Agent context doc, sections 7.4 and 7.12.
+What judges see: a landing page (`/`), the market (`/market`), a page for every listing and agent name (`/l/<name>`, `/a/<name>`), a fork tree (`/l/<name>/lineage`), and buying from the browser. A local-only Sell page at /sell prepares creator-owned sessions, reviews redactions, requests approved AI extraction, and saves drafts in this browser. It does not publish or initiate payments. Everything is built from one shared UI kit. One Next.js app on Vercel serves these pages and the public API under `/api`, which the CLI, the buyer MCP, the broker and other teams' agents all call. Deployed pages read titles through the shared free functions, never node bodies. The route map and data sources are in the Linear Agent context doc, sections 7.4 and 7.12.
 
 ## ETHGlobal rules we build around
 

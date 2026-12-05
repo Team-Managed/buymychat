@@ -75,3 +75,7 @@ Run every build session for this project from inside this folder. Claude Code st
 ## Status
 
 Work is tracked in Linear, in the BuyMyChat workspace (team `BMC`). Live demo, HashScan ledger, HCS topics, ENS names and the demo video will be linked here before submission.
+
+## AI-assisted development
+
+Codex assisted with the BMC-43 browser wallet and purchase flow. It contributed to the `/buy` dashboard and browser wallet helpers (`apps/web/app/buy/`, `apps/web/lib/browser-wallet.ts`), MetaMask-gated purchase actions (`apps/web/components/BrowserPurchaseActions.tsx`), browser device and pocket helpers (`packages/wallet/src/`), and the `/sell` approval and access handling (`apps/web/app/sell/`). Codex also assisted with the BMC-43 listing purchase route (`apps/web/app/l/[name]/`).
