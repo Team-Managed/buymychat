@@ -283,3 +283,7 @@
 .markDropped { border-color: var(--border-strong); background: color-mix(in srgb, var(--foreground) 6%, transparent); color: var(--muted); }
 .markManual { border-color: color-mix(in srgb, var(--warning) 60%, transparent); background: color-mix(in srgb, var(--warning) 14%, transparent); }
 .markRestored { border-style: dashed; border-color: var(--mint); background: color-mix(in srgb, var(--mint) 12%, transparent); }
+.extractBar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding: 18px 22px; border: 1px solid color-mix(in srgb, var(--mint) 45%, transparent); border-radius: var(--radius-md); background: color-mix(in srgb, var(--mint) 7%, var(--surface)); }
+.extractBar > div { display: grid; gap: 4px; }
+.extractBar b { font-size: 16px; font-weight: 600; }
+.extractBar small { color: var(--muted); font-size: 13px; }

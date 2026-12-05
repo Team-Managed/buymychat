@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { createBrowserModelCaller, redactChat } from "@buymychat/vault/core";
+import { createBrowserModelCaller, extractChat, redactChat, scanForLeaks, type NodeStatus, type NodeType } from "@buymychat/vault/core";
 import { privateKeyToAccount } from "viem/accounts";
 import type { BrowserDevice } from "@buymychat/wallet/browser";
 import { PartnerLogo } from "@/components/PartnerLogo";
@@ -17,7 +17,7 @@ import {
   type ReviewNode,
 } from "@/lib/sell-drafts";
 import ImportStep, { formatTokens, type ImportTarget, type ReadChat } from "./import-step";
-import RedactionReview from "./redaction-review";
+import RedactionReview, { finalTurns } from "./redaction-review";
 import styles from "./sell.module.css";
 
 export type Notice = { kind: "info" | "success" | "error"; text: string };
@@ -25,7 +25,7 @@ export type Notice = { kind: "info" | "success" | "error"; text: string };
 export function errorText(error: unknown, fallback = "Something went wrong."): string {
   const message = error instanceof Error ? error.message : fallback;
   // The model routes answer 503 at the daily token cap and 422 for input they won't take (Agent context §7.11).
-  if (/\b503\b|daily limit|daily cap/i.test(message)) return "Today's model limit is reached. Try again tomorrow.";
+  if (/HTTP (?:503|429)\b|daily limit|daily cap/i.test(message)) return "Today's model limit is reached. Try again tomorrow.";
   if (/\b422\b/.test(message)) return `The model route refused this input: ${message}`;
   return message;
 }
@@ -34,6 +34,25 @@ export function errorText(error: unknown, fallback = "Something went wrong."): s
 export function rootNode(label: string, title: string, synthetic: boolean): ReviewNode {
   // Node type `feature` on main today; BMC-79 renames it `listing`. The page never calls it a feature.
   return { id: label, type: "feature", title, body: "", status: "approved", synthetic, data: {}, createdAt: new Date().toISOString() };
+}
+
+type NodeInput = { id: string; type: NodeType; title: string; body?: string; status?: NodeStatus; synthetic?: boolean; data?: Record<string, unknown>; createdAt?: string };
+
+function reviewNode(node: NodeInput): ReviewNode {
+  return {
+    id: node.id,
+    type: node.type,
+    title: node.title,
+    body: node.body ?? "",
+    status: node.status === "approved" || node.status === "rejected" ? node.status : "proposed",
+    synthetic: node.synthetic === true,
+    data: node.data ?? {},
+    createdAt: node.createdAt ?? new Date().toISOString(),
+  };
+}
+
+function uniqueBy<T>(items: T[], key: (item: T) => string): T[] {
+  return [...new Map(items.map((item) => [key(item), item])).values()];
 }
 
 export default function SellWorkbench({ seller, device }: { seller: string; device: BrowserDevice }) {
@@ -126,6 +145,38 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
     }
   }
 
+  /** Extracts nodes from the listing's new chats, one signed model call per chunk, and adds them to the draft. */
+  async function extractNodes(listing: ListingDraft) {
+    const pending = chats.filter((chat) => chat.listing === listing.label && !chat.extracted);
+    setBusy("extract");
+    let draft = listing;
+    try {
+      for (const [index, chat] of pending.entries()) {
+        const turns = finalTurns(chat);
+        const leaks = scanForLeaks(turns);
+        if (leaks.length) throw new Error(`“${chat.title}” still has ${leaks.length} possible leak(s): ${leaks.slice(0, 2).join("; ")}. Remove them in step 2 first.`);
+        setNotice({ kind: "info", text: `Finding decisions, dead ends and fixes in chat ${index + 1} of ${pending.length}…` });
+        const result = await extractChat({ meta: chat.redaction.meta, turns }, { modelCall: modelCall(), featureId: listing.label });
+        const chatNode = reviewNode(result.chatNode);
+        draft = {
+          ...draft,
+          updatedAt: new Date().toISOString(),
+          nodes: uniqueBy([...draft.nodes, chatNode, ...result.nodes.map(reviewNode)], (node) => node.id),
+          edges: uniqueBy([...draft.edges, ...result.edges, { src: draft.rootId, dst: chatNode.id, type: "BUILT_IN" as const }], (e) => `${e.src}|${e.dst}|${e.type}`),
+          provenance: [...draft.provenance.filter((row) => row.chatHash !== chat.chatHash), ...result.provenance],
+        };
+        // Saved per chat, so a failure on the third chat keeps the first two.
+        await persist([draft], [{ ...chat, extracted: true }]);
+      }
+      setNotice({ kind: "success", text: `Found ${draft.nodes.length - 1} nodes. Review them below; nothing is published until you say so.` });
+      document.getElementById("sell-review")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch (error) {
+      setNotice({ kind: "error", text: errorText(error, "Extraction failed.") });
+    } finally {
+      setBusy("");
+    }
+  }
+
   function editRedaction(chatHash: string, edits: RedactionEdits) {
     const chat = chats.find((c) => c.chatHash === chatHash);
     if (chat) void persist([], [{ ...chat, edits }]);
@@ -188,6 +239,18 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
       ) : null}
 
       {activeChats.length ? <RedactionReview key={activeLabel} chats={activeChats} onEdit={editRedaction} /> : null}
+
+      {active && activeChats.some((chat) => !chat.extracted) ? (
+        <div className={styles.extractBar}>
+          <div>
+            <b>Ready to find what these chats figured out?</b>
+            <small>Only the right-hand text goes to our model, signed by this browser. The result stays a draft here.</small>
+          </div>
+          <button type="button" className={styles.primaryButton} disabled={Boolean(busy)} onClick={() => void extractNodes(active)}>
+            {busy === "extract" ? "Extracting…" : `Extract nodes from ${activeChats.filter((chat) => !chat.extracted).length} ${activeChats.filter((chat) => !chat.extracted).length === 1 ? "chat" : "chats"}`} <span>→</span>
+          </button>
+        </div>
+      ) : null}
 
       {notice ? (
         <div className={`${styles.notice} ${styles[notice.kind]}`} role={notice.kind === "error" ? "alert" : "status"}>
