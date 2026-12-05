@@ -22,7 +22,6 @@ type CliFlags = {
   brokerUrl?: string;
   kunalUrl?: string;
   tyraUrl?: string;
-  minalUrl?: string;
   mcpEndpoint?: string;
   delegations: Array<{ ens: string; account: Address }>;
   owners: Array<{ ens: string; account: Address }>;
@@ -101,11 +100,6 @@ function parseArgs(argv: string[]): CliFlags {
         flags.tyraUrl = next;
         i++;
         break;
-      case "--minal-url":
-        if (!next) throw new Error("--minal-url requires a URL.");
-        flags.minalUrl = next;
-        i++;
-        break;
       case "--mcp-endpoint":
         if (!next) throw new Error("--mcp-endpoint requires a URL.");
         flags.mcpEndpoint = next;
@@ -162,7 +156,6 @@ async function main(): Promise<void> {
     brokerUrl: flags.brokerUrl,
     kunalUrl: flags.kunalUrl,
     tyraUrl: flags.tyraUrl,
-    minalUrl: flags.minalUrl,
     mcpEndpoint: flags.mcpEndpoint,
     ...ownerOptionsFromFlags(flags.owners, flags.parentName),
     listings,

@@ -1927,10 +1927,6 @@ export type SeedTreePlanOptions = {
   tyraAgentContext?: string;
   tyraHederaAccountId?: string | null;
   tyraOwner?: Address;
-  minalUrl?: string;
-  minalAgentContext?: string;
-  minalHederaAccountId?: string | null;
-  minalOwner?: Address;
   reviewerUrl?: string;
   reviewerHederaAccountId?: string | null;
   reviewerOwner?: Address;
@@ -1939,7 +1935,7 @@ export type SeedTreePlanOptions = {
   listingOverrides?: PublishListingOverrides;
 };
 
-const SEEDED_LABELS = ["broker", "tyra", "kunal", "minal", "reviewer"] as const;
+const SEEDED_LABELS = ["broker", "tyra", "kunal", "reviewer"] as const;
 
 /** Turns `--owner <name>=<address>` pairs into the plan's `<label>Owner` options. Only our seeded names are allowed. */
 export function ownerOptionsFromFlags(
@@ -2077,7 +2073,6 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
   const brokerUrl = cleanText(options.brokerUrl) ?? `${app}/api/broker`;
   const kunalUrl = cleanText(options.kunalUrl) ?? `${app}/api/listings?owner=kunal.${parentName}`;
   const tyraUrl = cleanText(options.tyraUrl) ?? `${app}/api/listings?owner=tyra.${parentName}`;
-  const minalUrl = cleanText(options.minalUrl) ?? `${app}/api/listings?owner=minal.${parentName}`;
   const reviewerUrl =
     cleanText(options.reviewerUrl) ?? `${app}/api/listings?owner=reviewer.${parentName}`;
 
@@ -2094,10 +2089,6 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
     options.tyraHederaAccountId !== undefined
       ? cleanText(options.tyraHederaAccountId)
       : cleanText(process.env.TYRA_ACCOUNT_ID);
-  const minalHederaAccountId =
-    options.minalHederaAccountId !== undefined
-      ? cleanText(options.minalHederaAccountId)
-      : cleanText(process.env.MINAL_ACCOUNT_ID);
 
   const agents: SeedAgentSpec[] = [
     buildSeedAgentSpec({
@@ -2141,20 +2132,6 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
       createSubregistry: true,
       hederaAccountId: kunalHederaAccountId,
       owner: options.kunalOwner,
-      paymentChainId,
-    }),
-    buildSeedAgentSpec({
-      label: "minal",
-      parentName,
-      description:
-        "[SYNTHETIC] Demo knowledge agent seeded from synthetic hackathon fixtures",
-      url: minalUrl,
-      agentContext: cleanText(options.minalAgentContext),
-      synthetic: true,
-      dedicatedResolver: true,
-      createSubregistry: true,
-      hederaAccountId: minalHederaAccountId,
-      owner: options.minalOwner,
       paymentChainId,
     }),
     buildSeedAgentSpec({
