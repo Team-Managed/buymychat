@@ -103,7 +103,7 @@ export function listingLabel(label: string, what = "listing"): string {
 }
 
 /** The repo's package name, or its folder name: the project's own name is public, so redaction keeps it (as the CLI does). */
-function projectName(root: string): string {
+export function projectName(root: string): string {
   try {
     const name: unknown = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).name;
     if (typeof name === "string" && name) return name;

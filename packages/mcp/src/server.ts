@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { createBuyer, sepoliaEns } from "./buyer.ts";
+import { registerChatsTools } from "./chats-tools.ts";
 import { createSeller } from "./seller.ts";
 
 // The buyer MCP (BMC-23, Agent context §7.6): find, preview, ask and buy BuyMyChat listings from any MCP client.
@@ -230,5 +231,8 @@ server.registerTool(
   },
   ({ listing }) => reply(() => seller.sales(listing)),
 );
+
+// Chats (BMC-67): prepare a chat for sale, then approve and upload it once the user has said yes.
+registerChatsTools(server, { ...deps, seller }, reply);
 
 await server.connect(new StdioServerTransport());
