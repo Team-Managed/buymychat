@@ -1,8 +1,9 @@
 import "server-only";
 import { ensMembersCheck, getSql, handlePreview, liveProject, readRawRecords } from "@buymychat/agents";
 import { graphInput, type GraphInput } from "./graph-data";
-import { parseGithub, parseLinks, type GithubRef, type LinkCard } from "./links";
-import { askPriceFrom } from "@/lib/listing-ens";
+import { parseLinks, type LinkCard } from "./links";
+import { getRepoCard, parseGithub, type GithubRef, type RepoCard } from "@/lib/github";
+import { askPriceFrom, usdPrice } from "@/lib/listing-ens";
 
 // Everything /l/<name> shows, read live on the server (BMC-39): the store's free preview, called directly rather than
 // over HTTP (Agent context 7.12), and the listing's ENS records on Sepolia. Titles only, never a node body.
@@ -42,11 +43,8 @@ export type ChatsDatasheet = {
   sources?: Record<string, number>;
 };
 
-/** A GitHub repo card: the details come from api.github.com, or are null when that call fails (a plain link then). */
-export type RepoCard = GithubRef & {
-  scope: "Listing" | "Project";
-  details: { description: string | null; stars: number; language: string | null; pushedAt: string | null } | null;
-};
+/** The listing's or project's repo: its card from GitHub, or null when that read fails (a plain link then). */
+export type RepoLink = GithubRef & { scope: "Listing" | "Project"; card: RepoCard | null };
 
 type Preview = {
   feature: { listing: string; seller: string; project: string; title: string | null; synthetic: boolean; nodeCount: number };
@@ -77,19 +75,13 @@ export type ListingPage =
       graph: GraphInput;
       nodeCount: number;
       chats: ChatsDatasheet | null;
-      repos: RepoCard[];
+      repos: RepoLink[];
       links: LinkCard[];
       /** Null when ENS couldn't be read: the page says so, and nothing is for sale until it can. */
       ens: EnsRecords | null;
     };
 
 const isMember = ensMembersCheck();
-
-/** A positive USD price, or null: a missing or malformed price means that product isn't for sale (7.8). */
-function usd(raw: string | null | undefined): number | null {
-  const value = Number(raw?.trim());
-  return raw?.trim() && Number.isFinite(value) && value > 0 ? value : null;
-}
 
 export async function loadListing(nameParam: string): Promise<ListingPage> {
   const name = safeDecode(nameParam).trim().toLowerCase();
@@ -101,7 +93,8 @@ export async function loadListing(nameParam: string): Promise<ListingPage> {
 
   if (preview.status === 404) {
     // BMC-80: a withdrawn listing's preview answers 404 "withdrawn".
-    if (/withdrawn/i.test(String(preview.body.error))) return { state: "withdrawn", name };
+    // The message also names the listing, which may itself contain the word.
+    if (/withdrawn/i.test(String(preview.body.error).replaceAll(name, ""))) return { state: "withdrawn", name };
     const onEns = Boolean(ens && (ens.address || Object.values(ens.texts).some(Boolean)));
     return onEns ? { state: "unpublished", name } : { state: "missing" };
   }
@@ -135,46 +128,20 @@ export async function loadListing(nameParam: string): Promise<ListingPage> {
     project,
     // Synthetic shows if either ENS or the store says so: the label must never be hidden.
     synthetic: text("eth.buymychat.synthetic")?.toLowerCase() === "true" || feature.synthetic,
-    tags: (text("eth.buymychat.tags") ?? "").split(",").map((tag) => tag.trim()).filter(Boolean),
+    tags: [...new Set((text("eth.buymychat.tags") ?? "").split(",").map((tag) => tag.trim()).filter(Boolean))],
     prices: {
-      ask: usd(askPriceFrom(ens?.texts ?? {})),
-      pack: usd(text("eth.buymychat.pack_price")),
+      ask: usdPrice(askPriceFrom(ens?.texts ?? {})),
+      pack: usdPrice(text("eth.buymychat.pack_price")),
       // Chats is on sale only with a price and at least one approved chat (7.14).
-      chats: chatsDatasheet ? usd(text("eth.buymychat.chats_price")) : null,
+      chats: chatsDatasheet ? usdPrice(text("eth.buymychat.chats_price")) : null,
     },
     graph: graphInput({ nodes, edges }),
     nodeCount: feature.nodeCount,
     chats: chatsDatasheet,
-    repos: await Promise.all(repoRefs.map(({ scope, ref }) => readRepo(ref, scope))),
+    repos: await Promise.all(repoRefs.map(async ({ scope, ref }) => ({ ...ref, scope, card: await getRepoCard(`${ref.owner}/${ref.repo}`) }))),
     links,
     ens: ens ? { resolver: ens.resolver, texts: ens.texts } : null,
   };
-}
-
-/** A repo's card details from GitHub's API: a fixed host, cached for an hour (7.12). Any failure gives a plain link. */
-async function readRepo(ref: GithubRef, scope: RepoCard["scope"]): Promise<RepoCard> {
-  try {
-    const response = await fetch(`https://api.github.com/repos/${ref.owner}/${ref.repo}`, {
-      headers: { Accept: "application/vnd.github+json", "User-Agent": "buymychat" },
-      next: { revalidate: 3600 },
-      signal: AbortSignal.timeout(5_000),
-    });
-    if (!response.ok) return { ...ref, scope, details: null };
-    const body = (await response.json()) as Record<string, unknown>;
-    const textOrNull = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
-    return {
-      ...ref,
-      scope,
-      details: {
-        description: textOrNull(body.description),
-        stars: Number.isFinite(Number(body.stargazers_count)) ? Number(body.stargazers_count) : 0,
-        language: textOrNull(body.language),
-        pushedAt: textOrNull(body.pushed_at),
-      },
-    };
-  } catch {
-    return { ...ref, scope, details: null };
-  }
 }
 
 function safeDecode(value: string): string {

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseGithub, parseLinks } from "../app/l/[name]/links.ts";
+import { parseLinks } from "../app/l/[name]/links.ts";
+import { parseGithub } from "../lib/github.ts";
 
 test("parseGithub takes a GitHub repo URL or owner/repo, and nothing else", () => {
   const repo = { owner: "Team-Managed", repo: "buymychat", url: "https://github.com/Team-Managed/buymychat" };

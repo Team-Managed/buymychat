@@ -1,6 +1,6 @@
 import { PartnerLogo } from "@/components/PartnerLogo";
 import type { LinkCard } from "./links";
-import type { RepoCard } from "./listing-data";
+import type { RepoLink } from "./listing-data";
 import styles from "./listing-purchase.module.css";
 
 // The listing's and its project's GitHub repo and links as rich cards (Agent context 7.12, "Rich links and logos").
@@ -9,7 +9,7 @@ import styles from "./listing-purchase.module.css";
 const EXTERNAL = { target: "_blank", rel: "noopener noreferrer nofollow" } as const;
 const stars = new Intl.NumberFormat("en-US", { notation: "compact" });
 
-export default function ListingLinks({ repos, links }: { repos: RepoCard[]; links: LinkCard[] }) {
+export default function ListingLinks({ repos, links }: { repos: RepoLink[]; links: LinkCard[] }) {
   if (!repos.length && !links.length) return null;
   return (
     <div className={styles.links}>
@@ -20,12 +20,12 @@ export default function ListingLinks({ repos, links }: { repos: RepoCard[]; link
             <b>{repo.owner}/{repo.repo}</b>
             <small>{repo.scope} repo on GitHub</small>
           </span>
-          {repo.details?.description ? <span className={styles.repoDescription}>{repo.details.description}</span> : null}
-          {repo.details ? (
+          {repo.card?.description ? <span className={styles.repoDescription}>{repo.card.description}</span> : null}
+          {repo.card ? (
             <span className={styles.repoMeta}>
-              <span>★ {stars.format(repo.details.stars)}</span>
-              {repo.details.language ? <span>{repo.details.language}</span> : null}
-              {repo.details.pushedAt ? <span>Pushed {new Date(repo.details.pushedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</span> : null}
+              <span>★ {stars.format(repo.card.stars)}</span>
+              {repo.card.language ? <span>{repo.card.language}</span> : null}
+              {repo.card.pushedAt ? <span>Pushed {new Date(repo.card.pushedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</span> : null}
             </span>
           ) : null}
         </a>

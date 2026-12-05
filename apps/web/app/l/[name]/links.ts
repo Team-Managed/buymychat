@@ -1,19 +1,7 @@
-// Parsers for a listing's or project's com.github and eth.buymychat.links records (Agent context 7.8). Sellers write
-// these freely, so anything that doesn't match the contract is skipped rather than shown.
+// The parser for a listing's or project's eth.buymychat.links record (Agent context 7.8; com.github is in lib/github.ts).
+// Sellers write it freely, so anything that doesn't match the contract is skipped rather than shown.
 
-export type GithubRef = { owner: string; repo: string; url: string };
 export type LinkCard = { label: string; url: string; host: string };
-
-const GITHUB = /^(?:https:\/\/(?:www\.)?github\.com\/)?([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/;
-
-/** `https://github.com/<owner>/<repo>` or `owner/repo`, or null. */
-export function parseGithub(raw: string | null | undefined): GithubRef | null {
-  const match = GITHUB.exec(raw?.trim() ?? "");
-  if (!match) return null;
-  const [, owner, repo] = match as unknown as [string, string, string];
-  if (repo === "." || repo === "..") return null;
-  return { owner, repo, url: `https://github.com/${owner}/${repo}` };
-}
 
 /** Up to 5 `{ label, url }` links: labels of 1 to 40 characters, https only, at most 1 KB in all. */
 export function parseLinks(raw: string | null | undefined): LinkCard[] {

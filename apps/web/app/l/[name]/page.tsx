@@ -19,8 +19,12 @@ import { groupByType } from "./graph-data";
 export const revalidate = 30;
 
 // The coding agent each chat came from (the datasheet's sources, Agent context 7.14), named and with its logo.
-const SOURCE_NAMES: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", antigravity: "Antigravity", "local-agent": "Antigravity" };
-const SOURCE_LOGOS: Record<string, PartnerName> = { "claude-code": "claude", codex: "codex", antigravity: "antigravity", "local-agent": "antigravity" };
+const SOURCES: Record<string, [string, PartnerName]> = {
+  "claude-code": ["Claude Code", "claude"],
+  codex: ["Codex", "codex"],
+  antigravity: ["Antigravity", "antigravity"],
+  "local-agent": ["Antigravity", "antigravity"],
+};
 
 function maxSpendUsdFromEnvironment() {
   const value = Number(process.env.BUYMYCHAT_MAX_SPEND ?? "0.50");
@@ -47,7 +51,7 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
             {synthetic ? <SyntheticBadge /> : null}
           </div>
           <p className={`${styles.name} ${styles.withLogo}`}><PartnerLogo name="ens" /><EnsName name={listing.name} /></p>
-          <p className={styles.summary}>{listing.description || `${listing.nodeCount} approved nodes. The preview below shows titles and links only; Ask, Pack and Chats are paid over x402.`}</p>
+          <p className={styles.summary}>{listing.description && listing.description !== title ? listing.description : `${listing.nodeCount} approved nodes. The graph below shows their titles and links for free; Ask, Pack and Chats are paid over x402.`}</p>
           <div className={styles.recordSummary}>
             <span className={styles.nameTile}><small>Seller</small><b><EnsName name={seller} href={`/listings?seller=${encodeURIComponent(seller)}`} /></b></span>
             <span className={styles.nameTile}>
@@ -90,13 +94,17 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
             <p className={styles.previewNote}>The redacted full chats behind this listing, as one JSONL file under the {listing.chats.licence} licence. You see the numbers before you pay.</p>
             {listing.chats.sources ? (
               <ul className={styles.sources} aria-label="Chats by coding agent">
-                {Object.entries(listing.chats.sources).map(([source, count]) => (
-                  <li key={source} className={styles.withLogo}>
-                    {SOURCE_LOGOS[source] ? <PartnerLogo name={SOURCE_LOGOS[source]} decorative /> : null}
-                    <span>{SOURCE_NAMES[source] ?? source}</span>
-                    <small>{count} {count === 1 ? "chat" : "chats"}</small>
-                  </li>
-                ))}
+                {Object.entries(listing.chats.sources).map(([source, count]) => {
+                  // Sellers name the source, so only our own keys count, never inherited ones such as "constructor".
+                  const known = Object.hasOwn(SOURCES, source) ? SOURCES[source] : undefined;
+                  return (
+                    <li key={source} className={styles.withLogo}>
+                      {known ? <PartnerLogo name={known[1]} decorative /> : null}
+                      <span>{known?.[0] ?? source}</span>
+                      <small>{count} {count === 1 ? "chat" : "chats"}</small>
+                    </li>
+                  );
+                })}
               </ul>
             ) : null}
             <div className={styles.recordSummary}>
