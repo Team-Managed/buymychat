@@ -2,6 +2,7 @@ import { sha256, toBytes } from "viem";
 import { postToApi } from "./api-client.ts";
 import { signPublishChat, type TypedDataSigner } from "./sign.ts";
 import { redactChatCore, scanForLeaks, type ContextualPiiOptions, type RedactOptions } from "./redact-core.ts";
+import { claudeCodeSource } from "./sources-core.ts";
 import type { ParsedChat, RedactionSpan, Turn } from "./types.ts";
 
 export function sha256Bytes(bytes: Uint8Array): string {
@@ -19,10 +20,9 @@ export function sha256Text(text: string): string {
 // Output is kept only from tools that work on the seller's own machine: terminal, files, todos, and the
 // user's own answers. Everything else is dropped: web, browser, connectors, subagent reports (they summarize
 // web pages), artifact reads, skills, chat listings, and any tool we don't know.
+// Each source adapter carries its own list (sources-core.ts); Antigravity's moves there next.
 const LOCAL_TOOLS = new Set([
-  // Claude Code
-  "Bash", "BashOutput", "Read", "Edit", "MultiEdit", "Write", "NotebookEdit", "NotebookRead",
-  "Glob", "Grep", "LS", "TodoWrite", "AskUserQuestion",
+  ...claudeCodeSource.localTools,
   // Antigravity (local-agent)
   "run_command", "command_status", "read_file", "view_file", "view_file_outline", "write_to_file",
   "replace_file_content", "multi_replace_file_content", "list_dir", "find_by_name", "grep_search",

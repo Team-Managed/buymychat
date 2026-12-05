@@ -5,6 +5,7 @@ export * from "./parse-core.ts";
 export * from "./redact-core.ts";
 export * from "./extract-core.ts";
 export * from "./chats-core.ts";
+export * from "./sources-core.ts";
 export * from "./api-client.ts";
 export * from "./sign.ts";
 export * from "./model-browser.ts";
