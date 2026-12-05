@@ -14,7 +14,7 @@ Two references cover half each. Kernal by Andes turns conversations into a revie
 
 ## What we sell
 
-BuyMyChat is an open market. Any seller can sell chats from work they own, as listings under their own ENS name. A **listing** is the unit for sale, and its scope is the seller's choice: one feature, one fix or a whole small project. Its label is its id from the first import, and once published its ENS name is `<label>.<seller>`.
+BuyMyChat is an open market. Any seller can sell chats from work they own, as listings under their own seller name. Every seller name sits under `buymychat.eth`, for example `kunal.buymychat.eth`. A **listing** is the unit for sale, and its scope is the seller's choice: one feature, one fix or a whole small project. Its label is its id from the first import, and once published its ENS name is `<label>.<seller>`.
 
 A seller imports chats into a listing, and import extracts its nodes: decisions, dead ends, fixes and more. Each node belongs to exactly one listing and quotes the chat messages it came from. One chat can feed several listings. A listing may also name a **project**, one codebase's group of listings, for example `buymychat.kunal.buymychat.eth`. A project is optional. It's an ENS name with one or more owners and a list of members in `eth.buymychat.members`, and only members can publish into it. Owners are no exception: they add themselves. Publish refuses a project that doesn't exist on ENS or doesn't list the seller. Being an owner or a member pays nothing by itself: each listing pays its own seller.
 
@@ -43,7 +43,7 @@ A purchase belongs to the buyer's wallet, not the device. Any device of that wal
 
 The broker is the agent we submit for Hedera's Most Profitable Agent prize. Its on-chain input is the Asks it buys. Paying for inference on Hedera is unverified, so inference stays an off-chain cost line in the ledger.
 
-Selling is hosted, so each listing's payout account comes from its ENS records, and every sale pays the listing's seller in full. Forks and royalty splits were dropped on Dec 5: forking is voluntary and can't be detected, so royalties would only reach sellers whose buyers choose to share (BMC-30).
+Every sale pays the listing's seller in full, to the address their seller name resolves to. That ETH address is set to the seller's wallet at onboarding and locked. (Today paid routes still read the listing's `eth.buymychat.hedera_account`; BMC-60 removes it.) Forks and royalty splits were dropped on Dec 5: forking is voluntary and can't be detected, so royalties would only reach sellers whose buyers choose to share (BMC-30).
 
 ## The graph
 
@@ -68,14 +68,14 @@ That SQLite graph is the seller's working copy. Publish (`vault publish <feature
 | Seller's device | Chats, the working graph (`data/graph.sqlite` on a laptop, IndexedDB in a browser), redaction rules and keep list, the device key | The vault on the laptop (CLI, MCP), or the web app inside the seller's browser |
 | Cloud store (Neon) | Published listings: approved nodes, edges between approved nodes, their redacted quotes, approved chats | Only `POST /api/publish`, signed by the wallet that controls the seller's name or a device it connected. That wallet is the name's ETH address record |
 | Our API (Vercel) | No request text is stored from model calls, only token counts per seller. Redaction and extraction pass rule-redacted text to the model and return the result | Server only. The OpenAI key and the database URL live in Vercel env |
-| ENS (Sepolia) | Listings, prices, payout account, API URL, project members | The seller; a project's owners |
+| ENS (Sepolia) | Seller names and their locked ETH addresses, listings, prices, API URL, project members | Our registrar sets a name's address once; then the seller, and a project's owners |
 | HCS | Earn and spend ledger | The broker |
 
 ### How it runs
 
 One Next.js app on Vercel serves the pages and the public API under `/api`: publish, model calls, listing routes and the broker. The CLI, the MCP, other teams' agents and the browser all call that API. Only our server touches the database and holds the keys (OpenAI, broker). The product makes no Anthropic API calls.
 
-A user can onboard, sell (Chats included) and buy end to end from any one client: the web app, the CLI or the MCP (decided Dec 5, being built for Sunday in BMC-43 and BMC-57 to BMC-67). Buyers and sellers onboard the same way: connect MetaMask, get a name (their own Sepolia ENS name, or a free `<label>.buymychat.eth` that our server registers, BMC-59), connect this device, then top up its pocket. Every client is a device with its own key and pocket, and a browser is a device too. MetaMask is needed only to connect a device, top it up or set its budget, sweep it, claim a name and write ENS records. Agents that pay x402 directly never onboard, so they buy without a name. The step-by-step table per client is in the Agent context doc, section 7.16.
+A user can onboard, sell (Chats included) and buy end to end from any one client: the web app, the CLI or the MCP (decided Dec 5, being built for Sunday in BMC-43 and BMC-57 to BMC-67). Buyers and sellers onboard the same way: connect MetaMask, claim their own `<label>.buymychat.eth`, which our server registers (BMC-59), connect this device, then top up its pocket. The name's ETH address is set to their wallet and locked. Every client is a device with its own key and pocket, and a browser is a device too. MetaMask is needed only to connect a device, top it up or set its budget, sweep it, claim a name and write ENS records. Agents that pay x402 directly never onboard, so they buy without a name. The step-by-step table per client is in the Agent context doc, section 7.16.
 
 ### Redaction
 
@@ -91,9 +91,9 @@ A user can onboard, sell (Chats included) and buy end to end from any one client
 ```
 buymychat.eth                          parent, Sepolia (mainnet if available)
 ├── broker.buymychat.eth               broker agent · ERC-8004 / HCS-14 identity · MCP endpoint
-├── kunal.buymychat.eth                seller · payout account (ENSIP-31) · accounts (ENSIP-28)
+├── kunal.buymychat.eth                seller · ETH address (locked) receives every sale · accounts (ENSIP-28)
 │   ├── buymychat.kunal.buymychat.eth  project · eth.buymychat.members lists the sellers who may publish into it
-│   ├── <label>.kunal.buymychat.eth    listing · summary, ask_price, pack_price, chats_price, payout account, /ask URL, tags (ENSIP-26)
+│   ├── <label>.kunal.buymychat.eth    listing · summary, ask_price, pack_price, chats_price, /ask URL, tags (ENSIP-26)
 │   └── x402-hedera.kunal.buymychat.eth
 └── tyra.buymychat.eth                 seller · Tyra's seller name
 ```
@@ -117,7 +117,7 @@ Outside revenue is the hard part. Our first listing is "x402 on Hedera with Bloc
 
 ## Web app
 
-The web app has three pages (decided Dec 5). The landing page is `/`. Listings (`/listings`) is where buyers search every listing, filter by seller or project, and ask the broker across all of them; each listing has its own page (`/l/<name>`) with its ENS records, its graph and a button for each product it sells (Ask, Pack and Chats). Sell (`/sell`) is where a seller imports chats, reviews and publishes them, sees their listings and sales, and can withdraw a listing or one chat (BMC-80). Onboarding (connect MetaMask, get a name, connect this browser, top up its pocket) is the Wallet panel, which opens when it's needed (`/sell` opens it too), not a page. These are being built (BMC-22, BMC-39, BMC-43, BMC-63). Import runs in the seller's browser: files are read and rule-redacted there, and only redacted text reaches our model routes. The chat id comes from inside the file, and a file with no session id is refused. Everything is built from one shared UI kit. One Next.js app on Vercel serves these pages and the public API under `/api`, which the CLI, the MCP, the broker and other teams' agents all call. Deployed pages read titles through the shared free functions, never node bodies. The route map and data sources are in the Linear Agent context doc, sections 7.4, 7.12 and 7.16.
+The web app has three pages (decided Dec 5). The landing page is `/`. Listings (`/listings`) is where buyers search every listing, filter by seller or project, and ask the broker across all of them; each listing has its own page (`/l/<name>`) with its ENS records, its graph and a button for each product it sells (Ask, Pack and Chats). Sell (`/sell`) is where a seller imports chats, reviews and publishes them, sees their listings and sales, and can withdraw a listing or one chat (BMC-80). Onboarding (connect MetaMask, claim a name, connect this browser, top up its pocket) is the Wallet panel, which opens when it's needed (`/sell` opens it too), not a page. These are being built (BMC-22, BMC-39, BMC-43, BMC-63). Import runs in the seller's browser: files are read and rule-redacted there, and only redacted text reaches our model routes. The chat id comes from inside the file, and a file with no session id is refused. Everything is built from one shared UI kit. One Next.js app on Vercel serves these pages and the public API under `/api`, which the CLI, the MCP, the broker and other teams' agents all call. Deployed pages read titles through the shared free functions, never node bodies. The route map and data sources are in the Linear Agent context doc, sections 7.4, 7.12 and 7.16.
 
 ## ETHGlobal rules we build around
 
@@ -142,7 +142,7 @@ The web app has three pages (decided Dec 5). The landing page is `/`. Listings (
 | Chats contain secrets | Scanner plus human review. Nothing is published automatically, and a seller can withdraw a listing or one chat from any client (BMC-80) |
 | Web import sends raw chats to our server | It doesn't. The browser reads the files and applies the redaction rules, and only rule-redacted text goes to `/api/model/*`. Drafts stay in the browser until the seller approves them, and a test will keep Node-only code out of the browser bundle (BMC-58) |
 | A browser's device key is stolen through the page | The key never leaves the browser, pockets stay small, and the wallet can disconnect the device and sweep its pocket from the Wallet panel (BMC-43) |
-| A seller's name changes hands, so its new holder would be paid for the old seller's work | Paid routes pause the listing when the name's ETH address no longer matches the wallet that published it (BMC-80) |
+| A seller's name changes hands, so its new holder would be paid for the old seller's work | A name's ETH address is locked, free names don't expire, and labels are never re-issued |
 | Node bodies leak from the cloud copy | Bodies come only from paid handlers after x402 verification. The store module is server-only, the database URL lives only in Vercel env, and a test checks every free route |
 | Our hosted model calls get abused | Only signed requests from sellers with ENS rights, a daily token cap per seller, and the server holds the prompts, so the routes can't be used as a general OpenAI proxy |
 | Selling chats for training may conflict with model providers' terms, because they contain model outputs | Accepted on Dec 5 (BMC-50). The datasheet names the agent that produced each chat, and the licence makes the buyer responsible for those terms |

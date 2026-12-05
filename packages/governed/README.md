@@ -4,7 +4,7 @@ A seller's ENS name holds their identity and their listing records. Its ETH addr
 
 Here, a [Bloxchain](https://bloxchain.app/) governed account (ParticleCS) holds every record of `governed.buymychat.eth` on Sepolia. A device has one narrow role: it may update text records such as the price, and nothing else. When it tries to change the ETH address record, the account rejects it on-chain.
 
-This demo does not protect payouts. A listing is paid to its `eth.buymychat.hedera_account` text record, and the guard allows every `setText`, so the device could change where payouts go.
+This demo does not protect payouts. A listing is paid to its `eth.buymychat.hedera_account` text record, and the guard allows every `setText`, so the device could change where payouts go. Once BMC-60 makes paid routes pay the seller name's ETH address instead, this guard protects payouts too.
 
 `governed.buymychat.eth` is a demo name. Its `eth.buymychat.synthetic` record is `true`.
 
