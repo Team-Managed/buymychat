@@ -1,7 +1,7 @@
 import { getSql, handleProject } from "@buymychat/agents";
-import { reply } from "@/lib/api";
+import { isCurrentMember, reply } from "@/lib/api";
 
-// Free: everything published for one project, by every seller who built it.
+// Free: everything published for one project, by its current members (Agent context 6).
 export async function GET(_request: Request, context: { params: Promise<{ project: string }> }): Promise<Response> {
-  return reply(await handleProject(getSql(), (await context.params).project), { cache: true });
+  return reply(await handleProject(getSql(), (await context.params).project, isCurrentMember), { cache: true });
 }

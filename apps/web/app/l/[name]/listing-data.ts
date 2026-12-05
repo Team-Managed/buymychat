@@ -1,5 +1,6 @@
 import "server-only";
-import { ensMembersCheck, getSql, handlePreview, liveProject, readRawRecords } from "@buymychat/agents";
+import { getSql, handlePreview, liveProject, readRawRecords } from "@buymychat/agents";
+import { isCurrentMember } from "@/lib/api";
 import { graphInput, type GraphInput } from "./graph-data";
 import { parseLinks, type LinkCard } from "./links";
 import { getRepoCard, parseGithub, type GithubRef, type RepoCard } from "@/lib/github";
@@ -81,8 +82,6 @@ export type ListingPage =
       ens: EnsRecords | null;
     };
 
-const isMember = ensMembersCheck();
-
 export async function loadListing(nameParam: string): Promise<ListingPage> {
   const name = safeDecode(nameParam).trim().toLowerCase();
   const [preview, ens] = await Promise.all([
@@ -104,7 +103,7 @@ export async function loadListing(nameParam: string): Promise<ListingPage> {
   const seller = feature.seller;
   const [sellerRecords, project, projectRecords] = await Promise.all([
     readRawRecords(seller, []).catch(() => null),
-    liveProject(feature.project, seller, isMember),
+    liveProject(feature.project, seller, isCurrentMember),
     feature.project ? readRawRecords(feature.project, LINK_KEYS).catch(() => null) : null,
   ]);
   const text = (key: (typeof RECORD_KEYS)[number]) => ens?.texts[key]?.trim() || null;
