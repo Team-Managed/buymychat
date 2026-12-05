@@ -1,5 +1,5 @@
 import "server-only";
-import { CHATS_LICENCE, CHATS_LICENCE_TEXT, callOpenAiJson, type OpenAiClientOptions } from "@buymychat/vault";
+import { CHATS_LICENCE, CHATS_LICENCE_TEXT, callOpenAiJson, withSkillHeader, type OpenAiClientOptions } from "@buymychat/vault";
 import type { Sql } from "./db.ts";
 import { HttpError } from "./auth.ts";
 import { getChatsRecords, getNodes, getPreview, searchNodes } from "./store.ts";
@@ -138,7 +138,8 @@ export async function packListing(
     nodes: nodes.map(({ quotes: _quotes, ...node }) => node),
     edges: preview.edges,
     excerpts,
-    markdown: `${lines.join("\n").trimEnd()}\n`,
+    // The skill header and the third-party notice (BMC-77) wrap the body; the body itself is unchanged.
+    markdown: withSkillHeader(`${lines.join("\n").trimEnd()}\n`, { listing, title: feature.title, synthetic: options.synthetic }),
     synthetic: options.synthetic,
   };
 }
