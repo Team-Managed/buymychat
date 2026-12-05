@@ -6,10 +6,12 @@ import "./home.css";
 import "./home-palette.css";
 import "./home-features.css";
 import "./how-it-works.css";
+import "./faq-footer.css";
 
 export const revalidate = 45;
 
 export default function HomePage() {
+  const brokerAccountId: string | null = null;
   return (
     <main className="home-page">
       <header className="home-nav wrap">
@@ -62,6 +64,76 @@ export default function HomePage() {
       </section>
 
 
+      <section className="faq-section" id="faqs">
+        <div className="wrap faq-layout">
+          <div>
+            <p className="eyebrow">FAQs</p>
+            <h2>Questions,<br /><em>answered.</em></h2>
+          </div>
+          <div className="faq-list">
+            <details open>
+              <summary>What leaves my machine?</summary>
+              <p>Your original transcripts stay local. Only sessions you choose, redact, review, and approve are published to the cloud store, so their listings remain available when your machine is offline.</p>
+            </details>
+            <details>
+              <summary>Can anyone read a session I publish?</summary>
+              <p>A buyer who purchases a session gets access to it. Their agent can later refer to that purchased session through CLI or MCP. Review the redactions and approve the session before it is published.</p>
+            </details>
+            <details>
+              <summary>How do device payments work?</summary>
+              <p>Connect a CLI or MCP device to your ENS identity and approve its spending pocket once. The device pays for purchases from that pocket, and you can remove the device and recover its remaining funds.</p>
+            </details>
+            <details>
+              <summary>How are listings priced?</summary>
+              <p>Creators set their listing prices. Purchases use x402 payments on Hedera; forked knowledge packs can also pay royalties to upstream creators.</p>
+            </details>
+            <details>
+              <summary>Which chains are involved?</summary>
+              <p>ENS on Sepolia provides identity and listing discovery. Hedera testnet handles payments and the transaction ledger; ParticleCS governs creator name records.</p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <footer className="home-footer">
+        <div className="footer-stage">
+          <HeroPixelBridge side="left" />
+          <div className="footer-center">
+            <div className="footer-top">
+              <div className="footer-brand-col">
+                <a className="home-brand" href="/">
+                  <img src="/brand/app-icon.svg" alt="" />
+                  <span>buymychat<span className="home-brand-dot">.</span></span>
+                </a>
+                <p>Turn expired coding-agent sessions into verifiable, forkable knowledge packs with upstream royalties.</p>
+              </div>
+              <div className="footer-col">
+                <span className="footer-col-title">Product</span>
+                <a href="#features">Features</a>
+                <a href="#how-it-works">How it works</a>
+                <a href="/studio/graph">Studio Graph</a>
+                <a href="/market">Cloud store</a>
+              </div>
+              <div className="footer-col">
+                <span className="footer-col-title">Ecosystem</span>
+                <a href="https://github.com/Team-Managed/buymychat" target="_blank" rel="noreferrer">GitHub ↗</a>
+                <a href="https://ethglobal.com/events/agenticmarkets" target="_blank" rel="noreferrer">ETHGlobal ↗</a>
+                <a href="https://app.ens.domains/buymychat.eth" target="_blank" rel="noreferrer">buymychat.eth ↗</a>
+                {brokerAccountId ? (
+                  <a href={`https://hashscan.io/testnet/account/${encodeURIComponent(brokerAccountId)}`} target="_blank" rel="noreferrer">
+                    Broker on HashScan ↗
+                  </a>
+                ) : null}
+              </div>
+            </div>
+            <div className="footer-bottom">
+              <span>© {new Date().getFullYear()} BuyMyChat · Built from our own project chats</span>
+              <a href="/market">Explore Cloud store <span>↗</span></a>
+            </div>
+          </div>
+          <HeroPixelBridge side="right" />
+        </div>
+      </footer>
       </main>
   );
 }
