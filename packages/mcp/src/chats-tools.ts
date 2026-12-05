@@ -95,7 +95,7 @@ export function registerChatsTools(server: McpServer, deps: ChatsDeps, reply: (r
     "chats_prepare",
     {
       description:
-        "Sell step for Chats: prepare one of this project's chats to be sold whole, as training data, with a listing. On this machine it drops third-party tool output, caps long output, has the model review every turn and runs the leak scanner, then writes the file and a review copy under data/chats/. Returns their paths, a summary and the file's sha256. Uploads nothing. Costs model calls. Show the user the review file, the summary, the whole-chat warning and the licence before chats_approve.",
+        "Sell step for Chats: prepare one of this project's chats to be sold whole, as training data, with a listing. On this machine it drops third-party tool output, caps long output, has the model review every turn and runs the leak scanner, then writes the file and a review copy under data/chats/. Returns their paths, a summary and the file's sha256. Uploads nothing, but needs this MCP connected (connect), because the model review is signed by this device. Costs model calls. Show the user the review file, the summary, the whole-chat warning and the licence before chats_approve.",
       inputSchema: { chat: z.string().describe("The chat's id, from import's list of this project's chats") },
     },
     ({ chat }) => reply(() => chats.prepare(chat)),
