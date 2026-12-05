@@ -122,7 +122,7 @@ export default function PublishStep({ draft, chats, seller, device, onSettings, 
       setOverwrite(null);
 
       setBusy("publish");
-      onNotice({ kind: "info", text: "Signing with this browser and uploading the approved nodes…" });
+      onNotice({ kind: "info", text: "Signing with this browser and publishing the approved nodes…" });
       const signed = await signPublish(body, privateKeyToAccount(device.privateKey));
       const response = await fetch(publicApiUrl("/api/publish"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(signed) });
       const reply = await response.json().catch(() => ({})) as { error?: string; contentHash?: string };
@@ -151,14 +151,14 @@ export default function PublishStep({ draft, chats, seller, device, onSettings, 
     const quoted = new Set(body.provenance.map((row) => row.sessionHash));
     const failed: string[] = [];
     for (const chat of chats.filter((c) => c.fullChat && quoted.has(c.chatHash))) {
-      onNotice({ kind: "info", text: `Uploading the full chat “${chat.title}”…` });
+      onNotice({ kind: "info", text: `Publishing the full chat “${chat.title}”…` });
       try {
         await uploadChat(device, { seller, listing, chatHash: chat.chatHash, sha256: chat.fullChat!.sha256, jsonl: chat.fullChat!.jsonl });
       } catch (error) {
-        failed.push(`“${chat.title}”: ${error instanceof Error ? error.message : "upload failed"}`);
+        failed.push(`“${chat.title}”: ${error instanceof Error ? error.message : "publishing failed"}`);
       }
     }
-    return failed.length ? `these full chats weren't uploaded: ${failed.join("; ")}. Publish again to retry.` : "";
+    return failed.length ? `these full chats weren't published: ${failed.join("; ")}. Publish again to retry.` : "";
   }
 
   async function retryRecords() {
@@ -183,7 +183,7 @@ export default function PublishStep({ draft, chats, seller, device, onSettings, 
         <div><p className={styles.kicker}>Step 4</p><h2>Price and publish</h2></div>
         <span className={styles.routeTag}><PartnerLogo name="ens" size={13} decorative /> {listing}</span>
       </div>
-      <p className={styles.panelIntro}>This browser signs the upload, then MetaMask writes the listing&apos;s ENS records on Sepolia. Leave a price empty to not sell that product.</p>
+      <p className={styles.panelIntro}>This browser signs what it publishes, then MetaMask writes the listing&apos;s ENS records on Sepolia. Leave a price empty to not sell that product.</p>
 
       <div className={styles.priceRow}>
         {([["askPrice", "Ask", "one question, answered with citations"], ["packPrice", "Pack", "every node as Markdown and JSON"], ["chatsPrice", "Chats", "the redacted full chats"]] as const).map(([key, name, hint]) => (
@@ -256,7 +256,7 @@ export default function PublishStep({ draft, chats, seller, device, onSettings, 
         ))}
       </div>
       <details className={styles.jsonDetails}>
-        <summary>The exact content that will be uploaded ({Math.ceil(bodyBytes / 1024)} KB of 512 KB)</summary>
+        <summary>The exact content that will be published ({Math.ceil(bodyBytes / 1024)} KB of 512 KB)</summary>
         <pre>{JSON.stringify(body, null, 2)}</pre>
       </details>
 
@@ -274,7 +274,7 @@ export default function PublishStep({ draft, chats, seller, device, onSettings, 
 
       {draft.published && !draft.published.recordsReady ? (
         <div className={styles.publishPending} role="status">
-          <div><b>Published. The ENS records aren&apos;t written yet.</b><p>Buyers see “published, not priced” until they are. Retrying doesn&apos;t upload again.</p></div>
+          <div><b>Published. The ENS records aren&apos;t written yet.</b><p>Buyers see “published, not priced” until they are. Retrying doesn&apos;t publish again.</p></div>
           <button type="button" className={styles.secondaryButton} disabled={Boolean(busy)} onClick={() => void retryRecords()}>{busy === "records" ? "Waiting for MetaMask…" : "Write the ENS records"}</button>
         </div>
       ) : null}
