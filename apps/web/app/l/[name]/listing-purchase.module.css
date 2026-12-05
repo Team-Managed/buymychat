@@ -51,6 +51,10 @@
 .repoMeta { display:flex; flex-wrap:wrap; gap:14px; color:var(--subtle); font:12px ui-monospace,SFMono-Regular,Consolas,monospace; }
 .linkCard { grid-template-columns:16px minmax(0,1fr); column-gap:9px; }
 .linkCard img { grid-row:span 2; align-self:center; border-radius:3px; }
+.withLogo { display:inline-flex; align-items:center; gap:7px; }
+.sources { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 0; padding:0; list-style:none; }
+.sources li { padding:7px 11px; border:1px solid var(--home-line); border-radius:var(--radius-pill); background:var(--surface); font-size:13px; }
+.sources small { color:var(--subtle); }
 .preview { margin-top:34px; padding-top:25px; border-top:1px solid var(--border); }
 .previewColumnHead { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; min-height:55px; margin-bottom:12px; }
 .sectionKicker { margin:0 0 6px; color:var(--accent); font-size:11px; font-weight:800; letter-spacing:.12em; text-transform:uppercase; }

@@ -1,4 +1,5 @@
 import { CopyCommand } from "@/components/ui/copy-command";
+import { PartnerLogo } from "@/components/PartnerLogo";
 import { publicApiBase } from "@/lib/public-api";
 import type { Prices } from "./listing-data";
 import "../../home.css";
@@ -40,7 +41,7 @@ export default function ListingSnippets({ listing, prices }: { listing: string; 
         </article>
         <article className="access-card access-card--x402">
           <span className="access-card-index">04 / X402</span>
-          <h3>Any x402 agent</h3>
+          <h3><PartnerLogo name="x402" decorative /> Any x402 agent</h3>
           <p>The first call answers 402 with the price in its PAYMENT-REQUIRED header. Pay it, then send the same call again with the signed payment.</p>
           <CopyCommand command={curl} />
           <CopyCommand command={curl.replace("curl -i", `curl -H "PAYMENT-SIGNATURE: <signed payment>"`)} />

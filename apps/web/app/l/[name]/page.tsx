@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { NodeTypeChip, Price, SyntheticBadge } from "@/components/ui/domain";
 import { EnsName } from "@/components/ui/ens-name";
+import { PartnerLogo, type PartnerName } from "@/components/PartnerLogo";
 import { Table } from "@/components/ui/components";
 import { shortenAddress } from "@/lib/format-address";
 import RecentListingSales from "./recent-sales";
@@ -16,6 +17,10 @@ import { groupByType } from "./graph-data";
 
 // A newly published listing shows up within 30 seconds (Agent context 7.4).
 export const revalidate = 30;
+
+// The coding agent each chat came from (the datasheet's sources, Agent context 7.14), named and with its logo.
+const SOURCE_NAMES: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", antigravity: "Antigravity", "local-agent": "Antigravity" };
+const SOURCE_LOGOS: Record<string, PartnerName> = { "claude-code": "claude", codex: "codex", antigravity: "antigravity", "local-agent": "antigravity" };
 
 function maxSpendUsdFromEnvironment() {
   const value = Number(process.env.BUYMYCHAT_MAX_SPEND ?? "0.50");
@@ -41,7 +46,7 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
             <h1>{title}</h1>
             {synthetic ? <SyntheticBadge /> : null}
           </div>
-          <p className={styles.name}><EnsName name={listing.name} /></p>
+          <p className={`${styles.name} ${styles.withLogo}`}><PartnerLogo name="ens" /><EnsName name={listing.name} /></p>
           <p className={styles.summary}>{listing.description || `${listing.nodeCount} approved nodes. The preview below shows titles and links only; Ask, Pack and Chats are paid over x402.`}</p>
           <div className={styles.recordSummary}>
             <span className={styles.nameTile}><small>Seller</small><b><EnsName name={seller} href={`/listings?seller=${encodeURIComponent(seller)}`} /></b></span>
@@ -83,6 +88,17 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
             <p className={styles.sectionKicker}>Free datasheet</p>
             <h2 id="chats-title">The Chats</h2>
             <p className={styles.previewNote}>The redacted full chats behind this listing, as one JSONL file under the {listing.chats.licence} licence. You see the numbers before you pay.</p>
+            {listing.chats.sources ? (
+              <ul className={styles.sources} aria-label="Chats by coding agent">
+                {Object.entries(listing.chats.sources).map(([source, count]) => (
+                  <li key={source} className={styles.withLogo}>
+                    {SOURCE_LOGOS[source] ? <PartnerLogo name={SOURCE_LOGOS[source]} decorative /> : null}
+                    <span>{SOURCE_NAMES[source] ?? source}</span>
+                    <small>{count} {count === 1 ? "chat" : "chats"}</small>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
             <div className={styles.recordSummary}>
               {([
                 ["Chats", listing.chats.count],
@@ -99,7 +115,7 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
         <RecentListingSales listing={listing.name} />
         {listing.ens ? (
           <section className={styles.preview} aria-labelledby="ens-title">
-            <p className={styles.sectionKicker}>Live from ENS</p>
+            <p className={`${styles.sectionKicker} ${styles.withLogo}`}><PartnerLogo name="ens" decorative />Live from ENS</p>
             <h2 id="ens-title">ENS records</h2>
             <p className={styles.previewNote}>
               Every text record this page reads for {listing.name}, straight from its resolver on Sepolia. The prices, tags and synthetic flag above come from here.

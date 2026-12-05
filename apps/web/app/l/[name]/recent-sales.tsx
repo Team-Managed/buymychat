@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { TxLink } from "@/components/ui/domain";
+import { PartnerLogo } from "@/components/PartnerLogo";
 import { publicApiUrl } from "@/lib/public-api";
 import styles from "./listing-purchase.module.css";
 
@@ -91,7 +92,7 @@ export default function RecentListingSales({ listing }: { listing: string }) {
       {error ? <p className={styles.empty}>{error}</p> : loading ? <p className={styles.empty}>Loading sales…</p> : sales.length ? (
         <ul>{sales.map((sale) => <li key={sale.id}>
           <div><strong>{sale.kind}</strong><time dateTime={sale.createdAt}>{new Date(sale.createdAt).toLocaleDateString()}</time></div>
-          {sale.txId ? <TxLink txId={sale.txId} /> : <small>Transaction pending</small>}
+          {sale.txId ? <span className={styles.withLogo}><PartnerLogo name="hedera" decorative /><TxLink txId={sale.txId} /></span> : <small>Transaction pending</small>}
         </li>)}</ul>
       ) : <p className={styles.empty}>No sales recorded for this listing yet.</p>}
     </section>
