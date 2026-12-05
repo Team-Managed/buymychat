@@ -1,8 +1,8 @@
 import "server-only";
 import { ChatsRefused, parseChatsJsonl, scanChatsRecords, sha256Text, type ChatsRecord } from "@buymychat/vault";
 import type { Sql } from "./db.ts";
-import { HttpError, verifyPublish, verifyPublishChat, type VerifyOptions } from "./auth.ts";
-import { chatsBytesWithout, countOtherListings, findListing, listingQuotesChat, replaceListing, storeChat, type ChatStats } from "./store.ts";
+import { HttpError, verifyPublish, verifyPublishChat, verifyWithdraw, type VerifyOptions } from "./auth.ts";
+import { chatsBytesWithout, countOtherListings, findListing, listingQuotesChat, replaceListing, storeChat, withdrawChat, withdrawListing, type ChatStats } from "./store.ts";
 
 export type PublishLimits = { maxBytes: number; maxListingsPerSeller: number; maxListingsTotal: number };
 
@@ -125,5 +125,19 @@ export function handlePublishChat(request: unknown, deps: { sql: Sql; verify: Ve
     await storeChat(deps.sql, { seller: signed.seller, listing: signed.listing, chatHash: signed.chatHash, records, sha256: signed.sha256, stats, synthetic: main.synthetic });
     console.log(`publish/chat ok seller=${signed.seller} listing=${signed.listing} chat=${signed.chatHash} bytes=${bytes}`);
     return { ok: true, listing: signed.listing, chatHash: signed.chatHash, bytes, listingBytes: others.listing + bytes };
+  });
+}
+
+/**
+ * POST /api/withdraw: a seller takes a listing, or one chat of it, off sale (BMC-80). Withdrawing something already
+ * gone returns 200 too. ENS records stay: clients offer clearing them as a separate MetaMask step (BMC-60).
+ */
+export function handleWithdraw(request: unknown, deps: { sql: Sql; verify: VerifyOptions }): Promise<HandlerResult> {
+  return respond("withdraw", async () => {
+    const { seller, listing, chat } = await verifyWithdraw(request, deps.verify);
+    if (chat) await withdrawChat(deps.sql, seller, listing, chat);
+    else await withdrawListing(deps.sql, seller, listing);
+    console.log(`withdraw ok seller=${seller} listing=${listing}${chat ? ` chat=${chat}` : ""}`);
+    return { ok: true, listing, ...(chat ? { chat } : {}) };
   });
 }

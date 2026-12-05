@@ -46,6 +46,7 @@ const MIGRATIONS = [
   "006b_drop_old_names.sql",
   "007_buyer_wallet.sql",
   "008_name_claims.sql",
+  "010_withdrawn_listings.sql",
   "011_listing_label.sql",
   "011b_drop_feature_id.sql",
 ];
@@ -55,8 +56,8 @@ const ONLY_WHEN_NAMED = new Set(["006b_drop_old_names.sql", "011b_drop_feature_i
 
 /**
  * Applies each schema file once, in one transaction, and records it in schema_migrations. `until` names the last
- * file to apply, so 006 can go out before the deploy and 006b after it (only when named). 001 to 005, 007 and 008 are
- * idempotent, so a database migrated before the record existed replays them harmlessly.
+ * file to apply, so 006 can go out before the deploy and 006b after it (only when named). 001 to 005, 007, 008 and 010
+ * are idempotent, so a database migrated before the record existed replays them harmlessly.
  */
 export async function migrate(sql: Sql, until?: string): Promise<string[]> {
   if (until && !MIGRATIONS.includes(until)) throw new Error(`Unknown migration ${until}`);

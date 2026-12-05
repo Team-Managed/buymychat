@@ -80,7 +80,7 @@ test("006 keeps the code deployed before it working until 006b drops the old nam
 });
 
 test("011 keeps the code deployed before it working until 011b drops feature_id", async (t) => {
-  const sql = await testSql("008_name_claims.sql"); // production before BMC-79: 006 applied, 006b not yet
+  const sql = await testSql("010_withdrawn_listings.sql"); // production before BMC-79: up to 010, 006b not yet
   t.after(() => sql.close());
   const oldPublish = (hash: string): Array<[string, unknown[]]> => [
     // store.ts before BMC-79: feature_id, and the top node's type feature.
