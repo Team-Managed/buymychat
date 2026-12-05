@@ -1,0 +1,224 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
+import { x402ResourceServer, type FacilitatorClient } from "@x402/core/server";
+import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
+import { ExactHederaScheme } from "@x402/hedera/exact/server";
+import { askListing } from "../src/knowledge.ts";
+import { handlePaid, quote, usdToTinybars, type ListingRecords, type PaidDeps } from "../src/paid.ts";
+import { replaceFeature } from "../src/store.ts";
+import { testSql } from "./helpers.ts";
+
+const at = "2026-12-05T10:00:00.000Z";
+const LISTING = "x402.kunal.buymychat.eth";
+const RATE = { cents: 134_940, hbars: 30_000 }; // Hedera's rate on Dec 5: about $0.045 per HBAR
+const RECORDS: ListingRecords = { price: "0.01", packPrice: "0.25", payTo: "0.0.11712677", synthetic: "false", parent: null };
+
+async function published() {
+  const sql = await testSql();
+  await replaceFeature(sql, {
+    owner: "kunal.buymychat.eth",
+    featureId: "f-x402",
+    project: "buymychat.kunal.buymychat.eth",
+    listing: LISTING,
+    synthetic: false,
+    contentHash: "0xabc",
+    nodes: [
+      { id: "f-x402", type: "feature", title: "x402 on Hedera", body: "PAID BODY of the feature", data: {}, createdAt: at },
+      { id: "d1", type: "decision", title: "Settle in HBAR", body: "PAID BODY: USDC needs token association", data: {}, createdAt: at },
+    ],
+    edges: [{ src: "d1", dst: "f-x402", type: "DECIDED_FOR" }],
+    provenance: [{ nodeId: "d1", sessionHash: "843d6add9a1164e1", messageId: "m1", quote: "PAID QUOTE" }],
+  });
+  return sql;
+}
+
+/** A facilitator that answers like Blocky402 and records what it was asked to do. */
+function blocky402Stub(options: { settles?: boolean } = {}) {
+  const calls: string[] = [];
+  const client: FacilitatorClient = {
+    getSupported: async () => ({
+      kinds: [{ x402Version: 2, scheme: "exact", network: "hedera:testnet", extra: { feePayer: "0.0.7162784" } }],
+      extensions: [],
+      signers: {},
+    }),
+    verify: async () => (calls.push("verify"), { isValid: true, payer: "0.0.5005" }),
+    settle: async () => (
+      calls.push("settle"),
+      options.settles === false
+        ? { success: false, errorReason: "invalid_transaction_state", transaction: "", network: "hedera:testnet" }
+        : { success: true, transaction: "0.0.7162784@1796457000.000000000", network: "hedera:testnet", payer: "0.0.5005" }
+    ),
+  };
+  return { calls, seller: new x402ResourceServer(client).register("hedera:testnet", new ExactHederaScheme()) };
+}
+
+function openAiStub(answer: string, seen: string[] = []): typeof fetch {
+  return (async (_url: string, init: RequestInit) => {
+    seen.push(String(init.body));
+    return new Response(
+      JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ answer }) } }], usage: { prompt_tokens: 900, completion_tokens: 60 } }),
+    );
+  }) as typeof fetch;
+}
+
+function depsFor(sql: PaidDeps["sql"], seller: PaidDeps["seller"], fetchFn: typeof fetch, records = RECORDS): PaidDeps {
+  return { sql, seller, records: async () => records, rate: async () => RATE, openAi: { apiKey: "server-key", fetchFn, maxRetries: 0 } };
+}
+
+const askRequest = (headers: Record<string, string> = {}) =>
+  new Request(`https://buymychat.vercel.app/api/l/${LISTING}/ask`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...headers },
+    body: JSON.stringify({ question: "Why HBAR and not USDC?" }),
+  });
+
+/** What a buyer's client sends back after a 402: a signed payment for the requirements it was offered. Each is new. */
+let signed = 0;
+function paymentFor(requirements: PaymentRequirements): string {
+  const payload: PaymentPayload = { x402Version: 2, resource: { url: "", description: "", mimeType: "" }, accepted: requirements, payload: { transaction: `signed-${++signed}` } };
+  return encodePaymentSignatureHeader(payload);
+}
+
+test("USD prices from ENS become tinybars at Hedera's rate, rounded up", () => {
+  // $0.01 × 100 cents × 30,000 HBAR / 134,940 cents = 0.2223210... HBAR
+  assert.equal(usdToTinybars("0.01", RATE), 22_232_104n);
+  assert.equal(usdToTinybars("1", { cents: 100, hbars: 10 }), 1_000_000_000n);
+  for (const bad of ["", "0", "0.00", "-1", "1e3", "abc", "1.123456789"]) assert.equal(usdToTinybars(bad, RATE), null, bad);
+});
+
+test("free checks run before anyone is asked to pay", async (t) => {
+  const sql = await published();
+  t.after(() => sql.close());
+  const deps = { sql, records: async () => RECORDS, rate: async () => RATE, openAi: { apiKey: "k" } };
+
+  assert.equal((await quote(LISTING, "ask", {}, deps)).status, 400);
+  assert.equal((await quote(LISTING, "ask", { question: "x".repeat(2_001) }, deps)).status, 413);
+  assert.equal((await quote(LISTING, "ask", { question: "q" }, { ...deps, openAi: { apiKey: "" } })).status, 503);
+  assert.equal((await quote("missing.kunal.buymychat.eth", "pack", null, deps)).status, 404);
+  assert.equal((await quote(LISTING, "pack", null, { ...deps, records: async () => ({ ...RECORDS, payTo: null }) })).status, 503);
+  assert.equal((await quote(LISTING, "pack", null, { ...deps, records: async () => ({ ...RECORDS, packPrice: "free" }) })).status, 503);
+  assert.equal((await quote(LISTING, "pack", null, { ...deps, rate: async () => Promise.reject(new Error("mirror down")) })).status, 503);
+
+  const ok = await quote(LISTING.toUpperCase(), "ask", { question: " Why HBAR? " }, { ...deps, records: async () => ({ ...RECORDS, synthetic: "true" }) });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.deepEqual(ok.body, { listing: LISTING, product: "ask", payTo: "0.0.11712677", amount: "22232104", priceUsd: "0.01", synthetic: true, parent: null, question: "Why HBAR?" });
+});
+
+test("no payment gets a 402 with the ENS price and payTo, and never a node body", async (t) => {
+  const sql = await published();
+  t.after(() => sql.close());
+  const { calls, seller } = blocky402Stub();
+  const seen: string[] = [];
+  const deps = depsFor(sql, seller, openAiStub("unused", seen));
+
+  for (const response of [
+    await handlePaid(askRequest(), LISTING, "ask", deps),
+    await handlePaid(new Request(`https://buymychat.vercel.app/api/l/${LISTING}/pack`), LISTING, "pack", deps),
+  ]) {
+    assert.equal(response.status, 402);
+    assert.equal(/PAID/.test(await response.text()), false);
+    const required = decodePaymentRequiredHeader(response.headers.get("PAYMENT-REQUIRED")!);
+    assert.equal(required.accepts[0]!.payTo, "0.0.11712677");
+    assert.equal(required.accepts[0]!.asset, "0.0.0");
+    assert.equal(required.accepts[0]!.extra?.feePayer, "0.0.7162784");
+  }
+  assert.deepEqual(calls, []);
+  assert.equal(seen.length, 0); // no model call without a payment
+});
+
+test("a verified payment buys a cited answer, settled only after the answer is ready", async (t) => {
+  const sql = await published();
+  t.after(() => sql.close());
+  const { calls, seller } = blocky402Stub();
+  const seen: string[] = [];
+  const deps = depsFor(sql, seller, openAiStub("Settle in HBAR [node:d1], not USDC [node:made-up].", seen));
+
+  const offered = decodePaymentRequiredHeader((await handlePaid(askRequest(), LISTING, "ask", deps)).headers.get("PAYMENT-REQUIRED")!);
+  assert.equal(offered.accepts[0]!.amount, "22232104");
+  const response = await handlePaid(askRequest({ "PAYMENT-SIGNATURE": paymentFor(offered.accepts[0]!) }), LISTING, "ask", deps);
+  const body = await response.json();
+
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.deepEqual(calls, ["verify", "settle"]);
+  assert.ok(response.headers.get("PAYMENT-RESPONSE"));
+  assert.equal(body.listing, LISTING);
+  assert.deepEqual(body.citations, [{ nodeId: "d1", type: "decision", title: "Settle in HBAR" }]); // the invented id is dropped
+  assert.deepEqual(body.tokens, { input: 900, output: 60 });
+  assert.match(seen[0]!, /PAID BODY: USDC needs token association/); // the model read the paid nodes
+});
+
+test("a synthetic listing's answer is always labeled, even when the text already says 'synthetic'", async (t) => {
+  const sql = await published();
+  t.after(() => sql.close());
+  const reply = await askListing(sql, LISTING, "Which fixtures?", { synthetic: true, openAi: { apiKey: "k", fetchFn: openAiStub("We used synthetic fixtures [node:d1].") } });
+  assert.equal(reply.answer, "[Synthetic] We used synthetic fixtures [node:d1].");
+  assert.equal(reply.synthetic, true);
+});
+
+test("one payment buys one reply: parallel replays get 409 and cost no model call", async (t) => {
+  const sql = await published();
+  t.after(() => sql.close());
+  const { calls, seller } = blocky402Stub();
+  const seen: string[] = [];
+  const deps = depsFor(sql, seller, openAiStub("Settle in HBAR [node:d1].", seen));
+  const offered = decodePaymentRequiredHeader((await handlePaid(askRequest(), LISTING, "ask", deps)).headers.get("PAYMENT-REQUIRED")!);
+  const payment = paymentFor(offered.accepts[0]!);
+
+  const replies = await Promise.all(Array.from({ length: 5 }, () => handlePaid(askRequest({ "PAYMENT-SIGNATURE": payment }), LISTING, "ask", deps)));
+  assert.deepEqual(replies.map((r) => r.status).sort(), [200, 409, 409, 409, 409]);
+  assert.equal(seen.length, 1);
+  assert.equal(calls.filter((c) => c === "settle").length, 1);
+  // Once sold, it stays spent.
+  assert.equal((await handlePaid(askRequest({ "PAYMENT-SIGNATURE": payment }), LISTING, "ask", deps)).status, 409);
+});
+
+test("the pack carries bodies, quotes with their session, and Markdown, for a settled payment", async (t) => {
+  const sql = await published();
+  t.after(() => sql.close());
+  const { seller } = blocky402Stub();
+  const deps = depsFor(sql, seller, openAiStub("unused"), { ...RECORDS, synthetic: "true" });
+  const url = `https://buymychat.vercel.app/api/l/${LISTING}/pack`;
+
+  const offered = decodePaymentRequiredHeader((await handlePaid(new Request(url), LISTING, "pack", deps)).headers.get("PAYMENT-REQUIRED")!);
+  const response = await handlePaid(new Request(url, { headers: { "PAYMENT-SIGNATURE": paymentFor(offered.accepts[0]!) } }), LISTING, "pack", deps);
+  const pack = await response.json();
+
+  assert.equal(response.status, 200, JSON.stringify(pack));
+  assert.equal(pack.synthetic, true); // the ENS flag counts, not only the store's
+  assert.equal(pack.nodes.length, 2);
+  assert.deepEqual(pack.excerpts, [{ nodeId: "d1", sessionHash: "843d6add9a1164e1", text: "PAID QUOTE" }]);
+  assert.deepEqual(pack.edges, [{ src: "d1", dst: "f-x402", type: "DECIDED_FOR" }]);
+  assert.match(pack.markdown, /^# \[Synthetic\] x402 on Hedera/);
+  assert.match(pack.markdown, /\*\*Settle in HBAR\*\* \[node:d1\] PAID BODY/);
+});
+
+test("a failed answer is never settled, and a failed settlement withholds the body", async (t) => {
+  const sql = await published();
+  t.after(() => sql.close());
+
+  const broken = blocky402Stub();
+  const failingModel = (async () => new Response("{}", { status: 500 })) as typeof fetch;
+  let deps = depsFor(sql, broken.seller, failingModel);
+  let offered = decodePaymentRequiredHeader((await handlePaid(askRequest(), LISTING, "ask", deps)).headers.get("PAYMENT-REQUIRED")!);
+  const retried = paymentFor(offered.accepts[0]!);
+  let response = await handlePaid(askRequest({ "PAYMENT-SIGNATURE": retried }), LISTING, "ask", deps);
+  assert.equal(response.status, 503);
+  assert.deepEqual(broken.calls, ["verify"]);
+  // "You were not charged; try again": the same signed payment still works once the model is back.
+  response = await handlePaid(askRequest({ "PAYMENT-SIGNATURE": retried }), LISTING, "ask", depsFor(sql, broken.seller, openAiStub("Settle in HBAR [node:d1].")));
+  assert.equal(response.status, 200);
+  assert.deepEqual(broken.calls, ["verify", "verify", "settle"]);
+
+  const unsettled = blocky402Stub({ settles: false });
+  deps = depsFor(sql, unsettled.seller, openAiStub("Settle in HBAR [node:d1]."));
+  offered = decodePaymentRequiredHeader((await handlePaid(askRequest(), LISTING, "ask", deps)).headers.get("PAYMENT-REQUIRED")!);
+  response = await handlePaid(askRequest({ "PAYMENT-SIGNATURE": paymentFor(offered.accepts[0]!) }), LISTING, "ask", deps);
+  assert.equal(response.status, 402);
+  assert.deepEqual(unsettled.calls, ["verify", "settle"]);
+  assert.equal(/HBAR|PAID|node:/.test(await response.text()), false);
+
+  const down: FacilitatorClient = { getSupported: () => Promise.reject(new Error("ECONNREFUSED")), verify: async () => ({ isValid: false }), settle: async () => ({ success: false, transaction: "", network: "hedera:testnet" }) };
+  deps = depsFor(sql, new x402ResourceServer(down).register("hedera:testnet", new ExactHederaScheme()), openAiStub("unused"));
+  assert.equal((await handlePaid(askRequest(), LISTING, "ask", deps)).status, 503);
+});

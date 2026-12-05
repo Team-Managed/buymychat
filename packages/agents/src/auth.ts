@@ -33,7 +33,7 @@ export const PROJECT_MEMBERS_KEY = "eth.buymychat.members";
 /** The two ENS reads the checks need. */
 export type EnsReader = Pick<PublicClient, "getEnsAddress" | "getEnsText">;
 
-function sepoliaClient(rpcUrl = process.env.SEPOLIA_RPC_URL): EnsReader {
+export function sepoliaClient(rpcUrl = process.env.SEPOLIA_RPC_URL): EnsReader {
   return createPublicClient({ chain: sepolia, transport: http(rpcUrl) }) as PublicClient;
 }
 

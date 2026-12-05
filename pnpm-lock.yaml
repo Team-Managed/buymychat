@@ -57,6 +57,12 @@ importers:
       '@neondatabase/serverless':
         specifier: ^1.2.2
         version: 1.2.2
+      '@x402/core':
+        specifier: ~2.33.0
+        version: 2.33.0
+      '@x402/hedera':
+        specifier: ~2.33.0
+        version: 2.33.0(protobufjs@8.6.6)
       server-only:
         specifier: ^0.0.1
         version: 0.0.1

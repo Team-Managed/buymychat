@@ -96,20 +96,26 @@ export async function listListings(sql: Sql, options: { project?: string } = {})
   return rows.map(toSummary);
 }
 
+/** Free: one published listing's summary, or null. */
+export async function findListing(sql: Sql, listing: string): Promise<ListingSummary | null> {
+  const [row] = await sql.query(`SELECT ${SUMMARY_COLUMNS} FROM features f WHERE f.listing = $1`, [listing]);
+  return row ? toSummary(row) : null;
+}
+
 /** Free: the listing's node titles and edges, never bodies (7.13). Null when the listing isn't published. */
 export async function getPreview(
   sql: Sql,
   listing: string,
 ): Promise<{ feature: ListingSummary; nodes: NodeTitle[]; edges: Array<{ src: string; dst: string; type: string }> } | null> {
-  const [feature] = await sql.query(`SELECT ${SUMMARY_COLUMNS} FROM features f WHERE f.listing = $1`, [listing]);
+  const feature = await findListing(sql, listing);
   if (!feature) return null;
-  const key = [feature.owner, feature.feature_id];
+  const key = [feature.owner, feature.featureId];
   const [nodes, edges] = await Promise.all([
     sql.query("SELECT id, type, title FROM nodes WHERE owner = $1 AND feature_id = $2 ORDER BY created_at, id", key),
     sql.query("SELECT src, dst, type FROM edges WHERE owner = $1 AND feature_id = $2 ORDER BY src, dst, type", key),
   ]);
   return {
-    feature: toSummary(feature),
+    feature,
     nodes: nodes.map((n) => ({ id: String(n.id), type: String(n.type), title: String(n.title) })),
     edges: edges.map((e) => ({ src: String(e.src), dst: String(e.dst), type: String(e.type) })),
   };

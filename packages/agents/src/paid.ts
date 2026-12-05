@@ -1,0 +1,288 @@
+import "server-only";
+import type { OpenAiClientOptions } from "@buymychat/vault";
+import {
+  FacilitatorResponseError,
+  HTTPFacilitatorClient,
+  x402HTTPResourceServer,
+  x402ResourceServer,
+  type HTTPAdapter,
+  type HTTPRequestContext,
+  type HTTPResponseInstructions,
+} from "@x402/core/server";
+import { HBAR_ASSET_ID, HEDERA_TESTNET_CAIP2, HEDERA_TESTNET_MIRROR_NODE_URL } from "@x402/hedera";
+import { ExactHederaScheme } from "@x402/hedera/exact/server";
+import { normalize } from "viem/ens";
+import type { Sql } from "./db.ts";
+import { HttpError, sepoliaClient, type EnsReader } from "./auth.ts";
+import { askListing, MAX_QUESTION_CHARS, packListing } from "./knowledge.ts";
+import { respond, type HandlerResult } from "./publish.ts";
+import { findListing } from "./store.ts";
+
+// The paid routes, POST /api/l/<name>/ask and GET /api/l/<name>/pack (BMC-48, Agent context 7.4). Imported as
+// @buymychat/agents/paid, so free routes never load the Hedera SDK. Price and payTo come from the listing's ENS
+// records, and the buyer pays the creator directly through Blocky402: we hold no key and no money.
+// x402 settings as Tyra proved them in PR #6 (BMC-11): HBAR 0.0.0 with an explicit AssetAmount, Blocky402 on testnet.
+// shortcut: Hedera testnet only, like the pockets; add mainnet once BMC-33 decides it.
+
+/** The listing's ENS text records a sale reads (7.8). Payouts use the record PR #7 (BMC-16) seeds. */
+export const LISTING_KEYS = {
+  price: "eth.buymychat.price",
+  packPrice: "eth.buymychat.pack_price",
+  payTo: "eth.buymychat.hedera_account",
+  synthetic: "eth.buymychat.synthetic",
+  parent: "eth.buymychat.parent",
+} as const;
+
+export type ListingRecords = Record<keyof typeof LISTING_KEYS, string | null>;
+export type ListingReader = (listing: string) => Promise<ListingRecords>;
+
+// shortcut: a changed price or payout record takes up to a minute to apply here.
+export function ensListingReader(client: EnsReader = sepoliaClient(), ttlMs = 60_000): ListingReader {
+  const cache = new Map<string, { records: ListingRecords; until: number }>();
+  return async (listing) => {
+    const hit = cache.get(listing);
+    if (hit && hit.until > Date.now()) return hit.records;
+    const name = normalize(listing);
+    const entries = await Promise.all(
+      Object.entries(LISTING_KEYS).map(async ([field, key]) => [field, (await client.getEnsText({ name, key })) || null]),
+    );
+    const records = Object.fromEntries(entries) as ListingRecords;
+    if (cache.size >= 1_000) cache.clear(); // bounded memory per server instance
+    cache.set(listing, { records, until: Date.now() + ttlMs });
+    return records;
+  };
+}
+
+/** Hedera's own USD rate: `cents` US cents buy `hbars` HBAR. */
+export type HbarRate = { cents: number; hbars: number };
+
+/**
+ * The rate from Hedera's mirror node. It changes once an hour, so it's kept until it expires: the 402 and the paid
+ * retry then ask the same amount, and the buyer's signed payment still matches.
+ * shortcut: a buyer who gets the 402 just before the hourly change and pays just after it gets a second 402 (and is
+ * not charged); keep the previous rate for a grace minute if that shows up in practice.
+ */
+export function mirrorHbarRate(fetchFn: typeof fetch = fetch): () => Promise<HbarRate> {
+  let cached: { rate: HbarRate; until: number } | undefined;
+  return async () => {
+    if (cached && cached.until > Date.now()) return cached.rate;
+    const response = await fetchFn(`${HEDERA_TESTNET_MIRROR_NODE_URL}/api/v1/network/exchangerate`, { signal: AbortSignal.timeout(10_000) });
+    if (!response.ok) throw new Error(`exchange rate HTTP ${response.status}`);
+    const { current_rate: r } = (await response.json()) as { current_rate?: { cent_equivalent?: number; hbar_equivalent?: number; expiration_time?: number } };
+    if (!r?.cent_equivalent || !r.hbar_equivalent) throw new Error("exchange rate missing");
+    cached = { rate: { cents: r.cent_equivalent, hbars: r.hbar_equivalent }, until: Math.min((r.expiration_time ?? 0) * 1000, Date.now() + 3_600_000) };
+    return cached.rate;
+  };
+}
+
+/** A USD decimal string (an ENS price) in tinybars, rounded up. Null unless it's a positive decimal. */
+export function usdToTinybars(usd: string, rate: HbarRate): bigint | null {
+  const match = /^(\d{1,9})(?:\.(\d{1,8}))?$/.exec(usd.trim());
+  if (!match) return null;
+  const fraction = match[2] ?? "";
+  // usd × 100 cents × (hbars / cents) × 10^8 tinybars, in integers
+  const numerator = BigInt(match[1]! + fraction) * 100n * BigInt(rate.hbars) * 100_000_000n;
+  const denominator = 10n ** BigInt(fraction.length) * BigInt(rate.cents);
+  const tinybars = (numerator + denominator - 1n) / denominator;
+  return tinybars > 0n ? tinybars : null;
+}
+
+export type Product = "ask" | "pack";
+
+/** What one paid request costs and who gets paid. */
+export type Offer = {
+  listing: string;
+  product: Product;
+  payTo: string;
+  /** Tinybars. */
+  amount: string;
+  priceUsd: string;
+  synthetic: boolean;
+  parent: string | null;
+  question?: string;
+};
+
+export type PaidDeps = {
+  sql: Sql;
+  records: ListingReader;
+  rate: () => Promise<HbarRate>;
+  seller: x402ResourceServer;
+  openAi?: OpenAiClientOptions;
+};
+
+/**
+ * Free checks, before anyone is asked to pay: a bad question, an unpublished listing or a missing ENS record gets
+ * its error now, not after the buyer has signed a payment. The 200 body is the Offer.
+ */
+export function quote(name: string, product: Product, body: unknown, deps: Omit<PaidDeps, "seller">): Promise<HandlerResult> {
+  return respond(`quote/${product}`, async () => {
+    let question: string | undefined;
+    if (product === "ask") {
+      const raw = body && typeof body === "object" ? (body as { question?: unknown }).question : undefined;
+      question = typeof raw === "string" ? raw.trim() : "";
+      if (!question) throw new HttpError(400, "Send JSON with a question string");
+      if (question.length > MAX_QUESTION_CHARS) throw new HttpError(413, `A question may be at most ${MAX_QUESTION_CHARS} characters`);
+      if (!deps.openAi?.apiKey) throw new HttpError(503, "Answers are switched off on this server.");
+    }
+    const listing = await findListing(deps.sql, name.toLowerCase());
+    if (!listing) throw new HttpError(404, `${name} is not published`);
+    let records: ListingRecords;
+    let rate: HbarRate;
+    try {
+      [records, rate] = await Promise.all([deps.records(listing.listing), deps.rate()]);
+    } catch (error) {
+      console.error(`quote/${product} lookup failed listing=${listing.listing}:`, error instanceof Error ? error.message : "unknown error");
+      throw new HttpError(503, "Can't read the listing's ENS records or the HBAR rate right now. Try again shortly.");
+    }
+    const payTo = records.payTo?.trim() ?? "";
+    if (!/^0\.0\.\d+$/.test(payTo)) {
+      throw new HttpError(503, `${listing.listing} has no Hedera payout account in its ENS record ${LISTING_KEYS.payTo}`);
+    }
+    const priceKey = product === "ask" ? "price" : "packPrice";
+    const priceUsd = records[priceKey]?.trim() ?? "";
+    const amount = usdToTinybars(priceUsd, rate);
+    if (amount === null) throw new HttpError(503, `${listing.listing} has no valid USD price in its ENS record ${LISTING_KEYS[priceKey]}`);
+    const offer: Offer = {
+      listing: listing.listing,
+      product,
+      payTo,
+      amount: amount.toString(),
+      priceUsd,
+      synthetic: listing.synthetic || records.synthetic?.trim().toLowerCase() === "true",
+      parent: records.parent,
+      ...(question ? { question } : {}),
+    };
+    return offer;
+  });
+}
+
+/** Blocky402, the Hedera facilitator (Agent context 8). One per server instance. */
+export function blocky402(url = process.env.X402_FACILITATOR_URL || "https://api.testnet.blocky402.com"): x402ResourceServer {
+  return new x402ResourceServer(new HTTPFacilitatorClient({ url })).register(HEDERA_TESTNET_CAIP2, new ExactHederaScheme());
+}
+
+// Asks the facilitator once per instance what it supports, which fills in Blocky402's fee-payer account.
+const ready = new WeakMap<x402ResourceServer, Promise<void>>();
+function initialized(seller: x402ResourceServer): Promise<void> {
+  let promise = ready.get(seller);
+  if (!promise) {
+    promise = seller.initialize();
+    promise.catch(() => ready.delete(seller)); // try again on the next request
+    ready.set(seller, promise);
+  }
+  return promise;
+}
+
+// One payment buys one reply. Parallel requests with the same signed payment would all pass the check before any
+// settles, and each would cost us a model call. A payment is held while a request uses it and kept once sold;
+// Hedera transactions expire within 3 minutes, so that's how long. An unsold request lets go, so the buyer can retry.
+// shortcut: held per server instance; replays that land on different instances can each still run once.
+const PAYMENT_LIFETIME_MS = 180_000;
+const paymentsInUse = new Map<string, number>();
+function claimPayment(payment: string): boolean {
+  const now = Date.now();
+  for (const [key, until] of paymentsInUse) {
+    if (until > now) break; // insertion order is expiry order
+    paymentsInUse.delete(key);
+  }
+  if (paymentsInUse.has(payment)) return false;
+  paymentsInUse.set(payment, now + PAYMENT_LIFETIME_MS);
+  return true;
+}
+
+function toResponse(instructions: HTTPResponseInstructions): Response {
+  const body = instructions.isHtml || typeof instructions.body === "string" ? String(instructions.body ?? "") : JSON.stringify(instructions.body ?? {});
+  return new Response(body, {
+    status: instructions.status,
+    headers: { "Content-Type": instructions.isHtml ? "text/html" : "application/json", ...instructions.headers },
+  });
+}
+
+/**
+ * Charges for one request through x402, then delivers. The payment is verified before `deliver` runs and settled
+ * only after it succeeds, and the body goes out only once settled: no payment, no node bodies, and a failed answer
+ * costs the buyer nothing.
+ */
+export async function sell(request: Request, offer: Offer, deliver: () => Promise<HandlerResult>, seller: x402ResourceServer): Promise<Response> {
+  const url = new URL(request.url);
+  const header = (name: string) => request.headers.get(name) ?? undefined;
+  const adapter: HTTPAdapter = {
+    getHeader: header,
+    getMethod: () => request.method,
+    getPath: () => url.pathname,
+    getUrl: () => request.url,
+    getAcceptHeader: () => header("accept") ?? "",
+    getUserAgent: () => header("user-agent") ?? "",
+  };
+  // x402 v2 only: core's server reads PAYMENT-SIGNATURE, never v1's X-PAYMENT.
+  const payment = header("payment-signature");
+  const context: HTTPRequestContext = { adapter, path: url.pathname, method: request.method, paymentHeader: payment };
+  const http = new x402HTTPResourceServer(seller, {
+    accepts: {
+      scheme: "exact",
+      network: HEDERA_TESTNET_CAIP2,
+      payTo: offer.payTo,
+      price: { asset: HBAR_ASSET_ID, amount: offer.amount },
+      maxTimeoutSeconds: 120,
+    },
+    description: `${offer.product === "ask" ? "One answer" : "The feature pack"} from ${offer.listing} ($${offer.priceUsd})`,
+    mimeType: "application/json",
+  });
+  try {
+    await initialized(seller);
+  } catch (error) {
+    console.error(`sell/${offer.product} facilitator unreachable:`, error instanceof Error ? error.message : "unknown error");
+    return Response.json({ error: "Blocky402, the payment service, is unreachable. Try again shortly." }, { status: 503 });
+  }
+  let claimed = false;
+  let sold = false;
+  try {
+    const result = await http.processHTTPRequest(context);
+    if (result.type === "payment-error") return toResponse(result.response);
+    if (result.type !== "payment-verified") throw new Error("x402 let a paid route through without payment");
+    if (!claimPayment(payment ?? "")) {
+      return Response.json({ error: "This payment is already in use or spent. Sign a new one." }, { status: 409 });
+    }
+    claimed = true;
+
+    const delivered = await deliver();
+    if (delivered.status !== 200) {
+      await result.cancellationDispatcher.cancel({ reason: "handler_failed", responseStatus: delivered.status });
+      return Response.json(delivered.body, { status: delivered.status });
+    }
+    const body = Buffer.from(JSON.stringify(delivered.body));
+    const settled = await http.processSettlement(
+      result.paymentPayload,
+      result.paymentRequirements,
+      result.declaredExtensions,
+      { request: context, responseBody: body },
+      undefined,
+      result.beforeHandlerSettlement,
+    );
+    if (!settled.success) return toResponse(settled.response);
+    sold = true;
+    console.log(`sold ${offer.product} listing=${offer.listing} payTo=${offer.payTo} tinybars=${offer.amount} tx=${settled.transaction}`);
+    return new Response(body, { status: 200, headers: { "Content-Type": "application/json", ...settled.headers } });
+  } catch (error) {
+    console.error(`sell/${offer.product} failed listing=${offer.listing}:`, error instanceof Error ? error.message : "unknown error");
+    const status = error instanceof FacilitatorResponseError ? 502 : 500;
+    return Response.json({ error: "The payment could not be processed. Check HashScan before paying again." }, { status });
+  } finally {
+    if (claimed && !sold) paymentsInUse.delete(payment ?? "");
+  }
+}
+
+/** The whole paid route: free checks, then the 402 or the verified sale. */
+export async function handlePaid(request: Request, name: string, product: Product, deps: PaidDeps): Promise<Response> {
+  const body = product === "ask" ? await request.json().catch(() => null) : null;
+  const quoted = await quote(name, product, body, deps);
+  if (quoted.status !== 200) return Response.json(quoted.body, { status: quoted.status });
+  const offer = quoted.body as Offer;
+  const deliver = () =>
+    respond(offer.product, () =>
+      offer.product === "ask"
+        ? askListing(deps.sql, offer.listing, offer.question!, { synthetic: offer.synthetic, ...(deps.openAi ? { openAi: deps.openAi } : {}) })
+        : packListing(deps.sql, offer.listing, offer),
+    );
+  return sell(request, offer, deliver, deps.seller);
+}
