@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import readline from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 import { DEFAULT_GRAPH_DB_REL, openGraphDb } from "./db.ts";
@@ -12,6 +13,7 @@ import { creatorCredentials, postToApi } from "./api.ts";
 import { ingestSessionToDb } from "./extract.ts";
 import { parseSessionWithMeta } from "./parse.ts";
 import { buildPublishBody, defaultProjectName } from "./publish.ts";
+import { approveAll, listFeatureReviews, proposedNodes, rejectNodes, ReviewRefused, setReviewStatus, type ReviewItem } from "./review.ts";
 import { signPublish } from "./sign.ts";
 import {
   loadKeepList,
@@ -28,6 +30,7 @@ import {
   TrajectoryRefused,
   writeTrajectoryExport,
 } from "./trajectory.ts";
+import type { DatabaseSync } from "node:sqlite";
 import type {
   GraphNode,
   ManualRedactionRule,
@@ -38,7 +41,7 @@ import type {
   Turn,
 } from "./types.ts";
 
-type CliCommand = "ingest" | "ingest-parse" | "trajectory-export" | "trajectory-approve" | "publish";
+type CliCommand = "ingest" | "ingest-parse" | "trajectory-export" | "trajectory-approve" | "publish" | "review";
 
 export type CliRuntimeOptions = {
   fetchFn?: typeof fetch;
@@ -60,6 +63,8 @@ type CliOptions = {
   consent: string[];
   listing?: string;
   project?: string;
+  approveAll: boolean;
+  reject: string[];
 };
 
 type ProcessedSessionReport = {
@@ -89,6 +94,8 @@ function parseCliArgs(argv: string[]): CliOptions {
     conversationIds: [],
     files: [],
     consent: [],
+    approveAll: false,
+    reject: [],
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -101,12 +108,16 @@ function parseCliArgs(argv: string[]): CliOptions {
         throw new Error("Usage: vault trajectory <export|approve>. Run vault --help.");
       }
       opts.command = sub === "export" ? "trajectory-export" : "trajectory-approve";
-    } else if (arg === "publish") {
-      opts.command = "publish";
+    } else if (arg === "publish" || arg === "review") {
+      opts.command = arg;
     } else if (arg === "--listing" && argv[i + 1]) {
       opts.listing = argv[++i]!.toLowerCase();
     } else if (arg === "--project" && argv[i + 1]) {
       opts.project = argv[++i]!.toLowerCase();
+    } else if (arg === "--approve-all") {
+      opts.approveAll = true;
+    } else if (arg === "--reject" && argv[i + 1]) {
+      opts.reject.push(argv[++i]!);
     } else if (arg === "--consent" && argv[i + 1]) {
       opts.consent.push(...argv[++i]!.split(","));
     } else if (arg === "--source" && argv[i + 1]) {
@@ -142,6 +153,9 @@ function parseCliArgs(argv: string[]): CliOptions {
           "Usage: vault <ingest|ingest-parse> [--source claude-code|local-agent] [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--feature-id <id>] [--conversation <id>] [--file <path>] [--limit <n>] [--out <data/out.json>]",
           "       vault trajectory export [--conversation <id>] [--file <path>] [--limit <n>]",
           '       vault trajectory approve <sessionHash> --consent "Name One,Name Two"',
+          "       vault review [--db <data/graph.sqlite>]               list features with their proposed, approved and rejected node counts",
+          "       vault review <featureId>                              approve or reject the feature's proposed nodes one at a time",
+          "       vault review <featureId> [--reject <nodeId>]... [--approve-all]   no prompts: reject those nodes, then approve the rest",
           "       vault publish <featureId> --listing <name.your-ens.eth> [--project <project.your-ens.eth>] [--db <data/graph.sqlite>]",
           "       vault login --name <your-ens.eth> [--fund <hbar>]   approve this computer as a device in MetaMask",
           "       vault device                                        show this device, its approval and its pocket",
@@ -150,7 +164,7 @@ function parseCliArgs(argv: string[]): CliOptions {
         ].join("\n"),
       );
       process.exit(0);
-    } else if (!arg!.startsWith("-") && opts.command === "publish" && !opts.featureId) {
+    } else if (!arg!.startsWith("-") && (opts.command === "publish" || opts.command === "review") && !opts.featureId) {
       opts.featureId = arg;
     } else if (!arg!.startsWith("-") && opts.command === "trajectory-approve" && !opts.sessionHash) {
       opts.sessionHash = arg;
@@ -244,6 +258,63 @@ async function prepareRedactedSession(
   return { redacted, leakFindings: scanForLeaks(redacted.turns) };
 }
 
+// Escape codes from tool output would garble the terminal, or hide text from the reviewer, so they print as text.
+// C1 controls and bidi overrides too: they can run as terminal commands or reorder what the reviewer reads.
+const visible = (text: string) =>
+  text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+function renderReviewItem({ node, quotes, leaks }: ReviewItem, index: number, total: number): string {
+  const lines = [``, `[${index + 1}/${total}] ${node.type}  ${node.id}${node.synthetic ? "  (synthetic)" : ""}`, `Title: ${visible(node.title)}`];
+  if (node.body) lines.push("", visible(node.body));
+  // The quotes are published with the node, so the reviewer sees each one exactly as it will go out.
+  for (const quote of quotes) {
+    lines.push("", `Quote from session ${quote.sessionHash}${quote.marks.length ? ` (redacted: ${quote.marks.join(", ")})` : ""}:`, `  > ${visible(quote.quote ?? "(no quote)")}`);
+  }
+  if (leaks.length > 0) {
+    lines.push("", `The leak scanner still finds: ${leaks.join("; ")}. This node can only be rejected or skipped.`);
+  }
+  return lines.join("\n");
+}
+
+async function reviewInteractively(db: DatabaseSync, featureId: string): Promise<void> {
+  const items = proposedNodes(db, featureId);
+  if (items.length > 0 && !process.stdin.isTTY) {
+    throw new Error(`vault review ${featureId} needs a terminal to prompt. In scripts, use --approve-all or --reject <nodeId>.`);
+  }
+  const tally = { approved: 0, rejected: 0, skipped: 0 };
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    walk: for (const [index, item] of items.entries()) {
+      console.log(renderReviewItem(item, index, items.length));
+      for (;;) {
+        // Ctrl+D or a closed stdin counts as quit, so the summary still prints.
+        const key = (await rl.question("[a]pprove, [r]eject, [s]kip, [q]uit? ").catch(() => "q")).trim().toLowerCase();
+        if (key === "a" || key === "r") {
+          const status = key === "a" ? "approved" : "rejected";
+          try {
+            setReviewStatus(db, featureId, item.node.id, status);
+          } catch (error) {
+            if (!(error instanceof ReviewRefused)) throw error;
+            console.log(error.message);
+            continue;
+          }
+          tally[status]++;
+          break;
+        }
+        if (key === "s") {
+          tally.skipped++;
+          break;
+        }
+        if (key === "q") break walk;
+      }
+    }
+  } finally {
+    rl.close();
+  }
+  console.log(`\nApproved ${tally.approved}, rejected ${tally.rejected}, skipped ${tally.skipped}; ${proposedNodes(db, featureId).length} still proposed.`);
+  console.log(`Next: vault publish ${featureId} --listing <name.your-ens.eth>`);
+}
+
 // Handled by device-cli.ts, which is loaded only for these, so the rest of the vault never loads the Hedera SDK.
 const DEVICE_COMMANDS = new Set(["login", "device", "refill", "logout"]);
 
@@ -259,6 +330,38 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
     dir: path.join(opts.repoRoot, DEFAULT_TRAJECTORY_DIR),
     approvalsPath: path.join(opts.repoRoot, DEFAULT_APPROVALS_FILE),
   };
+
+  if (opts.command === "review") {
+    if (!opts.featureId && (opts.approveAll || opts.reject.length > 0)) {
+      throw new Error("Name the feature: vault review <featureId> --approve-all");
+    }
+    const db = openGraphDb(opts.dbPath, opts.repoRoot);
+    try {
+      if (!opts.featureId) {
+        console.log(JSON.stringify({ command: "review", features: listFeatureReviews(db) }, null, 2));
+        return 0;
+      }
+      if (opts.approveAll || opts.reject.length > 0) {
+        const featureId = opts.featureId;
+        // Rejections go first, so "--reject a --approve-all" approves everything except a.
+        rejectNodes(db, featureId, opts.reject);
+        const { approved, refused } = opts.approveAll ? approveAll(db, featureId) : { approved: [], refused: [] };
+        console.log(
+          JSON.stringify(
+            { command: "review", featureId, rejected: opts.reject, approved, refused, next: `vault publish ${featureId} --listing <name.your-ens.eth>` },
+            null,
+            2,
+          ),
+        );
+        // Refused nodes stay proposed; a non-zero exit tells scripts that not everything was approved.
+        return refused.length > 0 ? 1 : 0;
+      }
+      await reviewInteractively(db, opts.featureId);
+    } finally {
+      db.close();
+    }
+    return 0;
+  }
 
   if (opts.command === "publish") {
     if (!opts.featureId || !opts.listing) {

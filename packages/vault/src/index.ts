@@ -10,3 +10,4 @@ export * from "./trajectory.ts";
 export * from "./publish.ts";
 export * from "./sign.ts";
 export * from "./api.ts";
+export * from "./review.ts";
