@@ -14,7 +14,7 @@ const SELLER_WALLET = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"; // Hardhat a
 const ENDPOINT = `https://api.test/api/l/${LISTING}`;
 const TINYBARS = { ask: "20000000", pack: "500000000" }; // $0.01 and $0.25 at the stand-in rate
 
-type Setup = { records?: Record<string, string>; amount?: string; payTo?: string; env?: NodeJS.ProcessEnv; pocketTinybars?: number; connected?: boolean };
+type Setup = { records?: Record<string, string>; amount?: string; payTo?: string; upfront?: boolean; env?: NodeJS.ProcessEnv; pocketTinybars?: number; connected?: boolean };
 
 function setup(options: Setup = {}) {
   const records: Record<string, string> = { url: ENDPOINT, "eth.buymychat.ask_price": "0.01", "eth.buymychat.pack_price": "0.25", ...options.records };
@@ -33,7 +33,7 @@ function setup(options: Setup = {}) {
     const paid = new Headers(init?.headers).has("PAYMENT-SIGNATURE");
     state.requests.push({ url, paid });
     if (!paid) {
-      const accepted = { scheme: "exact", network: "hedera:testnet" as const, asset: "0.0.0", amount: options.amount ?? TINYBARS[product], payTo: options.payTo ?? "0.0.900", maxTimeoutSeconds: 120, extra: { feePayer: "0.0.7162784" } };
+      const accepted = { scheme: "exact", network: "hedera:testnet" as const, asset: "0.0.0", amount: options.amount ?? TINYBARS[product], payTo: options.payTo ?? "0.0.900", maxTimeoutSeconds: 120, extra: { feePayer: "0.0.7162784", ...(options.upfront ? { paymentFlow: "upfront" } : {}) } };
       const required = encodePaymentRequiredHeader({ x402Version: 2, error: "Payment required", resource: { url, description: "", mimeType: "application/json" }, accepts: [accepted] });
       return Response.json({ error: "Payment required" }, { status: 402, headers: { "PAYMENT-REQUIRED": required } });
     }
@@ -145,4 +145,24 @@ test("buy saves a Pack under .buymychat/ with the seller in its name, and never 
   const before = state.requests.length;
   await assert.rejects(buyer.buy(LISTING, "chats"), /doesn't sell Chats/);
   assert.equal(state.requests.length, before);
+});
+
+test("an upfront payment's 503 (the Broker's refund) is final: no retry with a spent payment", async () => {
+  const { buyer, state } = setup({ upfront: true, env: { BUYMYCHAT_MAX_SPEND: "0.01" } });
+  state.paidStatus = 503;
+  await assert.rejects(buyer.ask("Q", LISTING), /couldn't sell right now, so nothing was kept from your pocket: stand-in failure/);
+  assert.equal(state.requests.filter((r) => r.paid).length, 1);
+  state.paidStatus = 200;
+  assert.equal((await buyer.ask("Q", LISTING)).paid?.usd, "0.01"); // the refunded price went back under the cap
+});
+
+test("connect refuses or explains every case that can't open the MetaMask page", async () => {
+  const offline = setup({ connected: false }).buyer;
+  assert.match(await offline.connect(), /^Not connected yet\. Ask the user which they want/);
+  assert.match(await offline.connect("a.buymychat.eth", "b"), /not both/);
+  await assert.rejects(offline.connect("alice.eth"), /Only your own <label>\.buymychat\.eth name works here/);
+  await assert.rejects(offline.connect("nobody.buymychat.eth"), /isn't claimed yet\. To claim it for free, call connect with claimLabel "nobody"/);
+  await assert.rejects(offline.connect(undefined, "seller"), /seller\.buymychat\.eth is already claimed/);
+  await assert.rejects(offline.connect(undefined, "ab"), /3 to 32 characters/);
+  assert.match(await setup().buyer.connect(), /^Connected as buyer\.buymychat\.eth/);
 });
