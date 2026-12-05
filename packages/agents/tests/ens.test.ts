@@ -33,6 +33,7 @@ import {
   hederaEntityToEvmAddress,
   listingInputFromFeatureNode,
   mergeListingsIndex,
+  ownerOptionsFromFlags,
   normalizeEnsName,
   parseAgentRecords,
   parseEnsOwnerPrivateKey,
@@ -506,4 +507,16 @@ test("listing prices must be ones the paid routes can charge", () => {
   assert.throws(() => listing("0.01", "0"), /Invalid listing pack price/);
   assert.equal(listing("0.01", "0.25").texts[ENS_TEXT_KEYS.price], "0.01");
   assert.equal(listing("123456789.12345678").texts[ENS_TEXT_KEYS.price], "123456789.12345678");
+});
+
+test("--owner maps a seeded name to its owner, and an owner is never used as a payout account", () => {
+  const tyra = "0x000000000000000000000000000000000000dEaD";
+  const options = ownerOptionsFromFlags([{ ens: "Tyra.buymychat.eth", account: tyra.toLowerCase() as `0x${string}` }], "buymychat.eth");
+  assert.deepEqual(options, { tyraOwner: tyra });
+  assert.throws(() => ownerOptionsFromFlags([{ ens: "someone.else.eth", account: tyra }], "buymychat.eth"), /only works for the seeded names/);
+
+  const plan = buildSeedTreePlan({ parentName: "buymychat.eth", tyraOwner: tyra, tyraHederaAccountId: null });
+  const spec = plan.agents.find((a) => a.ens === "tyra.buymychat.eth")!;
+  assert.equal(spec.owner, tyra);
+  assert.deepEqual(spec.datas, {}, "no payment-preference or ENSIP-28 record from a MetaMask address");
 });

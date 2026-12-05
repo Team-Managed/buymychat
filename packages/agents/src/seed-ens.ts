@@ -5,6 +5,7 @@ import { getAddress, type Address } from "viem";
 import {
   buildSeedTreePlan,
   delegateSubtreeAccess,
+  ownerOptionsFromFlags,
   listListings,
   readAgent,
   seedBuymychatEnsTree,
@@ -24,6 +25,7 @@ type CliFlags = {
   minalUrl?: string;
   mcpEndpoint?: string;
   delegations: Array<{ ens: string; account: Address }>;
+  owners: Array<{ ens: string; account: Address }>;
   dryRun: boolean;
   force: boolean;
   verify: boolean;
@@ -46,6 +48,7 @@ function loadRepoEnvIfNeeded(): void {
 function parseArgs(argv: string[]): CliFlags {
   const flags: CliFlags = {
     delegations: [],
+    owners: [],
     dryRun: false,
     force: false,
     verify: false,
@@ -108,13 +111,14 @@ function parseArgs(argv: string[]): CliFlags {
         flags.mcpEndpoint = next;
         i++;
         break;
-      case "--delegate": {
-        if (!next) throw new Error("--delegate requires <ens>=<evmAddress>.");
+      case "--delegate":
+      case "--owner": {
+        if (!next) throw new Error(`${arg} requires <ens>=<evmAddress>.`);
         const eq = next.indexOf("=");
         if (eq <= 0 || eq === next.length - 1) {
-          throw new Error(`Invalid --delegate format "${next}"; expected <ens>=<evmAddress>.`);
+          throw new Error(`Invalid ${arg} format "${next}"; expected <ens>=<evmAddress>.`);
         }
-        flags.delegations.push({
+        (arg === "--owner" ? flags.owners : flags.delegations).push({
           ens: next.slice(0, eq).trim(),
           account: getAddress(next.slice(eq + 1).trim()),
         });
@@ -160,6 +164,7 @@ async function main(): Promise<void> {
     tyraUrl: flags.tyraUrl,
     minalUrl: flags.minalUrl,
     mcpEndpoint: flags.mcpEndpoint,
+    ...ownerOptionsFromFlags(flags.owners, flags.parentName),
     listings,
     listingOverrides: {
       priceUsd: flags.priceUsd,
@@ -204,6 +209,7 @@ async function main(): Promise<void> {
           subregistry: a.subregistry,
           updatedTexts: a.updatedTexts,
           updatedDatas: a.updatedDatas,
+          updatedAddress: a.updatedAddress,
           txCount: a.txHashes.length,
         })),
         listings: result.listings.map((l) => ({

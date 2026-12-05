@@ -8,6 +8,7 @@ import {
   getAddress,
   hexToBytes,
   http,
+  isAddressEqual,
   keccak256,
   parseAbi,
   toBytes,
@@ -2108,6 +2109,25 @@ export type SeedTreePlanOptions = {
   listingOverrides?: PublishListingOverrides;
 };
 
+const SEEDED_LABELS = ["broker", "tyra", "kunal", "minal", "reviewer"] as const;
+
+/** Turns `--owner <name>=<address>` pairs into the plan's `<label>Owner` options. Only our seeded names are allowed. */
+export function ownerOptionsFromFlags(
+  pairs: ReadonlyArray<{ ens: string; account: Address }>,
+  parentName: string = cleanText(process.env.ENS_PARENT_NAME) ?? DEFAULT_ENS_PARENT_NAME,
+): Partial<SeedTreePlanOptions> {
+  const parent = normalizeEnsName(parentName);
+  const out: Partial<SeedTreePlanOptions> = {};
+  for (const { ens, account } of pairs) {
+    const label = SEEDED_LABELS.find((l) => normalizeEnsName(ens) === `${l}.${parent}`);
+    if (!label) {
+      throw new Error(`--owner only works for the seeded names (${SEEDED_LABELS.map((l) => `${l}.${parent}`).join(", ")}), got "${ens}".`);
+    }
+    out[`${label}Owner`] = getAddress(account);
+  }
+  return out;
+}
+
 export type SeedEnsTreeOptions = EnsWriteOptions &
   SeedTreePlanOptions & {
     forceRecords?: boolean;
@@ -2120,6 +2140,7 @@ export type SeededAgentOutcome = {
   subregistry: Address | null;
   updatedTexts: string[];
   updatedDatas: string[];
+  updatedAddress: Address | null;
   txHashes: Hex[];
 };
 
@@ -2191,6 +2212,7 @@ function buildSeedAgentSpec(input: {
     texts[ENS_TEXT_KEYS.hederaAsset] = hederaAssetId;
   }
 
+  // Payment data records come only from a Hedera account. The owner's MetaMask address is not a payout account.
   const datas: Record<string, Hex> = {};
   if (hederaAccountId !== null) {
     const payAddr = hederaEntityToEvmAddress(hederaAccountId);
@@ -2198,12 +2220,6 @@ function buildSeedAgentSpec(input: {
       { chainId: input.paymentChainId, address: payAddr },
     ]);
     datas[formatEnsip28AccountKey(input.paymentChainId, 0)] = payAddr.toLowerCase() as Hex;
-  } else if (resolvedAddress) {
-    datas["payment-preference"] = encodeEnsip31PaymentPreference([
-      { chainId: input.paymentChainId, address: resolvedAddress },
-    ]);
-    datas[formatEnsip28AccountKey(input.paymentChainId, 0)] =
-      resolvedAddress.toLowerCase() as Hex;
   }
 
   return {
@@ -2440,11 +2456,14 @@ export async function seedBuymychatEnsTree(
     const dirtyDatas = diffDataRecords(existing.datas, agent.datas, options.forceRecords);
     const updatedTexts = Object.keys(dirtyTexts);
     const updatedDatas = Object.keys(dirtyDatas);
+    // The ETH address record is what the API trusts as the name's owner (auth.ts). Set it when --owner gives one.
+    const updatedAddress =
+      agent.owner && !(existing.address && isAddressEqual(existing.address, agent.owner)) ? agent.owner : null;
 
-    if (updatedTexts.length > 0 || updatedDatas.length > 0) {
+    if (updatedTexts.length > 0 || updatedDatas.length > 0 || updatedAddress) {
       const batch = await setRecordsBatch(
         agent.ens,
-        { texts: dirtyTexts, datas: dirtyDatas },
+        { texts: dirtyTexts, datas: dirtyDatas, address: updatedAddress },
         { client: publicClient, walletClient, resolver: sub.resolver },
       );
       if (batch.txHash) {
@@ -2460,6 +2479,7 @@ export async function seedBuymychatEnsTree(
       subregistry: subregistryAddress,
       updatedTexts,
       updatedDatas,
+      updatedAddress,
       txHashes: agentTxHashes,
     });
   }
