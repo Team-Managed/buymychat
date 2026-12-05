@@ -1,6 +1,10 @@
 import readline from "node:readline/promises";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
-import { postToApi, sellerCredentials, signWithdraw } from "@buymychat/vault";
+import { parseLinkFlags, postToApi, sellerCredentials, signWithdraw } from "@buymychat/vault";
+import { runCli } from "@buymychat/vault/cli";
+import { listingExistsVia, membersCalls, membersValue, projectRecordCalls, type EnsCall, type EnsChain } from "@buymychat/wallet/ens-records";
+import { createPublicClient, http, type Address, type Hex } from "viem";
+import { sepolia } from "viem/chains";
 import { createPayment, HASHSCAN_URL, readDevice, type DeviceFile } from "@buymychat/wallet";
 import { createBuyer, sepoliaEns, type Ens, type Product } from "buymychat-mcp/buyer";
 import { parseLinks } from "./records.ts";
@@ -22,6 +26,10 @@ export type Context = {
   print: (line: string) => void;
   /** The folder bought products are saved in (.buymychat/ inside it). */
   dir?: string;
+  /** Sepolia, for ENS record writes. Tests stand in for it. */
+  chain?: EnsChain;
+  /** Sends ENS calls from the seller's wallet; defaults to the local MetaMask page. Returns the transaction hashes. */
+  sign?: (title: string, calls: EnsCall[], wallet: Address) => Promise<Hex[]>;
 };
 
 export function defaultContext(): Context {
@@ -47,8 +55,19 @@ const hbar = (tinybars: string | bigint | number) => `${Number(tinybars) / 1e8} 
 const tx = (txId: string) => `${HASHSCAN_URL}/transaction/${txId}`;
 type Row = Record<string, unknown>;
 
-/** Why a command can't run yet: the API it needs is another ticket's, not merged. */
-const notYet = (what: string, ticket: string) => new Error(`${what} isn't available yet: it needs ${ticket} on our API.`);
+/**
+ * The vault's `price` writes all three price records, so a price not named here keeps its current value, and
+ * `--pack ""` stops selling the Pack. Null when no price was named: then price only shows them.
+ */
+export function priceArgv(listing: string, given: Record<string, unknown>, current: Partial<Record<Product, string>>): string[] | null {
+  if (!(["ask", "pack", "chats"] as const).some((p) => given[p] !== undefined)) return null;
+  const argv = ["price", listing];
+  for (const product of ["ask", "pack", "chats"] as const) {
+    const usd = given[product] !== undefined ? String(given[product]) : current[product];
+    if (usd !== undefined) argv.push(`--${product}`, usd);
+  }
+  return argv;
+}
 
 type Command = {
   options?: ParseArgsOptionsConfig;
@@ -87,6 +106,17 @@ export function createSession(ctx: Context) {
   }
   const underMe = (label: string) => (label.includes(".") ? label.toLowerCase() : `${label.toLowerCase()}.${me()}`);
   const pricesUsd = (name: string) => buyer.prices(name);
+  const chain = () => ctx.chain ?? createPublicClient({ chain: sepolia, transport: http(ctx.env.SEPOLIA_RPC_URL || undefined) });
+  async function sign(title: string, calls: EnsCall[], wallet: Address): Promise<string[]> {
+    const hashes = ctx.sign ? await ctx.sign(title, calls, wallet) : await (await import("@buymychat/wallet/sign-calls")).signCalls({ title, calls, wallet, log: (line) => console.error(dim(line)) });
+    return hashes.map((hash) => `https://sepolia.etherscan.io/tx/${hash}`);
+  }
+  /** A project's members record, or null when it has none. */
+  async function membersOf(project: string): Promise<string[] | null> {
+    const record = await ctx.ens.text(project, "eth.buymychat.members");
+    return record ? record.split(",").map((m) => m.trim()).filter(Boolean) : null;
+  }
+
   /** Buys a Pack or Chats; the buyer signs every such request, so something this wallet already has comes free (BMC-76). */
   function buy([listing, product]: string[], again: boolean) {
     if (product !== "pack" && product !== "chats") throw new Error(`Usage: buymychat ${again ? "download" : "buy"} <listing> pack|chats`);
@@ -172,23 +202,48 @@ export function createSession(ctx: Context) {
       positionals: [1, 1],
       usage: "price <label> [--ask <usd>] [--pack <usd>] [--chats <usd>]",
       run: async ({ values, positionals }) => {
-        if (values.ask || values.pack || values.chats) throw notYet("Changing prices", "BMC-60's ENS records writer");
         const listing = underMe(positionals[0]!);
-        return { listing, pricesUsd: await pricesUsd(listing) };
+        const current = await pricesUsd(listing);
+        const argv = priceArgv(listing, values, current);
+        if (!argv) return { listing, pricesUsd: current };
+        const code = await runCli(argv);
+        if (code !== 0) throw new Error("The prices weren't changed.");
+        return undefined; // the vault printed its reply
       },
     },
     project: {
-      options: { members: { type: "string" }, add: { type: "string" }, remove: { type: "string" }, github: { type: "string" }, link: { type: "string", multiple: true } },
+      options: { members: { type: "string" }, description: { type: "string" }, add: { type: "string" }, remove: { type: "string" }, github: { type: "string" }, link: { type: "string", multiple: true } },
       positionals: [2, 2],
       usage: "project create <label> | project members <project> [--add <name>] [--remove <name>]",
       run: async ({ values, positionals }) => {
         const [sub, label] = positionals as [string, string];
-        if (sub === "create") throw notYet("project create", "BMC-60's ENS records writer");
+        const names = (key: string) => (values[key] ? String(values[key]).split(",").map((m) => m.trim().toLowerCase()).filter(Boolean) : []);
+        if (sub === "create") {
+          const creds = sellerCredentials(ctx.env);
+          const { project, calls } = await projectRecordCalls(
+            {
+              seller: creds.seller,
+              label,
+              description: values.description ? String(values.description) : `The ${label} project by ${creds.seller}`,
+              members: names("members"),
+              apiUrl: creds.apiUrl,
+              ...(values.github ? { github: String(values.github) } : {}),
+              ...(values.link ? { links: parseLinkFlags(values.link as string[]) } : {}),
+            },
+            { client: chain(), wallet: creds.wallet, isListing: listingExistsVia(creds.apiUrl, ctx.fetchFn) },
+          );
+          return { project, members: membersValue(creds.seller, names("members")).split(","), transactions: await sign(`Create the project ${project}`, calls, creds.wallet) };
+        }
         if (sub !== "members") throw new Error("Usage: buymychat project create <label> | project members <project>");
-        if (values.add || values.remove) throw notYet("Changing members", "BMC-60's ENS records writer");
         const project = underMe(label);
-        const record = await ctx.ens.text(project, "eth.buymychat.members");
-        return { project, members: record ? record.split(",").map((m) => m.trim()).filter(Boolean) : [] };
+        const members = (await membersOf(project)) ?? [];
+        const add = names("add");
+        const remove = new Set(names("remove"));
+        if (!add.length && !remove.size) return { project, members };
+        const next = [...new Set([...members, ...add])].filter((m) => !remove.has(m));
+        const wallet = sellerCredentials(ctx.env).wallet;
+        const transactions = await sign(`Change the members of ${project}`, await membersCalls(project, next, { client: chain() }), wallet);
+        return { project, members: next, transactions };
       },
     },
     withdraw: {
@@ -225,6 +280,7 @@ export function createSession(ctx: Context) {
     const result = (await command.run({ values, positionals }).catch((error: unknown) => {
       throw new Error(cliWords(error instanceof Error ? error.message : String(error)));
     })) as Row;
+    if (result === undefined) return 0; // a vault command printed its own reply
     if (values.json) ctx.print(JSON.stringify({ command: argv[0], ...result }, null, 2));
     else for (const line of render(argv[0]!, result)) ctx.print(line);
     return 0;
