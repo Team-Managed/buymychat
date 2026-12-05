@@ -60,6 +60,10 @@ export function buildPublishBody(
   if (graph.nodes.length === 0) {
     throw new Error(`Feature ${featureId} has no approved nodes. Approve them first, then publish.`);
   }
+  // The store takes the listing's title from the feature node, so a listing without it would have no title.
+  if (!graph.nodes.some((node) => node.id === featureId)) {
+    throw new Error(`Approve the feature node ${featureId} itself before publishing: vault review ${featureId}`);
+  }
   // Fields are copied one by one, so a new column in the local graph never leaks by default.
   return {
     owner: target.owner,
