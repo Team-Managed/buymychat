@@ -2,6 +2,7 @@ import { HeroPixelBridge } from "../components/HeroPixelBridge";
 import { AgentLogosMarquee } from "../components/AgentLogosMarquee";
 import { FeaturesIsometricBento } from "../components/FeaturesIsometricBento";
 import { FeaturesBranchDiagram } from "../components/FeaturesBranchDiagram";
+import { PartnerLogo, type PartnerName } from "../components/PartnerLogo";
 import { CopyCommand } from "../components/ui/copy-command";
 import { EmptyState, StatTile } from "../components/ui/utility";
 import { SyntheticBadge, TxLink } from "../components/ui/domain";
@@ -19,6 +20,21 @@ type LiveListing = { listing: string; title: string | null; synthetic: boolean; 
 type LiveSale = { listing: string; kind: string; txId: string; createdAt: string };
 
 // `dataset` is the pre-BMC-49 name of `chats`.
+const BUILT_ON: Array<{ name: PartnerName; label: string }> = [
+  { name: "hedera", label: "Hedera" },
+  { name: "x402", label: "x402" },
+  { name: "blocky402", label: "Blocky402" },
+  { name: "ens", label: "ENS" },
+  { name: "particle", label: "ParticleCS" },
+  { name: "bloxchain", label: "Bloxchain" },
+  { name: "metamask", label: "MetaMask" },
+];
+const CHATS_FROM: Array<{ name: PartnerName; label: string }> = [
+  { name: "claude", label: "Claude Code" },
+  { name: "codex", label: "Codex" },
+  { name: "antigravity", label: "Antigravity" },
+];
+
 const SALE_KINDS: Record<string, string> = { ask: "Ask", pack: "Pack", chats: "Chats", dataset: "Chats", broker: "Broker Ask" };
 
 // Each source fails on its own: a down store or a missing env var shows that tile's empty state, never an error page.
@@ -71,6 +87,15 @@ export default async function HomePage() {
           <HeroPixelBridge side="right" />
         </div>
         <div className="hero-index"><span>01 / 04</span><span>Knowledge that compounds</span><span>↓</span></div>
+      </section>
+
+      <section className="built-on" aria-label="Built on">
+        <div className="wrap built-on-row">
+          <span className="stat-label">Built on</span>
+          <ul>{BUILT_ON.map((p) => <li key={p.name}><PartnerLogo name={p.name} size={18} decorative />{p.label}</li>)}</ul>
+          <span className="stat-label">Chats from</span>
+          <ul>{CHATS_FROM.map((p) => <li key={p.name}><PartnerLogo name={p.name} size={18} decorative />{p.label}</li>)}</ul>
+        </div>
       </section>
 
       <section className="creator-section" id="features">
