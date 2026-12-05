@@ -41,7 +41,11 @@ export async function askListing(
 ): Promise<Record<string, unknown>> {
   const hits = await searchNodes(sql, question, { listing, limit: MAX_ANSWER_NODES });
   // A plain-language question often matches no node word for word; then the model reads the whole listing.
-  const nodes = await getNodes(sql, listing, hits.length > 0 ? hits.map((hit) => hit.id) : undefined);
+  // Best match first, so the budget below drops the weakest ones (getNodes returns oldest first).
+  const rank = new Map(hits.map((hit, i) => [hit.id, i]));
+  const nodes = (await getNodes(sql, listing, hits.length > 0 ? hits.map((hit) => hit.id) : undefined)).sort(
+    (a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0),
+  );
   const picked: PaidNode[] = [];
   let chars = 0;
   for (const node of nodes.slice(0, MAX_ANSWER_NODES)) {
