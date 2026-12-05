@@ -1,7 +1,13 @@
 import "server-only";
 import type { Sql } from "./db.ts";
 import { HttpError, verifyPublish, type VerifyOptions } from "./auth.ts";
-import { replaceFeature } from "./store.ts";
+import { countOtherFeatures, replaceFeature } from "./store.ts";
+
+export type PublishLimits = { maxBytes: number; maxFeaturesPerOwner: number; maxFeaturesTotal: number };
+
+// Any ENS name can publish, and test-network names are free, so the store needs ceilings.
+// shortcut: counts are read before the write, so two parallel publishes of new features can pass a limit by one each.
+export const PUBLISH_LIMITS: PublishLimits = { maxBytes: 512_000, maxFeaturesPerOwner: 20, maxFeaturesTotal: 500 };
 
 export type HandlerResult = { status: number; body: Record<string, unknown> };
 
@@ -17,9 +23,23 @@ export async function respond(name: string, run: () => Promise<Record<string, un
 }
 
 /** POST /api/publish: a creator replaces one feature's published rows (BMC-47). */
-export function handlePublish(request: unknown, deps: { sql: Sql; verify: VerifyOptions }): Promise<HandlerResult> {
+export function handlePublish(
+  request: unknown,
+  deps: { sql: Sql; verify: VerifyOptions; limits?: PublishLimits },
+): Promise<HandlerResult> {
+  const limits = deps.limits ?? PUBLISH_LIMITS;
   return respond("publish", async () => {
+    if (JSON.stringify(request ?? null).length > limits.maxBytes) {
+      throw new HttpError(413, `One feature may be at most ${Math.round(limits.maxBytes / 1000)} KB. Split it and publish again.`);
+    }
     const signed = await verifyPublish(request, deps.verify);
+    const others = await countOtherFeatures(deps.sql, signed.owner, signed.featureId);
+    if (others.owner >= limits.maxFeaturesPerOwner) {
+      throw new HttpError(403, `${signed.owner} already has ${others.owner} features, the most one creator can publish.`);
+    }
+    if (others.total >= limits.maxFeaturesTotal) {
+      throw new HttpError(503, "The store is full for now. Try again later.");
+    }
     const ids = new Set(signed.nodes.map((node) => node.id));
     // The store's foreign keys would reject these too; a clear 400 beats a 500.
     if (signed.edges.some((edge) => !ids.has(edge.src) || !ids.has(edge.dst))) {

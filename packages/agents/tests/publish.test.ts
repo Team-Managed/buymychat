@@ -4,7 +4,7 @@ import { isAddressEqual } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { signPublish, type PublishBody } from "@buymychat/vault";
 import { handlePublish } from "../src/publish.ts";
-import { getPreview } from "../src/store.ts";
+import { getPreview, replaceFeature } from "../src/store.ts";
 import { testSql } from "./helpers.ts";
 
 // Throwaway test keys (Hardhat accounts 0 and 1). Never fund them.
@@ -46,4 +46,20 @@ test("POST /api/publish stores a signed feature, and refuses strangers and dangl
   // A second feature can't take a listing name that's already published.
   const clash = await handlePublish(await signPublish({ ...body, featureId: "other", nodes: body.nodes.slice(0, 1), edges: [], provenance: [] }, CREATOR), deps);
   assert.equal(clash.status, 409);
+});
+
+test("publish limits: request size, features per creator and features in the store; republishing always passes", async (t) => {
+  const sql = await testSql();
+  t.after(() => sql.close());
+  const limits = { maxBytes: 4_000, maxFeaturesPerOwner: 1, maxFeaturesTotal: 2 };
+  const deps = { sql, verify: { isController }, limits };
+  assert.equal((await handlePublish(await signPublish(body, CREATOR), deps)).status, 200);
+  assert.equal((await handlePublish(await signPublish({ ...body, synthetic: true }, CREATOR), deps)).status, 200); // republish
+  const second = { ...body, featureId: "second", listing: "second.kunal.buymychat.eth", nodes: body.nodes.slice(0, 1), edges: [], provenance: [] };
+  assert.equal((await handlePublish(await signPublish(second, CREATOR), deps)).status, 403);
+  const huge = { ...body, nodes: [{ ...body.nodes[0]!, body: "x".repeat(5_000) }], edges: [], provenance: [] };
+  assert.equal((await handlePublish(await signPublish(huge, CREATOR), deps)).status, 413);
+  await replaceFeature(sql, { ...second, owner: "tyra.buymychat.eth", listing: "second.tyra.buymychat.eth", contentHash: "0x" });
+  const third = await signPublish({ ...second, featureId: "third", listing: "third.kunal.buymychat.eth" }, CREATOR);
+  assert.equal((await handlePublish(third, { ...deps, limits: { ...limits, maxFeaturesPerOwner: 10 } })).status, 503);
 });

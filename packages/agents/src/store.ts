@@ -59,6 +59,17 @@ export async function replaceFeature(sql: Sql, rows: FeatureRows, publishedAt = 
   ]);
 }
 
+/** Features held by this owner and by everyone, not counting the one being republished. */
+export async function countOtherFeatures(sql: Sql, owner: string, featureId: string): Promise<{ owner: number; total: number }> {
+  const [row] = await sql.query(
+    `SELECT count(*) FILTER (WHERE owner = $1 AND feature_id <> $2)::int AS owner_count,
+            count(*) FILTER (WHERE NOT (owner = $1 AND feature_id = $2))::int AS total_count
+     FROM features`,
+    [owner, featureId],
+  );
+  return { owner: Number(row?.owner_count ?? 0), total: Number(row?.total_count ?? 0) };
+}
+
 const SUMMARY_COLUMNS = `f.listing, f.owner, f.feature_id, f.project, f.synthetic, f.published_at,
   (SELECT n.title FROM nodes n WHERE n.owner = f.owner AND n.feature_id = f.feature_id AND n.id = f.feature_id) AS title,
   (SELECT count(*) FROM nodes n WHERE n.owner = f.owner AND n.feature_id = f.feature_id)::int AS node_count`;
