@@ -115,11 +115,11 @@ export async function packListing(
   if (!preview) throw new HttpError(404, `${listing} is not published`);
   const root = nodes.find((n) => n.id === preview.feature.featureId);
   const feature = { id: preview.feature.featureId, title: preview.feature.title ?? root?.title ?? listing, body: root?.body ?? "", synthetic: options.synthetic };
-  // Every quote cites its session (Agent context 6).
-  const excerpts = nodes.flatMap((n) => n.quotes.flatMap((q) => (q.quote ? [{ nodeId: n.id, sessionHash: q.sessionHash, text: q.quote }] : [])));
+  // Every quote cites its chat (Agent context 6).
+  const excerpts = nodes.flatMap((n) => n.quotes.flatMap((q) => (q.quote ? [{ nodeId: n.id, chatHash: q.chatHash, text: q.quote }] : [])));
 
   const lines = [`# ${labelSynthetic(feature.title, options.synthetic)}`, ""];
-  if (options.synthetic) lines.push("> **[SYNTHETIC]** Built from synthetic demo transcripts.", "");
+  if (options.synthetic) lines.push("> **[SYNTHETIC]** Built from synthetic demo chats.", "");
   lines.push(`Source: \`${listing}\`${options.parent ? `, forked from \`${options.parent}\`` : ""}`, "");
   if (feature.body.trim()) lines.push(feature.body.trim(), "");
   for (const [heading, types] of PACK_SECTIONS) {
@@ -128,7 +128,7 @@ export async function packListing(
     lines.push(`## ${heading}`, "", ...items.map((n) => `- **${n.title}** [node:${n.id}]${n.body.trim() ? ` ${n.body.trim().replace(/\s+/g, " ")}` : ""}`), "");
   }
   if (excerpts.length > 0) {
-    lines.push("## Quotes", "", ...excerpts.map((e) => `- [node:${e.nodeId}] (session ${e.sessionHash}) ${JSON.stringify(e.text)}`), "");
+    lines.push("## Quotes", "", ...excerpts.map((e) => `- [node:${e.nodeId}] (chat ${e.chatHash}) ${JSON.stringify(e.text)}`), "");
   }
 
   console.log(`pack ok listing=${listing} nodes=${nodes.length}`);

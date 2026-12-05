@@ -8,7 +8,7 @@ import { respond, type HandlerResult } from "./publish.ts";
 
 // Device login (BMC-54, Agent context §7.15). The owner approves a device once from MetaMask, the device registers
 // that approval here, and from then on it signs publish and model calls with its own key. No wallet key sits in a
-// file on the creator's laptop, and the owner can cut a device off without touching their main key.
+// file on the seller's laptop, and the owner can cut a device off without touching their main key.
 
 /** Approvals longer than this are refused, so a forgotten device doesn't stay trusted forever. */
 export const MAX_APPROVAL_SECONDS = 365 * 24 * 3600;

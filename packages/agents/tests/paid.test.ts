@@ -7,7 +7,7 @@ import { ExactHederaScheme } from "@x402/hedera/exact/server";
 import { askListing } from "../src/knowledge.ts";
 import { handlePaid, quote, usdToTinybars, type ListingRecords, type PaidDeps } from "../src/paid.ts";
 import { listSales } from "../src/sales.ts";
-import { replaceFeature } from "../src/store.ts";
+import { replaceListing } from "../src/store.ts";
 import { testSql } from "./helpers.ts";
 
 const at = "2026-12-05T10:00:00.000Z";
@@ -17,8 +17,8 @@ const RECORDS: ListingRecords = { price: "0.01", packPrice: "0.25", payTo: "0.0.
 
 async function published() {
   const sql = await testSql();
-  await replaceFeature(sql, {
-    owner: "kunal.buymychat.eth",
+  await replaceListing(sql, {
+    seller: "kunal.buymychat.eth",
     featureId: "f-x402",
     project: "buymychat.kunal.buymychat.eth",
     listing: LISTING,
@@ -29,7 +29,7 @@ async function published() {
       { id: "d1", type: "decision", title: "Settle in HBAR", body: "PAID BODY: USDC needs token association", data: {}, createdAt: at },
     ],
     edges: [{ src: "d1", dst: "f-x402", type: "DECIDED_FOR" }],
-    provenance: [{ nodeId: "d1", sessionHash: "843d6add9a1164e1", messageId: "m1", quote: "PAID QUOTE" }],
+    provenance: [{ nodeId: "d1", chatHash: "843d6add9a1164e1", messageId: "m1", quote: "PAID QUOTE" }],
   });
   return sql;
 }
@@ -210,7 +210,7 @@ test("the pack carries bodies, quotes with their session, and Markdown, for a se
   assert.equal(response.status, 200, JSON.stringify(pack));
   assert.equal(pack.synthetic, true); // the ENS flag counts, not only the store's
   assert.equal(pack.nodes.length, 2);
-  assert.deepEqual(pack.excerpts, [{ nodeId: "d1", sessionHash: "843d6add9a1164e1", text: "PAID QUOTE" }]);
+  assert.deepEqual(pack.excerpts, [{ nodeId: "d1", chatHash: "843d6add9a1164e1", text: "PAID QUOTE" }]);
   assert.deepEqual(pack.edges, [{ src: "d1", dst: "f-x402", type: "DECIDED_FOR" }]);
   assert.match(pack.markdown, /^# \[Synthetic\] x402 on Hedera/);
   assert.match(pack.markdown, /\*\*Settle in HBAR\*\* \[node:d1\] PAID BODY/);

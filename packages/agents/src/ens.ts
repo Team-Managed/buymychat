@@ -475,7 +475,7 @@ function slugifyPackName(title: string): string {
 }
 
 // Where our hosted app lives. Every URL the seed or publishListing writes points at a route here that exists
-// (/api/l/<name>, /api/broker, /api/listings?owner=<name>), never at a made-up host.
+// (/api/l/<name>, /api/broker, /api/listings?seller=<name>), never at a made-up host.
 function hostedAppUrl(): string {
   const url = (cleanText(process.env.BUYMYCHAT_API_URL) ?? "https://buymychat.vercel.app").replace(/\/+$/, "");
   // ENS records are public, so a local test URL such as http://localhost:3000 must never end up in them.
@@ -2068,8 +2068,8 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
 
   const app = hostedAppUrl();
   const brokerUrl = cleanText(options.brokerUrl) ?? `${app}/api/broker`;
-  const kunalUrl = cleanText(options.kunalUrl) ?? `${app}/api/listings?owner=kunal.${parentName}`;
-  const tyraUrl = cleanText(options.tyraUrl) ?? `${app}/api/listings?owner=tyra.${parentName}`;
+  const kunalUrl = cleanText(options.kunalUrl) ?? `${app}/api/listings?seller=kunal.${parentName}`;
+  const tyraUrl = cleanText(options.tyraUrl) ?? `${app}/api/listings?seller=tyra.${parentName}`;
 
   const brokerHederaAccountId =
     options.brokerHederaAccountId !== undefined
@@ -2105,7 +2105,7 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
       label: "tyra",
       parentName,
       description:
-        "Knowledge agent serving Tyra's approved engineering sessions and feature packs",
+        "Tyra's listings: Asks and Packs from her approved coding chats",
       url: tyraUrl,
       agentContext: cleanText(options.tyraAgentContext),
       synthetic: false,
@@ -2119,7 +2119,7 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
       label: "kunal",
       parentName,
       description:
-        "Knowledge agent serving Kunal's approved engineering sessions and feature packs",
+        "Kunal's listings: Asks and Packs from his approved coding chats",
       url: kunalUrl,
       agentContext: cleanText(options.kunalAgentContext),
       synthetic: false,

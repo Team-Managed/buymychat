@@ -4,7 +4,7 @@ import { isAddressEqual } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { signPublish, type PublishBody } from "@buymychat/vault";
 import { handlePublish } from "../src/publish.ts";
-import { getPreview, replaceFeature } from "../src/store.ts";
+import { getPreview, replaceListing } from "../src/store.ts";
 import { testSql } from "./helpers.ts";
 
 // Throwaway test keys (Hardhat accounts 0 and 1). Never fund them.
@@ -48,10 +48,10 @@ test("POST /api/publish stores a signed feature, and refuses strangers and dangl
   assert.equal(clash.status, 409);
 });
 
-test("publish limits: request size, features per creator and features in the store; republishing always passes", async (t) => {
+test("publish limits: request size, listings per seller and listings in the store; republishing always passes", async (t) => {
   const sql = await testSql();
   t.after(() => sql.close());
-  const limits = { maxBytes: 4_000, maxFeaturesPerOwner: 1, maxFeaturesTotal: 2 };
+  const limits = { maxBytes: 4_000, maxListingsPerSeller: 1, maxListingsTotal: 2 };
   const deps = { sql, verify: { isController }, limits };
   assert.equal((await handlePublish(await signPublish(body, CREATOR), deps)).status, 200);
   assert.equal((await handlePublish(await signPublish({ ...body, synthetic: true }, CREATOR), deps)).status, 200); // republish
@@ -59,9 +59,9 @@ test("publish limits: request size, features per creator and features in the sto
   assert.equal((await handlePublish(await signPublish(second, CREATOR), deps)).status, 403);
   const huge = { ...body, nodes: [{ ...body.nodes[0]!, body: "x".repeat(5_000) }], edges: [], provenance: [] };
   assert.equal((await handlePublish(await signPublish(huge, CREATOR), deps)).status, 413);
-  await replaceFeature(sql, { ...second, owner: "tyra.buymychat.eth", listing: "second.tyra.buymychat.eth", contentHash: "0x" });
+  await replaceListing(sql, { ...second, seller: "tyra.buymychat.eth", listing: "second.tyra.buymychat.eth", contentHash: "0x" });
   const third = await signPublish({ ...second, featureId: "third", listing: "third.kunal.buymychat.eth" }, CREATOR);
-  assert.equal((await handlePublish(third, { ...deps, limits: { ...limits, maxFeaturesPerOwner: 10 } })).status, 503);
+  assert.equal((await handlePublish(third, { ...deps, limits: { ...limits, maxListingsPerSeller: 10 } })).status, 503);
 });
 
 test("a malformed node, edge or quote gets a 400 that names it, not a 500", async (t) => {
@@ -74,7 +74,7 @@ test("a malformed node, edge or quote gets a 400 that names it, not a 500", asyn
     ["bad date", { nodes: [feat, { ...dec, createdAt: "yesterday" }] }, /nodes\[1\]\.createdAt/],
     ["edge missing dst", { edges: [{ src: "dec", type: "SOLVES" } as never] }, /edges\[0\]\.dst/],
     ["unknown node type", { nodes: [feat, { ...dec, type: "secret" as never }] }, /nodes_type_check/],
-    ["duplicate node id", { nodes: [feat, dec, { ...dec }] }, /nodes_(pkey|seller_idx)/],
+    ["duplicate node id", { nodes: [feat, dec, { ...dec }] }, /nodes_pkey/],
   ];
   for (const [name, change, error] of cases) {
     const result = await handlePublish(await signPublish({ ...body, ...change }, CREATOR), deps);

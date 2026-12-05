@@ -11,7 +11,7 @@ test("the schema applies once and enforces the node and edge types", async (t) =
   assert.deepEqual(await migrate(sql), []); // each file runs once
 
   await sql.query(`INSERT INTO listings VALUES ('${SELLER}', 'f1', 'buymychat.${SELLER}', 'x402.${SELLER}', false, 'h', now())`);
-  for (const type of ["secret", "pack"]) {
+  for (const type of ["secret", "session", "pack"]) {
     await assert.rejects(
       sql.query(`INSERT INTO nodes (seller, feature_id, id, type, title, synthetic, created_at) VALUES ('${SELLER}', 'f1', 'n1', $1, 't', false, now())`, [type]),
       /check constraint/,
@@ -30,7 +30,7 @@ test("the schema applies once and enforces the node and edge types", async (t) =
   await assert.rejects(sql.query(`INSERT INTO listing_chats VALUES ('x402.${SELLER}', '${SELLER}', 'missing')`), /foreign key/);
 });
 
-test("006 keeps the code deployed before it working", async (t) => {
+test("006 keeps the code deployed before it working until 006b drops the old names", async (t) => {
   const sql = await testSql("005_sales.sql");
   t.after(() => sql.close());
   // Old rows, written the old way.
@@ -69,4 +69,8 @@ test("006 keeps the code deployed before it working", async (t) => {
   await sql.query(`INSERT INTO nodes (seller, feature_id, id, type, title, synthetic, created_at) VALUES ($1, 'f1', 'n3', 'fix', 'c', false, now())`, [SELLER]);
   assert.deepEqual(await sql.query("SELECT owner FROM nodes WHERE id = 'n3'"), [{ owner: SELLER }]);
 
+  assert.deepEqual(await migrate(sql), ["006b_drop_old_names.sql"]);
+  await assert.rejects(sql.query("SELECT owner FROM nodes"), /column "owner" does not exist/);
+  await assert.rejects(sql.query("SELECT * FROM features"), /does not exist/);
+  assert.equal((await sql.query("SELECT count(*)::int AS n FROM nodes"))[0]!.n, 2);
 });

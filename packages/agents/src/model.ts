@@ -10,10 +10,10 @@ import {
 import type { Sql } from "./db.ts";
 import { HttpError, verifyModelCall, type VerifyOptions } from "./auth.ts";
 import { respond, type HandlerResult } from "./publish.ts";
-import { adjustModelUsage, ALL_CREATORS, reserveModelTokens, type Tokens } from "./store.ts";
+import { adjustModelUsage, ALL_SELLERS, reserveModelTokens, type Tokens } from "./store.ts";
 
 // POST /api/model/redact and /api/model/extract (BMC-47, Agent context 7.11). The server holds the prompts,
-// the model ID and OPENAI_API_KEY; creators send signed data. Request text is never stored or logged.
+// the model ID and OPENAI_API_KEY; sellers send signed data. Request text is never stored or logged.
 
 const BUILDERS: Record<ModelTask, (input: never) => JsonSchemaRequest> = {
   redact: buildReviewRequest,
@@ -23,13 +23,13 @@ const BUILDERS: Record<ModelTask, (input: never) => JsonSchemaRequest> = {
 /** One batch per request. The vault's batches are far smaller; this stops anyone sending a whole book. */
 export const MAX_MODEL_INPUT_CHARS = 300_000;
 
-export type ModelCaps = { owner: Tokens; all: Tokens };
+export type ModelCaps = { seller: Tokens; all: Tokens };
 
 export function capsFromEnv(env: NodeJS.ProcessEnv = process.env): ModelCaps {
   const read = (value: string | undefined, fallback: number) => (value && Number(value) > 0 ? Number(value) : fallback);
   return {
-    owner: { inputTokens: read(env.MODEL_DAILY_INPUT_TOKENS, 2_000_000), outputTokens: read(env.MODEL_DAILY_OUTPUT_TOKENS, 400_000) },
-    // Every creator together. Test-network ENS names are free, so per-creator caps alone don't bound the bill.
+    seller: { inputTokens: read(env.MODEL_DAILY_INPUT_TOKENS, 2_000_000), outputTokens: read(env.MODEL_DAILY_OUTPUT_TOKENS, 400_000) },
+    // Every seller together. Test-network ENS names are free, so per-seller caps alone don't bound the bill.
     all: { inputTokens: read(env.MODEL_GLOBAL_DAILY_INPUT_TOKENS, 20_000_000), outputTokens: read(env.MODEL_GLOBAL_DAILY_OUTPUT_TOKENS, 4_000_000) },
   };
 }
@@ -58,10 +58,11 @@ export function handleModelCall(task: string, request: unknown, deps: ModelDeps)
 
     const day = (deps.now ?? new Date()).toISOString().slice(0, 10);
     const reserved = reservationFor(built);
-    const outcome = await reserveModelTokens(deps.sql, signed.owner, day, reserved, deps.caps);
-    if (outcome === "owner") throw new HttpError(429, `Daily model limit reached for ${signed.owner}. It resets at 00:00 UTC.`);
+    const seller = signed.owner; // the wire name until BMC-79
+    const outcome = await reserveModelTokens(deps.sql, seller, day, reserved, deps.caps);
+    if (outcome === "seller") throw new HttpError(429, `Daily model limit reached for ${seller}. It resets at 00:00 UTC.`);
     if (outcome === "all") throw new HttpError(429, "The service's daily model budget is used up. It resets at 00:00 UTC.");
-    const rows = [signed.owner, ALL_CREATORS];
+    const rows = [seller, ALL_SELLERS];
 
     let reply;
     try {
@@ -71,7 +72,7 @@ export function handleModelCall(task: string, request: unknown, deps: ModelDeps)
       await adjustModelUsage(deps.sql, rows, day, { inputTokens: -reserved.inputTokens, outputTokens: -reserved.outputTokens });
       // OpenAI's error text can name our organization or part of our key, so callers get a fixed message.
       const status = Number(/HTTP (\d{3})/.exec(error instanceof Error ? error.message : "")?.[1]) || null;
-      console.error(`model/${task} upstream failed owner=${signed.owner} status=${status ?? "network"}`);
+      console.error(`model/${task} upstream failed seller=${seller} status=${status ?? "network"}`);
       if (status && status !== 429 && status < 500) throw new HttpError(422, "The model rejected this request.");
       throw new HttpError(503, "The model is busy. Try again shortly.");
     }
@@ -80,7 +81,7 @@ export function handleModelCall(task: string, request: unknown, deps: ModelDeps)
       inputTokens: reply.inputTokens - reserved.inputTokens,
       outputTokens: reply.outputTokens - reserved.outputTokens,
     });
-    console.log(`model/${task} ok owner=${signed.owner} in=${reply.inputTokens} out=${reply.outputTokens}`);
+    console.log(`model/${task} ok seller=${seller} in=${reply.inputTokens} out=${reply.outputTokens}`);
     return reply;
   });
 }

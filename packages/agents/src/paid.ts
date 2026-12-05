@@ -21,7 +21,7 @@ import { findListing } from "./store.ts";
 
 // The paid routes, POST /api/l/<name>/ask and GET /api/l/<name>/pack (BMC-48, Agent context 7.4). Imported as
 // @buymychat/agents/paid, so free routes never load the Hedera SDK. Price and payTo come from the listing's ENS
-// records, and the buyer pays the creator directly through Blocky402: we hold no key and no money.
+// records, and the buyer pays the seller directly through Blocky402: we hold no key and no money.
 // x402 settings as Tyra proved them in PR #6 (BMC-11): HBAR 0.0.0 with an explicit AssetAmount, Blocky402 on testnet.
 // shortcut: Hedera testnet only, like the pockets; add mainnet once BMC-33 decides it.
 
@@ -210,7 +210,7 @@ export type Paid = { transaction: string; payer?: string };
  * Charges for one request through x402, then delivers. The payment is verified before `deliver` runs and settled
  * only after it succeeds, and the body goes out only once settled: no payment, no node bodies, and a failed answer
  * costs the buyer nothing. With `upfront`, x402's upfront flow settles before `deliver` instead, for work that costs
- * real money (the broker's slices): a replayed or drained payment then fails before anything is spent.
+ * real money (the broker's Asks): a replayed or drained payment then fails before anything is spent.
  * Each settled sale is recorded in `sales` (BMC-61) as `kind`, the offer's product unless given.
  */
 export async function sell(

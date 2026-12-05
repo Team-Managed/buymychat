@@ -476,7 +476,7 @@ test("seeded and listing URLs point at the hosted app, with no made-up endpoints
     assert.equal(broker.texts[ENS_TEXT_KEYS.url], "https://app.example/api/broker");
     assert.equal(broker.texts[ENS_TEXT_KEYS.mcpEndpoint], undefined);
     assert.equal(broker.texts[ENS_TEXT_KEYS.agentContext], undefined);
-    assert.equal(byEns.get("kunal.buymychat.eth")!.texts[ENS_TEXT_KEYS.url], "https://app.example/api/listings?owner=kunal.buymychat.eth");
+    assert.equal(byEns.get("kunal.buymychat.eth")!.texts[ENS_TEXT_KEYS.url], "https://app.example/api/listings?seller=kunal.buymychat.eth");
     assert.equal(plan.listings[0]!.texts[ENS_TEXT_KEYS.url], "https://app.example/api/l/stitcher-tests.kunal.buymychat.eth");
 
     process.env.BUYMYCHAT_API_URL = "http://localhost:3000";
