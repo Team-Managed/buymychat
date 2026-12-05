@@ -57,7 +57,7 @@ export function handleSales(
   teamAccounts = (process.env.TEAM_ACCOUNT_IDS ?? "").split(",").map((id) => id.trim()).filter(Boolean),
 ): Promise<HandlerResult> {
   return respond("sales", async () => {
-    if (filters.before !== undefined && !/^\d{1,18}$/.test(filters.before)) throw new HttpError(400, "before must be a sale id from the previous page's next");
+    if (filters.before && !/^\d{1,18}$/.test(filters.before)) throw new HttpError(400, "before must be a sale id from the previous page's next");
     const scope = {
       ...(filters.listing ? { listing: filters.listing.toLowerCase() } : {}),
       ...(filters.owner ? { owner: filters.owner.toLowerCase() } : {}),

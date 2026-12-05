@@ -74,6 +74,7 @@ test("GET /api/sales filters by listing, owner and payer, newest first, 50 a pag
   assert.equal((await listed({ before: first.next! })).sales.length, 5, "the next page carries on below the cursor");
 
   assert.equal((await handleSales(sql, { before: "1; DROP TABLE sales" })).status, 400);
+  assert.equal((await listed({ payer: "0.0.8008", before: "" })).sales.length, 50, "an empty before is the first page");
 });
 
 test("a sale paid by a team account carries team: true, so outside revenue shows apart", async (t) => {
