@@ -1,6 +1,8 @@
 import { readDevice } from "@buymychat/wallet";
 import {
+  buildPublishBody,
   createBrowserModelCaller,
+  defaultProjectName,
   discoverClaudeCodeChats,
   getNodeById,
   importChatToDb,
@@ -9,12 +11,14 @@ import {
   listFeatureReviews,
   openGraphDb,
   parseChatFileWithMeta,
+  postToApi,
   proposedNodes,
   redactChat,
   rejectNodes,
   ReviewRefused,
   scanForLeaks,
   setReviewStatus,
+  signPublish,
   updateNodeTitleAndBody,
   withTransaction,
   type callModel,
@@ -39,6 +43,45 @@ export type SellerDeps = Deps & {
 const MAX_LISTED_CHATS = 30;
 /** How many proposed nodes review_list shows at once. Reviewed ones drop out, so the next call shows the next ones. */
 const MAX_REVIEW_NODES = 20;
+
+/** A project lists the sellers who may publish into it, comma-separated (Agent context §7.8). */
+const MEMBERS_KEY = "eth.buymychat.members";
+/** A USD price as the ENS records hold it: positive, at most 4 decimal places (BMC-60's rule). */
+const USD_PRICE = /^\d{1,9}(\.\d{1,4})?$/;
+
+export type Prices = { askPrice?: string; packPrice?: string; chatsPrice?: string };
+export type Link = { label: string; url: string };
+/** Optional links on a listing or a project, written as com.github and eth.buymychat.links (Agent context §7.8). */
+export type Extras = { github?: string; links?: Link[] };
+
+/** The prices that are set, checked. A missing price means that product isn't for sale. */
+export function checkPrices(prices: Prices): Prices {
+  const set = Object.entries(prices).filter(([, usd]) => usd !== undefined && usd !== "");
+  for (const [key, usd] of set) {
+    if (!USD_PRICE.test(usd!) || Number(usd) <= 0) throw new Error(`${key} must be a USD amount above 0 with at most 4 decimals, like 0.05, not "${usd}".`);
+  }
+  return Object.fromEntries(set);
+}
+
+/** GitHub as https://github.com/<owner>/<repo>, from that URL or plain owner/repo; up to 5 https links, labels of at most 40 characters. */
+export function checkExtras({ github, links }: Extras): Extras {
+  const out: Extras = {};
+  if (github?.trim()) {
+    const match = /^(?:https:\/\/github\.com\/)?([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?$/.exec(github.trim());
+    if (!match) throw new Error(`github must be owner/repo or https://github.com/owner/repo, not "${github}".`);
+    out.github = `https://github.com/${match[1]}/${match[2]}`;
+  }
+  if (links?.length) {
+    if (links.length > 5) throw new Error("At most 5 links.");
+    for (const link of links) {
+      if (!link.label.trim() || link.label.length > 40) throw new Error(`A link's label is 1 to 40 characters: "${link.label}".`);
+      if (!URL.canParse(link.url) || new URL(link.url).protocol !== "https:") throw new Error(`Links must be https URLs: "${link.url}".`);
+    }
+    out.links = links.map((link) => ({ label: link.label.trim(), url: link.url }));
+    if (JSON.stringify(out.links).length > 1024) throw new Error("The links take more than 1 KB together. Shorten them.");
+  }
+  return out;
+}
 
 /** A listing's label: one normalized ENS label, its permanent id, and the first part of <label>.<seller>. */
 export function listingLabel(label: string): string {
@@ -206,5 +249,81 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
     });
   }
 
-  return { importChats, reviewList, reviewSet };
+  /** A project's members from ENS, or null when the name has no members record (so it isn't a project). */
+  async function members(project: string): Promise<string[] | null> {
+    const record = await deps.ens.text(project, MEMBERS_KEY);
+    return record === null ? null : record.split(",").map((name) => name.trim().toLowerCase()).filter(Boolean);
+  }
+
+  /**
+   * The node ids the store holds for this listing, read from its free preview; none when it isn't published.
+   * shortcut: local until BMC-63's shared overwrite helper lands in @buymychat/vault/core; swap this for it then.
+   */
+  async function publishedNodeIds(apiUrl: string, listing: string): Promise<string[]> {
+    const response = await deps.fetchFn(`${apiUrl}/api/l/${listing}/preview`, { signal: AbortSignal.timeout(30_000) });
+    if (response.status === 404) return [];
+    if (!response.ok) throw new Error(`Couldn't read what ${listing} has published (HTTP ${response.status}), so nothing was published. Try again.`);
+    const body = (await response.json()) as { nodes?: Array<{ id?: unknown }> };
+    return (body.nodes ?? []).map((node) => String(node.id));
+  }
+
+  /**
+   * The MetaMask step that writes ENS records from the seller's own wallet: a listing's prices and links, a new
+   * project, or a project's members. BMC-60 builds the record writer and its local signing page.
+   * shortcut: not available until BMC-60 merges; then open its local page here and return the link.
+   */
+  async function recordsLink(what: string, records: Record<string, unknown>): Promise<string> {
+    return `Writing ${what} to ENS from your wallet isn't available yet (it needs BMC-60). Nothing was written to ENS. These records are waiting: ${JSON.stringify(records)}`;
+  }
+
+  /**
+   * Publishes the listing's approved nodes, then asks MetaMask for its ENS records. A publish replaces the whole listing,
+   * so when the store holds nodes this draft lacks, it stops and asks first; replace: true goes ahead.
+   */
+  async function publish(input: { listing: string; project?: string; tags?: string[]; replace?: boolean } & Prices & Extras) {
+    const id = listingLabel(input.listing);
+    const prices = checkPrices(input);
+    const extras = checkExtras(input);
+    const tags = (input.tags ?? []).map((tag) => tag.replace(/,/g, " ").trim()).filter(Boolean);
+    const { name, account } = seller();
+    const listing = `${id}.${name}`;
+    if (await members(listing)) throw new Error(`${listing} is a project, so it can't also be a listing. Pick another label.`);
+    let project: string | undefined;
+    if (input.project?.trim()) {
+      project = normalize(input.project.trim());
+      const list = await members(project);
+      if (!list) throw new Error(`${project} isn't a project: it has no ${MEMBERS_KEY} record in ENS. Create it with project_create, or publish without a project.`);
+      if (!list.includes(name)) throw new Error(`${name} isn't a member of ${project}. One of its owners must add you with project_members first.`);
+    }
+    const body = await withDb((db) =>
+      // shortcut: the API still needs a project, so without one this uses the CLI's default <package>.<seller>. Drop it when BMC-60 makes the project optional.
+      buildPublishBody(db, id, { owner: name, listing, project: project ?? defaultProjectName(projectName(repo), name) }),
+    );
+    const apiUrl = await buyer.api();
+    const draft = new Set(body.nodes.map((node) => node.id));
+    const lost = (await publishedNodeIds(apiUrl, listing)).filter((nodeId) => !draft.has(nodeId));
+    if (lost.length > 0 && !input.replace) {
+      return {
+        listing,
+        published: false,
+        warning: `${listing} is already published with ${lost.length} node(s) that this draft doesn't have. Publishing replaces the whole listing, so they would be removed.`,
+        next: "Ask the user whether to replace the published listing. Only if they say yes, call publish again with replace: true.",
+      };
+    }
+    const result = await postToApi<Record<string, unknown>>(apiUrl, "/api/publish", await signPublish(body, account), deps.fetchFn);
+    // After the API publish, never before: a failed publish must leave ENS untouched (BMC-60).
+    const records = await recordsLink(`${listing}'s records`, { title: body.nodes.find((node) => node.id === id)?.title, ...prices, tags, synthetic: body.synthetic, ...(project ? { project } : {}), ...extras });
+    return {
+      listing,
+      published: true,
+      nodes: body.nodes.length,
+      ...(body.synthetic ? { synthetic: true } : {}),
+      page: `${new URL(apiUrl).origin}/l/${listing}`,
+      api: result,
+      records,
+      ...(Object.keys(prices).length === 0 ? { note: "No price is set, so nothing is for sale yet. Set prices with price." } : {}),
+    };
+  }
+
+  return { importChats, reviewList, reviewSet, publish };
 }

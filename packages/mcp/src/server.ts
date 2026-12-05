@@ -155,4 +155,27 @@ server.registerTool(
   ({ listing, nodeIds, status }) => reply(() => seller.reviewSet(listing, nodeIds, status)),
 );
 
+const usd = (product: string) => z.string().optional().describe(`USD per ${product}, like 0.05. Leave it out and ${product} isn't for sale`);
+const prices = { askPrice: usd("Ask (one answered question)"), packPrice: usd("Pack (all nodes as one file)"), chatsPrice: usd("Chats (the redacted full chats)") };
+const extras = {
+  github: z.string().optional().describe("The GitHub repo, as owner/repo or its URL"),
+  links: z.array(z.object({ label: z.string().max(40), url: z.string() })).max(5).optional().describe("Up to 5 more https links, like docs or a demo"),
+};
+
+server.registerTool(
+  "publish",
+  {
+    description: "Publish a listing's approved nodes to BuyMyChat, signed by this device, then return the MetaMask link that writes its ENS records (prices, tags, links) from the seller's wallet. Every sale pays the seller's own <label>.buymychat.eth name. A missing price means that product isn't for sale. Publishing replaces the whole listing: if the published listing has nodes this draft lacks, it stops and returns a warning; ask the user, and only on their yes call again with replace: true.",
+    inputSchema: {
+      listing: label,
+      project: z.string().optional().describe("A project's ENS name to publish into. The seller must be one of its members"),
+      ...prices,
+      tags: z.array(z.string().max(32)).max(10).optional(),
+      ...extras,
+      replace: z.boolean().optional().describe("Only after the user agreed to replace a published listing that has nodes this draft lacks"),
+    },
+  },
+  (input) => reply(() => seller.publish(input)),
+);
+
 await server.connect(new StdioServerTransport());
