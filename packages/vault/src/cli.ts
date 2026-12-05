@@ -10,7 +10,7 @@ import {
   type DiscoveredChat,
 } from "./discover.ts";
 import { sellerCredentials, postToApi } from "./api.ts";
-import { importChatToDb } from "./extract-node.ts";
+import { importChat } from "./extract-node.ts";
 import { parseChatFileWithMeta } from "./parse.ts";
 import { buildPublishBody, defaultProjectName } from "./publish.ts";
 import { approveAll, listFeatureReviews, proposedNodes, rejectNodes, ReviewRefused, setReviewStatus, type ReviewItem } from "./review.ts";
@@ -467,43 +467,39 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
       let totalOutputTokens = 0;
 
       for (const chat of targetChats) {
-        const prepared = await prepareRedactedChat(chat, opts, settings, runtime.fetchFn);
-        if (prepared.leakFindings.length > 0) {
-          throw new Error(
-            `Aborting import for chat ${prepared.redacted.meta.chatHash}: ${prepared.leakFindings.length} leak(s) detected after redaction.`,
+        // Only messages no earlier import read are redacted and extracted, and each chunk is saved as it's done.
+        const imported = await importChat(db, parseDiscoveredChat(chat, opts), {
+          repoRoot: opts.repoRoot,
+          ...settings,
+          ...(opts.featureId ? { featureId: opts.featureId } : {}),
+          ...(opts.featureTitle ? { featureTitle: opts.featureTitle } : {}),
+          ...(opts.apiUrl ? { apiUrl: opts.apiUrl } : {}),
+          ...(runtime.fetchFn ? { fetchFn: runtime.fetchFn } : {}),
+        });
+        if (imported.reviewError) {
+          console.error(
+            `Warning: ${imported.unreviewedTurnIds.length} turns of chat ${imported.meta.chatHash} fell back to rules-only redaction: ${imported.reviewError}`,
           );
         }
 
-        const imported = await importChatToDb(
-          db,
-          // The chat node is built from redacted metadata: title, summary and IDs never go in raw.
-          prepared.redacted,
-          {
-            ...(opts.featureId ? { featureId: opts.featureId } : {}),
-            ...(opts.featureTitle ? { featureTitle: opts.featureTitle } : {}),
-            ...(opts.apiUrl ? { apiUrl: opts.apiUrl } : {}),
-            ...(runtime.fetchFn ? { fetchFn: runtime.fetchFn } : {}),
-          },
-        );
-
-        totalNodes += imported.nodes.length + 1;
+        totalNodes += imported.nodes.length + (imported.chatNode ? 1 : 0);
         totalEdges += imported.edgesWritten;
         totalProvenance += imported.provenanceWritten;
         totalInputTokens += imported.usage.inputTokens;
         totalOutputTokens += imported.usage.outputTokens;
 
         chatSummaries.push({
-          chatHash: prepared.redacted.meta.chatHash,
+          chatHash: imported.meta.chatHash,
           chatNodeId: imported.chatNode?.id ?? null,
-          title: prepared.redacted.meta.title ?? prepared.redacted.meta.summary ?? null,
-          synthetic: prepared.redacted.meta.synthetic,
-          turnCount: prepared.redacted.turns.length,
-          redactions: summarizeSpanKinds(prepared.redacted.spans),
-          unreviewedTurnCount: prepared.redacted.unreviewedTurnIds.length,
+          title: imported.meta.title ?? imported.meta.summary ?? null,
+          synthetic: imported.meta.synthetic,
+          newTurns: imported.newTurns,
+          skippedTurns: imported.skippedTurns,
+          redactions: summarizeSpanKinds(imported.spans),
+          unreviewedTurnCount: imported.unreviewedTurnIds.length,
           nodesByType: summarizeNodeTypes(imported.nodes),
           edgesWritten: imported.edgesWritten,
           provenanceWritten: imported.provenanceWritten,
-          skippedTurns: imported.skippedTurns,
           usage: imported.usage,
         });
       }

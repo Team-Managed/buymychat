@@ -8,8 +8,15 @@ import {
   upsertProvenance,
   withTransaction,
 } from "./db.ts";
-import { extractChat, type ChatExtractionResult, type ExtractOptions, type RedactedChat } from "./extract.ts";
-import type { ExtractionUsage, GraphNode } from "./types.ts";
+import {
+  extractChat,
+  splitTurnsIntoChunks,
+  type ChatExtractionResult,
+  type ExtractOptions,
+  type RedactedChat,
+} from "./extract.ts";
+import { redactChat, scanForLeaks, type ContextualPiiOptions, type RedactedChatMeta, type RedactOptions } from "./redact.ts";
+import type { ExtractionUsage, GraphNode, ParsedChat, RedactionSpan } from "./types.ts";
 
 export type ChatImportResult = {
   /** Null when the chat had no new messages and no node of its own yet. */
@@ -81,4 +88,67 @@ export async function importChatToDb(
     usage: extraction?.usage ?? { inputTokens: 0, outputTokens: 0, chunks: 0 },
     skippedTurns: done.size,
   };
+}
+
+export type ImportChatResult = ChatImportResult & {
+  /** The chat's redacted metadata (title, summary, hashed ids). */
+  meta: RedactedChatMeta;
+  /** New messages read this time. */
+  newTurns: number;
+  spans: RedactionSpan[];
+  /** Turns the redaction model did not review; they keep the rules-only redaction. */
+  unreviewedTurnIds: string[];
+  reviewError?: string;
+};
+
+/**
+ * Imports one parsed chat: only messages no earlier import read (by message uuid, in any chat, so a resumed chat's
+ * repeated messages are skipped too) are redacted and extracted, one chunk at a time, and each chunk is saved before
+ * the next goes to the model. The CLI and the MCP's seller tools both call this.
+ */
+export async function importChat(
+  db: DatabaseSync,
+  chat: ParsedChat,
+  options: ExtractOptions & RedactOptions & ContextualPiiOptions = {},
+): Promise<ImportChatResult> {
+  // Checked before any model call: redaction already costs one, and a mistyped id must cost nothing.
+  if (options.featureId && !options.featureTitle?.trim() && !getNodeById(db, options.featureId)) {
+    throw new Error(`Feature node not found: ${options.featureId}. Add --feature-title "<title>" to create it.`);
+  }
+  const done = importedMessageIds(db, chat.turns.map((turn) => turn.id));
+  const fresh = chat.turns.filter((turn) => !done.has(turn.id));
+  const result: ImportChatResult = {
+    meta: { chatHash: chat.meta.chatHash, source: chat.meta.source, synthetic: chat.meta.synthetic },
+    chatNode: null,
+    nodes: [],
+    edgesWritten: 0,
+    provenanceWritten: 0,
+    usage: { inputTokens: 0, outputTokens: 0, chunks: 0 },
+    skippedTurns: done.size,
+    newTurns: fresh.length,
+    spans: [],
+    unreviewedTurnIds: [],
+  };
+  for (const chunk of splitTurnsIntoChunks(fresh, options)) {
+    const redacted = await redactChat({ meta: chat.meta, turns: chunk.turns }, options);
+    const leaks = scanForLeaks(redacted.turns);
+    if (leaks.length > 0) {
+      throw new Error(`Aborting import for chat ${redacted.meta.chatHash}: ${leaks.length} leak(s) detected after redaction.`);
+    }
+    const part = await importChatToDb(db, redacted, options);
+    result.meta = redacted.meta;
+    result.chatNode = part.chatNode ?? result.chatNode;
+    result.nodes.push(...part.nodes.filter((node) => !result.nodes.some((seen) => seen.id === node.id)));
+    result.edgesWritten += part.edgesWritten;
+    result.provenanceWritten += part.provenanceWritten;
+    result.usage.inputTokens += part.usage.inputTokens;
+    result.usage.outputTokens += part.usage.outputTokens;
+    result.usage.chunks += part.usage.chunks;
+    result.spans.push(...redacted.spans);
+    result.unreviewedTurnIds.push(...redacted.unreviewedTurnIds);
+    result.reviewError ??= redacted.reviewError;
+  }
+  // Messages with no text and no tool call never go to the model; mark them, so they don't count as new next time.
+  withTransaction(db, () => markMessagesImported(db, chat.meta.chatHash, fresh.map((turn) => turn.id)));
+  return result;
 }
