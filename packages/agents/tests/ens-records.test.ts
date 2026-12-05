@@ -1,14 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { decodeFunctionData, parseAbi, zeroAddress, type Address } from "viem";
 import {
   checkGithub,
   checkLinks,
   checkPrice,
+  clearListingCalls,
+  ETH_REGISTRY,
+  listingRecordCalls,
   listingTexts,
   RecordError,
   RETIRED_KEYS,
+  type EnsChain,
 } from "../src/ens-records.ts";
 
+const WALLET: Address = "0x99230d725DaEFb3571917661755feBB309822ECb";
+const OTHER: Address = "0x64a5e52b3e0412f5A094a1A810f83491fC743c5b";
 const BASE = { seller: "alice.buymychat.eth", label: "x402-hedera", title: "x402 on Hedera", synthetic: false };
 
 test("a normal listing writes every key it owns, and never a retired one", () => {
@@ -55,3 +62,65 @@ test("prices, labels, repos and links are checked before anything is signed", ()
   assert.throws(() => checkLinks(Array.from({ length: 5 }, (_, i) => link(`l${i}`, `https://x.dev/${"a".repeat(200)}`))), RecordError);
 });
 
+const registryAbi = parseAbi([
+  "function register(string label, address owner, address registry, address resolver, uint256 roleBitmap, uint64 expiry) returns (uint256)",
+  "function setResolver(uint256 anyId, address resolver)",
+]);
+const resolverAbi = parseAbi(["function setText(bytes name, string key, string value)", "function multicall(bytes[] calls) returns (bytes[])"]);
+
+/** ENSv2 as a map: registry address -> label -> what it holds. */
+function fakeChain(names: Record<string, Partial<Record<"findOwner" | "getResolver" | "getSubregistry", Address>>>, registrars: Address[] = [WALLET]): EnsChain {
+  return {
+    readContract: (async ({ address, functionName, args }: { address: Address; functionName: string; args: unknown[] }) => {
+      if (functionName === "hasRootRoles") return registrars.includes(args[1] as Address);
+      if (functionName === "findExpiry") return 99n;
+      if (functionName === "findTokenId") return 7n;
+      return names[`${address}:${args[0]}`]?.[functionName as "findOwner"] ?? zeroAddress;
+    }) as never,
+  };
+}
+const BUYMYCHAT: Address = "0x00000000000000000000000000000000000000B0";
+const ALICE_REGISTRY: Address = "0x00000000000000000000000000000000000000A1";
+const ALICE_RESOLVER: Address = "0x00000000000000000000000000000000000000A2";
+const aliceNames = (extra = {}) => ({
+  [`${ETH_REGISTRY}:buymychat`]: { getSubregistry: BUYMYCHAT, findOwner: OTHER },
+  [`${BUYMYCHAT}:alice`]: { findOwner: WALLET, getResolver: ALICE_RESOLVER, getSubregistry: ALICE_REGISTRY },
+  ...extra,
+});
+
+test("a new listing is created under the seller's name with the seller's resolver, then its records set in one multicall", async () => {
+  const { listing, calls } = await listingRecordCalls({ ...BASE, askPriceUsd: "0.01" }, { client: fakeChain(aliceNames()), wallet: WALLET });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0]!.to, ALICE_REGISTRY);
+  const register = decodeFunctionData({ abi: registryAbi, data: calls[0]!.data });
+  assert.equal(register.functionName, "register");
+  assert.deepEqual(register.args.slice(0, 4), ["x402-hedera", WALLET, zeroAddress, ALICE_RESOLVER]);
+  assert.equal(calls[1]!.to, ALICE_RESOLVER);
+  const multicall = decodeFunctionData({ abi: resolverAbi, data: calls[1]!.data });
+  const keys = (multicall.args[0] as `0x${string}`[]).map((c) => decodeFunctionData({ abi: resolverAbi, data: c }).args[1]);
+  assert.equal(keys.length, 10);
+  assert.ok(keys.includes("eth.buymychat.ask_price"));
+  assert.equal(listing, "x402-hedera.alice.buymychat.eth");
+});
+
+test("an existing listing only gets its records, or its resolver when it has none; someone else's is refused", async () => {
+  const mine = aliceNames({ [`${ALICE_REGISTRY}:x402-hedera`]: { findOwner: WALLET, getResolver: ALICE_RESOLVER } });
+  assert.equal((await listingRecordCalls(BASE, { client: fakeChain(mine), wallet: WALLET })).calls.length, 1);
+  const bare = aliceNames({ [`${ALICE_REGISTRY}:x402-hedera`]: { findOwner: WALLET } });
+  const fixed = await listingRecordCalls(BASE, { client: fakeChain(bare), wallet: WALLET });
+  assert.equal(decodeFunctionData({ abi: registryAbi, data: fixed.calls[0]!.data }).functionName, "setResolver");
+  const theirs = aliceNames({ [`${ALICE_REGISTRY}:x402-hedera`]: { findOwner: OTHER } });
+  await assert.rejects(listingRecordCalls(BASE, { client: fakeChain(theirs), wallet: WALLET }), RecordError);
+  await assert.rejects(listingRecordCalls(BASE, { client: fakeChain(aliceNames(), []), wallet: WALLET }), /can't create names/);
+  await assert.rejects(listingRecordCalls({ ...BASE, seller: "bob.buymychat.eth" }, { client: fakeChain(aliceNames()), wallet: WALLET }), /isn't registered/);
+});
+
+test("clearing a listing empties its records and the retired ones, and members are rewritten whole", async () => {
+  const names = aliceNames({ [`${ALICE_REGISTRY}:x402-hedera`]: { findOwner: WALLET, getResolver: ALICE_RESOLVER } });
+  const [clear] = await clearListingCalls("x402-hedera.alice.buymychat.eth", { client: fakeChain(names) });
+  const sets = (decodeFunctionData({ abi: resolverAbi, data: clear!.data }).args[0] as `0x${string}`[]).map((c) => decodeFunctionData({ abi: resolverAbi, data: c }).args);
+  assert.ok(sets.every((args) => args[2] === ""));
+  assert.ok(sets.some((args) => args[1] === "eth.buymychat.hedera_account"));
+  assert.deepEqual(await clearListingCalls("gone.alice.buymychat.eth", { client: fakeChain(names) }), []);
+
+});

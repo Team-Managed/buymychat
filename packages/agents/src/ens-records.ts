@@ -180,3 +180,89 @@ export function setTextsCall(resolver: Address, name: string, texts: Record<stri
   const calls = Object.entries(texts).map(([key, value]) => encodeFunctionData({ abi: resolverAbi, functionName: "setText", args: [dnsName, key, value] }));
   return { to: resolver, data: encodeFunctionData({ abi: resolverAbi, functionName: "multicall", args: [calls] }) };
 }
+
+/** Where a name sits in ENSv2: its parent's registry, and what that registry holds for it. Zero address when unset. */
+export type NameLocation = { registry: Address; label: string; owner: Address; resolver: Address; subregistry: Address; expiry: bigint };
+
+/**
+ * Walks the registries from .eth down. Don't use getEnsResolver to ask whether a name exists: on Sepolia it returns
+ * the Universal Resolver for unregistered names too. A zero owner means the name doesn't exist.
+ */
+export async function locateName(client: EnsChain, name: string): Promise<NameLocation> {
+  const labels = name.split(".");
+  let registry = ETH_REGISTRY;
+  for (let i = labels.length - 2; i >= 1; i--) {
+    const next = await client.readContract({ address: registry, abi: registryAbi, functionName: "getSubregistry", args: [labels[i]!] });
+    if (next === zeroAddress) throw new RecordError(`${labels.slice(i).join(".")} isn't registered on Sepolia.`);
+    registry = next;
+  }
+  const label = labels[0]!;
+  const read = (functionName: "findOwner" | "getResolver" | "getSubregistry") =>
+    client.readContract({ address: registry, abi: registryAbi, functionName, args: [label] } as never) as Promise<Address>;
+  const [owner, resolver, subregistry, expiry] = await Promise.all([
+    read("findOwner"),
+    read("getResolver"),
+    read("getSubregistry"),
+    client.readContract({ address: registry, abi: registryAbi, functionName: "findExpiry", args: [label] }),
+  ]);
+  return { registry, label, owner, resolver, subregistry, expiry };
+}
+
+/** Does this name exist in ENS? */
+export async function nameExists(client: EnsChain, name: string): Promise<boolean> {
+  try {
+    return (await locateName(client, name)).owner !== zeroAddress;
+  } catch (error) {
+    if (error instanceof RecordError) return false;
+    throw error;
+  }
+}
+
+/**
+ * The transactions that create <label>.<seller> under the seller's name when it's missing, give it the seller's
+ * resolver when it has none, and set its records in one multicall. The seller's name needs its own subregistry
+ * (every free name gets one at claim, BMC-59) and the wallet must be its registrar.
+ */
+async function nameRecordCalls(client: EnsChain, wallet: Address, seller: string, name: string, texts: Record<string, string>) {
+  const parent = await locateName(client, seller);
+  if (parent.owner === zeroAddress) throw new RecordError(`${seller} isn't registered on Sepolia.`);
+  if (parent.subregistry === zeroAddress || parent.resolver === zeroAddress) {
+    throw new RecordError(`${seller} has no registry or resolver for its listings yet. Claim it from BuyMyChat's onboarding.`);
+  }
+  const label = name.slice(0, name.indexOf("."));
+  const read = (functionName: "findOwner" | "getResolver") =>
+    client.readContract({ address: parent.subregistry, abi: registryAbi, functionName, args: [label] } as never) as Promise<Address>;
+  const [owner, current] = await Promise.all([read("findOwner"), read("getResolver")]);
+  const calls: EnsCall[] = [];
+  let resolver = current;
+  if (owner === zeroAddress) {
+    const registrar = await client.readContract({ address: parent.subregistry, abi: registryAbi, functionName: "hasRootRoles", args: [ROLE_REGISTRAR, wallet] });
+    if (!registrar) throw new RecordError(`${wallet} can't create names under ${seller}. Connect the wallet that holds ${seller}.`);
+    resolver = parent.resolver;
+    const args = [label, wallet, zeroAddress, resolver, NAME_ROLES, parent.expiry] as const;
+    calls.push({ to: parent.subregistry, data: encodeFunctionData({ abi: registryAbi, functionName: "register", args }) });
+  } else if (!isAddressEqual(owner, wallet)) {
+    throw new RecordError(`${name} belongs to another wallet (${owner}). Pick another label, or connect that wallet.`);
+  } else if (resolver === zeroAddress) {
+    resolver = parent.resolver;
+    const tokenId = await client.readContract({ address: parent.subregistry, abi: registryAbi, functionName: "findTokenId", args: [label] });
+    calls.push({ to: parent.subregistry, data: encodeFunctionData({ abi: registryAbi, functionName: "setResolver", args: [tokenId, resolver] }) });
+  }
+  calls.push(setTextsCall(resolver, name, texts));
+  return { resolver, calls };
+}
+
+/** Everything a listing needs on ENS, signed by the seller's wallet. Check the input first: it throws RecordError. */
+export async function listingRecordCalls(input: ListingRecordInput, chain: { client: EnsChain; wallet: Address }) {
+  const { listing, texts } = listingTexts(input);
+  return { listing, texts, ...(await nameRecordCalls(chain.client, chain.wallet, checkName(input.seller), listing, texts)) };
+}
+
+/** Empties every record a listing may carry, retired keys included, for "Also clear the ENS records" after a withdraw (BMC-80). */
+export async function clearListingCalls(listing: string, chain: { client: EnsChain }): Promise<EnsCall[]> {
+  const name = checkName(listing, "Listing");
+  const { owner, resolver } = await locateName(chain.client, name);
+  if (owner === zeroAddress || resolver === zeroAddress) return [];
+  const keys = [...Object.values(RECORD_KEYS).filter((k) => k !== RECORD_KEYS.members), ...RETIRED_KEYS];
+  return [setTextsCall(resolver, name, Object.fromEntries(keys.map((key) => [key, ""])))];
+}
