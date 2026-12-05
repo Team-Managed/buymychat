@@ -1,5 +1,6 @@
 import { readDevice } from "@buymychat/wallet";
 import {
+  ApiError,
   buildPublishBody,
   createBrowserModelCaller,
   defaultProjectName,
@@ -19,6 +20,7 @@ import {
   scanForLeaks,
   setReviewStatus,
   signPublish,
+  SIGNING_DOMAIN,
   updateNodeTitleAndBody,
   withTransaction,
   type callModel,
@@ -366,5 +368,30 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
     return recordsLink(`${project}'s members (${current.join(", ")} → ${next.join(", ")})`, { members: next });
   }
 
-  return { importChats, reviewList, reviewSet, publish, price, projectCreate, projectMembers };
+  /**
+   * Takes a listing, or one chat from its Chats, off sale (BMC-80): signed by this device like a publish, in BMC-80's
+   * Withdraw type. An empty chat means the whole listing.
+   */
+  async function withdraw(label: string, chat?: string) {
+    const { name, account } = seller();
+    const message = { seller: name, listing: `${listingLabel(label)}.${name}`, chat: chat?.trim() ?? "", signedAt: Math.floor(Date.now() / 1000) };
+    const signature = await account.signTypedData({
+      domain: SIGNING_DOMAIN,
+      types: { Withdraw: [{ name: "seller", type: "string" }, { name: "listing", type: "string" }, { name: "chat", type: "string" }, { name: "signedAt", type: "uint256" }] },
+      primaryType: "Withdraw",
+      message: { ...message, signedAt: BigInt(message.signedAt) },
+    });
+    try {
+      const result = await postToApi<Record<string, unknown>>(await buyer.api(), "/api/withdraw", { ...message, signature }, deps.fetchFn);
+      return { ...result, withdrawn: message.chat ? `chat ${message.chat} of ${message.listing}` : message.listing, note: "Its ENS records stay; our API refuses it either way." };
+    } catch (error) {
+      // shortcut: until BMC-80 merges our API has no withdraw route, so it answers 404 or 405. Remove this branch then.
+      if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
+        return `Withdraw isn't available yet (it needs BMC-80 on our API). Nothing was withdrawn: ${message.listing} is still on sale.`;
+      }
+      throw error;
+    }
+  }
+
+  return { importChats, reviewList, reviewSet, publish, price, projectCreate, projectMembers, withdraw };
 }

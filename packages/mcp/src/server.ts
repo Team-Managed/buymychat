@@ -207,4 +207,13 @@ server.registerTool(
   (input) => reply(() => seller.projectMembers(input)),
 );
 
+server.registerTool(
+  "withdraw",
+  {
+    description: "Take one of the seller's published listings off sale, or only one chat from its Chats. Nobody can buy or download it again; the sales history stays. Run it only after the user has said yes to withdrawing exactly this.",
+    inputSchema: { listing: label, chat: z.string().optional().describe("Only this chat's id, to remove it from the listing's Chats") },
+  },
+  ({ listing, chat }) => reply(() => seller.withdraw(listing, chat)),
+);
+
 await server.connect(new StdioServerTransport());
