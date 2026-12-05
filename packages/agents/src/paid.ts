@@ -126,34 +126,38 @@ export function quote(name: string, product: Product, body: unknown, deps: Omit<
     }
     const listing = await findListing(deps.sql, name.toLowerCase());
     if (!listing) throw new HttpError(404, `${name} is not published`);
-    let records: ListingRecords;
-    let rate: HbarRate;
-    try {
-      [records, rate] = await Promise.all([deps.records(listing.listing), deps.rate()]);
-    } catch (error) {
-      console.error(`quote/${product} lookup failed listing=${listing.listing}:`, error instanceof Error ? error.message : "unknown error");
-      throw new HttpError(503, "Can't read the listing's ENS records or the HBAR rate right now. Try again shortly.");
-    }
-    const payTo = records.payTo?.trim() ?? "";
-    if (!/^0\.0\.\d+$/.test(payTo)) {
-      throw new HttpError(503, `${listing.listing} has no Hedera payout account in its ENS record ${LISTING_KEYS.payTo}`);
-    }
-    const priceKey = product === "ask" ? "price" : "packPrice";
-    const priceUsd = records[priceKey]?.trim() ?? "";
-    const amount = usdToTinybars(priceUsd, rate);
-    if (amount === null) throw new HttpError(503, `${listing.listing} has no valid USD price in its ENS record ${LISTING_KEYS[priceKey]}`);
-    const offer: Offer = {
-      listing: listing.listing,
-      product,
-      payTo,
-      amount: amount.toString(),
-      priceUsd,
-      synthetic: listing.synthetic || records.synthetic?.trim().toLowerCase() === "true",
-      parent: records.parent,
-      ...(question ? { question } : {}),
-    };
-    return offer;
+    const offer = await offerFor(listing.listing, product, deps);
+    return { ...offer, synthetic: listing.synthetic || offer.synthetic, ...(question ? { question } : {}) } satisfies Offer;
   });
+}
+
+/** Price and payTo from a name's ENS records, at Hedera's rate. Listings and the broker (BMC-15) both sell this way. */
+export async function offerFor(name: string, product: Product, deps: Pick<PaidDeps, "records" | "rate">): Promise<Offer> {
+  let records: ListingRecords;
+  let rate: HbarRate;
+  try {
+    [records, rate] = await Promise.all([deps.records(name), deps.rate()]);
+  } catch (error) {
+    console.error(`quote/${product} lookup failed listing=${name}:`, error instanceof Error ? error.message : "unknown error");
+    throw new HttpError(503, "Can't read ENS records or the HBAR rate right now. Try again shortly.");
+  }
+  const payTo = records.payTo?.trim() ?? "";
+  if (!/^0\.0\.\d+$/.test(payTo)) {
+    throw new HttpError(503, `${name} has no Hedera payout account in its ENS record ${LISTING_KEYS.payTo}`);
+  }
+  const priceKey = product === "ask" ? "price" : "packPrice";
+  const priceUsd = records[priceKey]?.trim() ?? "";
+  const amount = usdToTinybars(priceUsd, rate);
+  if (amount === null) throw new HttpError(503, `${name} has no valid USD price in its ENS record ${LISTING_KEYS[priceKey]}`);
+  return {
+    listing: name,
+    product,
+    payTo,
+    amount: amount.toString(),
+    priceUsd,
+    synthetic: records.synthetic?.trim().toLowerCase() === "true",
+    parent: records.parent,
+  };
 }
 
 /** Blocky402, the Hedera facilitator (Agent context 8). One per server instance. */
