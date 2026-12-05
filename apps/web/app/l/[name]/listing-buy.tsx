@@ -11,7 +11,8 @@ export default function ListingBuy({ listing, synthetic, prices, maxSpendUsd }: 
   return (
     <div>
       {prices.ask || prices.pack ? (
-        <BrowserPurchaseActions listing={listing} synthetic={synthetic} maxSpendUsd={maxSpendUsd} products={{ ask: Boolean(prices.ask), pack: Boolean(prices.pack) }} />
+        // shortcut: both Ask and Pack show while either has a price; pass askPrice and packPrice once BMC-43's PR #35 is on main.
+        <BrowserPurchaseActions listing={listing} synthetic={synthetic} maxSpendUsd={maxSpendUsd} />
       ) : null}
       {prices.chats ? <EmptyState title="Buy the Chats" description="From the CLI, the MCP or any x402 agent: see “Use it from anywhere” below." /> : null}
     </div>
