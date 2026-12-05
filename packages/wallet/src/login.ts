@@ -44,12 +44,12 @@ export function ensResolver(rpcUrl = process.env.SEPOLIA_RPC_URL || undefined) {
   return (name: string) => client.getEnsAddress({ name: normalize(name) });
 }
 
-function openInBrowser(url: string): void {
+export function openInBrowser(url: string): void {
   const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
   spawn(command, [url], { stdio: "ignore", detached: true }).on("error", () => {}).unref();
 }
 
-async function readBody(request: http.IncomingMessage): Promise<Record<string, unknown>> {
+export async function readBody(request: http.IncomingMessage): Promise<Record<string, unknown>> {
   let body = "";
   for await (const chunk of request) {
     body += chunk;
