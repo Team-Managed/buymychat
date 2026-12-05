@@ -316,6 +316,7 @@ test("ingest with a feature title creates the feature node and links the session
   const options = { apiKey: "test-openai-key", fetchFn, featureId: "x402" };
 
   await assert.rejects(ingestSessionToDb(db, makeSession(), options), /Feature node not found: x402\. Add --feature-title/);
+  await assert.rejects(ingestSessionToDb(db, makeSession(), { ...options, featureTitle: "  " }), /Add --feature-title/);
   assert.equal(calls, 0);
 
   const ingested = await ingestSessionToDb(db, makeSession(), { ...options, featureTitle: "x402 on Hedera" });

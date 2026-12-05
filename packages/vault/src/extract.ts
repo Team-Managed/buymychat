@@ -731,14 +731,14 @@ export async function ingestSessionToDb(
   session: RedactedSession,
   options: ExtractOptions = {},
 ): Promise<SessionIngestResult> {
-  if (options.featureId && !options.featureTitle && !getNodeById(db, options.featureId)) {
+  if (options.featureId && !options.featureTitle?.trim() && !getNodeById(db, options.featureId)) {
     throw new Error(`Feature node not found: ${options.featureId}. Add --feature-title "<title>" to create it.`);
   }
   const extraction = await extractSession(session, options);
 
   return withTransaction(db, () => {
     // Created only after extraction succeeds, so a failed model call leaves no empty feature behind.
-    if (options.featureId && options.featureTitle && !getNodeById(db, options.featureId)) {
+    if (options.featureId && options.featureTitle?.trim() && !getNodeById(db, options.featureId)) {
       upsertNode(db, { id: options.featureId, type: "feature", title: options.featureTitle, synthetic: session.meta.synthetic });
     }
     const storedSession = upsertNode(db, extraction.sessionNode);
