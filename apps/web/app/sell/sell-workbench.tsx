@@ -47,7 +47,6 @@ type PublishSettings = {
   askPrice: string;
   packPrice: string;
   tags: string;
-  payoutAccount: string;
 };
 type DraftRecord = Omit<SessionExtractionResult, "sessionNode" | "nodes"> & {
   id: string;
@@ -231,7 +230,6 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
   const [askPrice, setAskPrice] = useState("0.05");
   const [packPrice, setPackPrice] = useState("1.00");
   const [listingTags, setListingTags] = useState("");
-  const [payoutAccount, setPayoutAccount] = useState("");
   const [publishedListing, setPublishedListing] = useState<PublishedListing | null>(null);
   const [pendingEnsInput, setPendingEnsInput] = useState<ListingRecordInput | null>(null);
   const [parsed, setParsed] = useState<ParsedSession | null>(null);
@@ -264,8 +262,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
       if (!mounted) return;
       setDevice(savedDevice);
       setOwner(savedDevice?.name ?? "");
-       setProjectName(savedDevice?.name ?? "");
-       setPayoutAccount(savedDevice?.pocket ?? "");
+      setProjectName(savedDevice?.name ?? "");
       setDrafts(savedDrafts);
     });
     return () => { mounted = false; };
@@ -346,7 +343,6 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
       askPrice,
       packPrice,
       tags: listingTags,
-      payoutAccount,
     };
     const next = { ...current, ...patch };
     setListingLabel(next.label);
@@ -354,7 +350,6 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
     setAskPrice(next.askPrice);
     setPackPrice(next.packPrice);
     setListingTags(next.tags);
-    setPayoutAccount(next.payoutAccount);
     if (activeDraft) persistDraft({ ...activeDraft, publishSettings: next });
   }
 
@@ -368,7 +363,6 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
     setAskPrice(settings?.askPrice ?? "0.05");
     setPackPrice(settings?.packPrice ?? "1.00");
     setListingTags(settings?.tags ?? "");
-    setPayoutAccount(settings?.payoutAccount ?? device?.pocket ?? "");
     setPublishedListing(null);
     setPendingEnsInput(null);
   }
@@ -560,7 +554,6 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
         askPrice,
         packPrice,
         tags: listingTags,
-        payoutAccount: payoutAccount || activeDevice.pocket || "",
       };
       const draft: DraftRecord = {
         ...result,
@@ -579,7 +572,6 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
       setActiveDraft(draft);
       setListingLabel(settings.label);
       setProjectName(settings.project);
-      setPayoutAccount(settings.payoutAccount);
       setNotice({
         kind: "success",
         text: "Saved the proposed feature graph to IndexedDB. Review and approve what will be published.",
@@ -601,7 +593,6 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
     if (!activeDraft.featureNode.title.trim()) return setNotice({ kind: "error", text: "The approved feature needs a listing title." });
     if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) return setNotice({ kind: "error", text: "Choose one listing label using letters, numbers, or internal hyphens." });
     if (!validPrice(askPrice) || !validPrice(packPrice)) return setNotice({ kind: "error", text: "Ask and pack prices must be positive USD values with at most four decimal places." });
-    if (!/^0\.0\.\d+$/.test(payoutAccount.trim())) return setNotice({ kind: "error", text: "Enter the seller's Hedera account ID as 0.0.x." });
     if (activeDraft.featureNode.status !== "approved") return setNotice({ kind: "error", text: "Approve the feature node before publishing; its title becomes the listing title." });
     const approvedKnowledge = activeDraft.nodes.filter((node) => node.status === "approved");
     if (approvedKnowledge.length === 0) return setNotice({ kind: "error", text: "Approve at least one knowledge node before publishing." });
@@ -628,7 +619,6 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
       packPrice: packPrice.trim(),
       tags: listingTags,
       synthetic: activeDraft.synthetic,
-      payoutAccount: payoutAccount.trim(),
     };
 
     setBusy("publish");
@@ -1040,8 +1030,8 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
                   <input value={listingTags} onChange={(event) => updatePublishSettings({ tags: event.target.value })} placeholder="typescript, agents, debugging" />
                 </label>
                 <label className={styles.field}>
-                  <span>Hedera payout account</span>
-                  <input value={payoutAccount} onChange={(event) => updatePublishSettings({ payoutAccount: event.target.value })} placeholder="0.0.123456" />
+                  <span>Paid to</span>
+                  <input value={normalizedEnsName(owner) || ""} readOnly placeholder="Your ENS name" />
                 </label>
               </div>
               <div className={styles.ensPreview}>
@@ -1049,13 +1039,11 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
                 <strong>{listingLabel || "your-listing"}.{normalizedEnsName(owner) || "creator.eth"}</strong>
                 <div><code>description</code><span>{activeDraft.featureNode.title || "Listing title"}</span></div>
                 <div><code>url</code><span>{publicApiUrl(`/api/l/${encodeURIComponent(`${listingLabel || "your-listing"}.${normalizedEnsName(owner) || "creator.eth"}`)}`)}</span></div>
-                <div><code>eth.buymychat.feature</code><span>{activeDraft.featureNode.title || "Listing title"}</span></div>
                 <div><code>eth.buymychat.price</code><span>{askPrice || "—"} USD</span></div>
                 <div><code>eth.buymychat.pack_price</code><span>{packPrice || "—"} USD</span></div>
                 <div><code>eth.buymychat.tags</code><span>{listingTags || "No tags"}</span></div>
                 <div><code>eth.buymychat.synthetic</code><span>{String(activeDraft.synthetic)}</span></div>
                 <div><code>eth.buymychat.project</code><span>{projectName || "Project ENS name required"}</span></div>
-                <div><code>eth.buymychat.hedera_account</code><span>{payoutAccount || "Hedera account required"}</span></div>
               </div>
               {publishedListing && !publishedListing.recordsReady ? (
                 <div className={styles.publishPending} role="status">
@@ -1064,7 +1052,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
                 </div>
               ) : null}
               <div className={styles.actionRow}>
-                <button type="button" className={styles.primaryButton} onClick={() => void publishApprovedFeature()} disabled={Boolean(busy) || !activeDraft.featureNode.title.trim() || activeDraft.featureNode.status !== "approved" || !activeDraft.nodes.some((node) => node.status === "approved") || !validPrice(askPrice) || !validPrice(packPrice) || !/^0\.0\.\d+$/.test(payoutAccount.trim()) || Boolean(publishedListing)}>
+                <button type="button" className={styles.primaryButton} onClick={() => void publishApprovedFeature()} disabled={Boolean(busy) || !activeDraft.featureNode.title.trim() || activeDraft.featureNode.status !== "approved" || !activeDraft.nodes.some((node) => node.status === "approved") || !validPrice(askPrice) || !validPrice(packPrice) || Boolean(publishedListing)}>
                   {busy === "publish" ? "Waiting for wallet…" : "Publish approved listing"}<span>→</span>
                 </button>
                   <span className={styles.signedNote}>{activeDraft.featureNode.status === "approved" && activeDraft.nodes.some((node) => node.status === "approved") ? "Feature and at least one knowledge node approved" : "Approve the feature and at least one knowledge node first"}</span>

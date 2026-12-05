@@ -41,7 +41,6 @@ type Listing = {
 type ListingRow = Listing & {
   askPrice: number | null;
   packPrice: number | null;
-  payTo: string | null;
   records: "ready" | "missing" | "unavailable";
   salesCount: number;
   earningsTinybars: bigint;
@@ -143,20 +142,18 @@ async function loadOwnerSales(owner: string): Promise<Sale[]> {
   return sales;
 }
 
-async function readListingRecords(listing: Listing): Promise<Pick<ListingRow, "askPrice" | "packPrice" | "payTo" | "records">> {
+async function readListingRecords(listing: Listing): Promise<Pick<ListingRow, "askPrice" | "packPrice" | "records">> {
   try {
-    const [ask, pack, payTo] = await Promise.all([
+    const [ask, pack] = await Promise.all([
       ensClient.getEnsText({ name: normalize(listing.listing), key: "eth.buymychat.price" }),
       ensClient.getEnsText({ name: normalize(listing.listing), key: "eth.buymychat.pack_price" }),
-      ensClient.getEnsText({ name: normalize(listing.listing), key: "eth.buymychat.hedera_account" }),
     ]);
     const askPrice = parsePrice(ask);
     const packPrice = parsePrice(pack);
-    const payToValue = payTo?.trim() || null;
-    const records = askPrice !== null && packPrice !== null && payToValue ? "ready" : "missing";
-    return { askPrice, packPrice, payTo: payToValue, records };
+    const records = askPrice !== null && packPrice !== null ? "ready" : "missing";
+    return { askPrice, packPrice, records };
   } catch {
-    return { askPrice: null, packPrice: null, payTo: null, records: "unavailable" };
+    return { askPrice: null, packPrice: null, records: "unavailable" };
   }
 }
 
@@ -523,7 +520,6 @@ export default function CreatorDashboard() {
                         <td>
                           <Link className={styles.listingTitle} href={`/l/${encodeURIComponent(listing.listing)}`}>{listing.title || listing.listing}</Link>
                           <span className={styles.listingName}>{listing.listing}</span>
-                          {listing.payTo ? <span className={styles.listingMeta}>Payout account · {shortenAddress(listing.payTo)}</span> : null}
                           {listing.synthetic ? <SyntheticBadge /> : null}
                         </td>
                         <td><span className={listing.records === "ready" ? styles.statusReady : listing.records === "missing" ? styles.statusMissing : styles.statusUnavailable}>{listing.records === "ready" ? "PUBLISHED" : listing.records === "missing" ? "PUBLISHED · NOT PRICED" : "ENS RECORDS UNAVAILABLE"}</span></td>
@@ -535,7 +531,7 @@ export default function CreatorDashboard() {
                     ))}
                   </tbody>
                 </table>
-                {listingRows.some((listing) => listing.records === "missing") ? <p className={styles.priceNote}>A listing marked “published · not priced” is in the store, but one or more ENS price or payout records are missing.</p> : null}
+                {listingRows.some((listing) => listing.records === "missing") ? <p className={styles.priceNote}>A listing marked “published · not priced” is in the store, but one or more ENS price records are missing.</p> : null}
                 <p className={styles.priceNote}>Price updates are not available on this branch yet. Listings read their prices from ENS.</p>
               </div>
             ) : !listingsError && !loadingData ? (

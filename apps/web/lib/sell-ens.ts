@@ -69,7 +69,6 @@ export type ListingRecordInput = {
   packPrice: string;
   tags: string;
   synthetic: boolean;
-  payoutAccount: string;
 };
 
 export type ListingRecordWrite = {
@@ -226,7 +225,6 @@ export async function writeListingEnsRecords(accountInput: Address, input: Listi
   const label = input.label.trim().toLowerCase();
   if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) throw new Error("Use one ENS label with letters, numbers, or internal hyphens.");
   const listing = normalize(`${label}.${owner}`);
-  if (!/^0\.0\.\d+$/.test(input.payoutAccount)) throw new Error("Enter the seller's Hedera account ID as 0.0.x before writing the listing records.");
 
   const { registry: parentRegistry, ownerLabel } = await parentRegistryFor(client, owner);
   const ownerAddress = await client.readContract({ address: parentRegistry, abi: registryAbi, functionName: "findOwner", args: [ownerLabel] });
@@ -254,13 +252,11 @@ export async function writeListingEnsRecords(accountInput: Address, input: Listi
   const values: Array<[string, string]> = [
     ["description", input.title],
     ["url", apiUrl],
-    ["eth.buymychat.feature", input.title],
     ["eth.buymychat.price", input.askPrice],
     ["eth.buymychat.pack_price", input.packPrice],
     ["eth.buymychat.tags", input.tags.split(",").map((tag) => tag.trim()).filter(Boolean).join(",")],
     ["eth.buymychat.synthetic", String(input.synthetic)],
     ["eth.buymychat.project", normalize(input.project)],
-    ["eth.buymychat.hedera_account", input.payoutAccount],
   ];
   const calls = values.map(([key, value]) => encodeFunctionData({ abi: resolverAbi, functionName: "setText", args: [dnsName, key, value] }));
   const { hash } = await writeAndWait(wallet, client, {
