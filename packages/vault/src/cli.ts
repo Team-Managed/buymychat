@@ -109,7 +109,10 @@ function parseCliArgs(argv: string[]): CliOptions {
       opts.command = sub === "export" ? "chats-export" : "chats-approve";
     } else if (i === 0 && (arg === "publish" || arg === "review")) {
       opts.command = arg;
+    } else if (arg === "--listing" && argv[i + 1] && opts.command === "import") {
+      opts.featureId = argv[++i]!; // the label fills featureId until BMC-79
     } else if (arg === "--listing" && argv[i + 1]) {
+      // Before BMC-64 publish took the whole name: vault publish <label> --listing <label>.<your-name>.
       opts.listing = argv[++i]!.toLowerCase();
     } else if (arg === "--project" && argv[i + 1]) {
       opts.project = argv[++i]!.toLowerCase();
@@ -132,8 +135,8 @@ function parseCliArgs(argv: string[]): CliOptions {
     } else if (arg === "--project-id" && argv[i + 1]) {
       opts.projectId = argv[++i]!;
     } else if (arg === "--feature-id" && argv[i + 1]) {
-      opts.featureId = argv[++i]!;
-    } else if (arg === "--feature-title" && argv[i + 1]) {
+      opts.featureId = argv[++i]!; // the flag before BMC-64, still accepted
+    } else if ((arg === "--title" || arg === "--feature-title") && argv[i + 1]) {
       opts.featureTitle = argv[++i]!;
     } else if (arg === "--conversation" && argv[i + 1]) {
       opts.conversationIds.push(argv[++i]!);
@@ -151,11 +154,11 @@ function parseCliArgs(argv: string[]): CliOptions {
     } else if (arg === "--help" || arg === "-h") {
       console.log(
         [
-          "Usage: buymychat import [--source claude-code|local-agent] [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--feature-id <id> [--feature-title <title>]] [--conversation <id>] [--file <path>] [--limit <n>]",
+          'Usage: buymychat import --listing <label> [--title "<title>"] [--source claude-code|local-agent] [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--conversation <id>] [--file <path>] [--limit <n>]',
           "       buymychat chats export [--conversation <id>] [--file <path>] [--limit <n>]",
           '       buymychat chats approve <chatHash> --consent "Name One,Name Two"',
-          "       buymychat review [<featureId> [--reject <nodeId>]... [--approve-all]]",
-          "       buymychat publish <featureId> --listing <name.your-ens.eth> [--project <project.your-ens.eth>]",
+          "       buymychat review [<label> [--reject <nodeId>]... [--approve-all]]",
+          "       buymychat publish <label> [--project <name>]",
           "       buymychat connect --name <your-ens.eth> [--fund <hbar>]   connect this computer as a device in MetaMask",
           "       buymychat status                                          this device, its approval and its pocket",
           "       buymychat topup <hbar>                                    top up this device's pocket from the wallet's budget",
@@ -279,7 +282,7 @@ function renderReviewItem({ node, quotes, leaks }: ReviewItem, index: number, to
 async function reviewInteractively(db: DatabaseSync, featureId: string): Promise<void> {
   const items = proposedNodes(db, featureId);
   if (items.length > 0 && !process.stdin.isTTY) {
-    throw new Error(`vault review ${featureId} needs a terminal to prompt. In scripts, use --approve-all or --reject <nodeId>.`);
+    throw new Error(`buymychat review ${featureId} needs a terminal to prompt. In scripts, use --approve-all or --reject <nodeId>.`);
   }
   const tally = { approved: 0, rejected: 0, skipped: 0 };
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -312,7 +315,7 @@ async function reviewInteractively(db: DatabaseSync, featureId: string): Promise
     rl.close();
   }
   console.log(`\nApproved ${tally.approved}, rejected ${tally.rejected}, skipped ${tally.skipped}; ${proposedNodes(db, featureId).length} still proposed.`);
-  console.log(`Next: vault publish ${featureId} --listing <name.your-ens.eth>`);
+  console.log(`Next: buymychat publish ${featureId}`);
 }
 
 // Handled by device-cli.ts, which is loaded only for these, so the rest of the CLI never loads the Hedera SDK.
@@ -337,7 +340,7 @@ export async function runCli(givenArgv: string[], runtime: CliRuntimeOptions = {
   }
   const opts = parseCliArgs(argv);
   if (opts.featureTitle && !opts.featureId) {
-    throw new Error('--feature-title names a new feature, so it needs an ID too: --feature-id <id> --feature-title "<title>"');
+    throw new Error('--title names a new listing, so it needs its label too: --listing <label> --title "<title>"');
   }
   loadRepoEnv(opts.repoRoot);
   const chatsFiles = {
@@ -347,12 +350,13 @@ export async function runCli(givenArgv: string[], runtime: CliRuntimeOptions = {
 
   if (opts.command === "review") {
     if (!opts.featureId && (opts.approveAll || opts.reject.length > 0)) {
-      throw new Error("Name the feature: vault review <featureId> --approve-all");
+      throw new Error("Name the listing: buymychat review <label> --approve-all");
     }
     const db = openGraphDb(opts.dbPath, opts.repoRoot);
     try {
       if (!opts.featureId) {
-        console.log(JSON.stringify({ command: "review", features: listFeatureReviews(db) }, null, 2));
+        const listings = listFeatureReviews(db).map(({ featureId, ...counts }) => ({ listing: featureId, ...counts }));
+        console.log(JSON.stringify({ command: "review", listings }, null, 2));
         return 0;
       }
       if (opts.approveAll || opts.reject.length > 0) {
@@ -362,7 +366,7 @@ export async function runCli(givenArgv: string[], runtime: CliRuntimeOptions = {
         const { approved, refused } = opts.approveAll ? approveAll(db, featureId) : { approved: [], refused: [] };
         console.log(
           JSON.stringify(
-            { command: "review", featureId, rejected: opts.reject, approved, refused, next: `vault publish ${featureId} --listing <name.your-ens.eth>` },
+            { command: "review", listing: featureId, rejected: opts.reject, approved, refused, next: `buymychat publish ${featureId}` },
             null,
             2,
           ),
@@ -378,17 +382,19 @@ export async function runCli(givenArgv: string[], runtime: CliRuntimeOptions = {
   }
 
   if (opts.command === "publish") {
-    if (!opts.featureId || !opts.listing) {
-      throw new Error("Usage: vault publish <featureId> --listing <name.your-ens.eth>");
+    if (!opts.featureId) {
+      throw new Error("Usage: buymychat publish <label> [--project <name>]");
     }
     const creds = sellerCredentials();
+    const underSeller = (name: string) => (name.includes(".") ? name : `${name}.${creds.seller}`);
     const db = openGraphDb(opts.dbPath, opts.repoRoot);
     let body;
     try {
       body = buildPublishBody(db, opts.featureId, {
         owner: creds.seller,
-        listing: opts.listing,
-        project: opts.project ?? defaultProjectName(readProjectName(opts.repoRoot), creds.seller),
+        listing: opts.listing ?? underSeller(opts.featureId.toLowerCase()),
+        // Without --project, the repo's own project under the seller's name, as before BMC-64.
+        project: opts.project ? underSeller(opts.project) : defaultProjectName(readProjectName(opts.repoRoot), creds.seller),
       });
     } finally {
       db.close();
@@ -466,7 +472,7 @@ export async function runCli(givenArgv: string[], runtime: CliRuntimeOptions = {
     try {
       // Checked before the loop: redaction already calls the model, and a mistyped ID must cost nothing.
       if (opts.featureId && !opts.featureTitle?.trim() && !getNodeById(db, opts.featureId)) {
-        throw new Error(`Feature node not found: ${opts.featureId}. Add --feature-title "<title>" to create it.`);
+        throw new Error(`No listing ${opts.featureId} yet. Add --title "<title>" to create it.`);
       }
       const chatSummaries: Array<Record<string, unknown>> = [];
       let totalNodes = 0;

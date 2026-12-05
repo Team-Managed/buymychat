@@ -370,7 +370,7 @@ test("ingest with a feature title creates the feature node and links the chat; w
 
   await importChatToDb(db, makeSession(), { ...options, featureTitle: "Renamed" });
   assert.equal(getNodeById(db, "x402")?.title, "x402 on Hedera");
-  await assert.rejects(runCli(["ingest", "--feature-title", "x402"]), /needs an ID too/);
+  await assert.rejects(runCli(["import", "--title", "x402"]), /needs its label too/);
 });
 
 test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs token usage", async (t) => {
@@ -530,7 +530,7 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
   const before = modelRequests;
   await assert.rejects(
     runCli(["ingest", "--source", "local-agent", "--repo", repoRoot, "--file", transcriptPath, "--feature-id", "typo", "--api-url", `http://127.0.0.1:${addr.port}/v1/chat/completions`]),
-    /Feature node not found: typo/,
+    /No listing typo yet\. Add --title/,
   );
   assert.equal(modelRequests, before);
 });

@@ -59,7 +59,7 @@ test("the publish body holds approved nodes, edges between them and their quotes
   node("feat2", "feature", "proposed");
   node("dec2", "decision", "approved");
   upsertEdge(db, { src: "dec2", dst: "feat2", type: "DECIDED_FOR" });
-  assert.throws(() => buildPublishBody(db, "feat2", { owner: "kunal.buymychat.eth", listing: "b.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /Approve the feature node feat2/);
+  assert.throws(() => buildPublishBody(db, "feat2", { owner: "kunal.buymychat.eth", listing: "b.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /Approve the listing's own node feat2/);
   assert.throws(() => buildPublishBody(db, "nothing-approved", { owner: "kunal.buymychat.eth", listing: "a.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /no approved nodes/);
 });
 
@@ -128,8 +128,34 @@ test("vault publish signs the approved feature with the device key and posts it 
   assert.match(logs.join("\n"), /"ok": true/);
 });
 
+test("buymychat publish <label> publishes <label>.<seller>, and --project takes a label or a whole name", async (t) => {
+  const dir = testTempDir("vault-publish-label-");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const db = openGraphDb(path.join(dir, "data", "graph.sqlite"), dir);
+  upsertNode(db, { id: "feat", type: "feature", title: "x402", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
+  db.close();
+  withTestDevice(t, "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80", { BUYMYCHAT_API_URL: "https://api.test", SELLER_ENS_NAME: "kunal.buymychat.eth" });
+  const sent: Array<{ listing: string; project: string }> = [];
+  const fetchFn = (async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)));
+    return Response.json({ ok: true });
+  }) as typeof fetch;
+  const origLog = console.log;
+  console.log = () => {};
+  try {
+    assert.equal(await runCli(["publish", "feat", "--project", "tools", "--repo", dir], { fetchFn }), 0);
+    assert.equal(await runCli(["publish", "feat", "--project", "buymychat.tyra.buymychat.eth", "--repo", dir], { fetchFn }), 0);
+  } finally {
+    console.log = origLog;
+  }
+  assert.deepEqual(sent.map((b) => [b.listing, b.project]), [
+    ["feat.kunal.buymychat.eth", "tools.kunal.buymychat.eth"],
+    ["feat.kunal.buymychat.eth", "buymychat.tyra.buymychat.eth"],
+  ]);
+});
+
 test("a mistyped command stops with an error instead of falling back to a paid ingest", async () => {
-  await assert.rejects(runCli(["publish"]), /Usage: vault publish/);
+  await assert.rejects(runCli(["publish"]), /Usage: buymychat publish/);
   await assert.rejects(runCli(["trajectory"]), /Usage: buymychat chats/);
   await assert.rejects(runCli(["chats", "exprot"]), /Usage: buymychat chats/);
   await assert.rejects(runCli(["ingest", "oops"]), /Unknown argument "oops"/);
