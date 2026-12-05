@@ -5,12 +5,14 @@ import {
   createWalletClient,
   decodeFunctionResult,
   encodeFunctionData,
+  formatGwei,
   getAddress,
   hexToBytes,
   http,
   isAddressEqual,
   keccak256,
   parseAbi,
+  parseGwei,
   toBytes,
   zeroAddress,
   type Address,
@@ -910,6 +912,17 @@ async function resolveRegistryLocation(
     resolver,
     subregistry,
   };
+}
+
+/**
+ * The fee for our own Sepolia transactions (BMC-59): three times the base fee, at least 0.002 gwei. Sepolia gas is a
+ * fraction of a gwei, so this stops when it spikes instead of spending far more than planned.
+ */
+export async function sepoliaFees(client: Pick<PublicClient, "getBlock">): Promise<{ maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }> {
+  const base = (await client.getBlock()).baseFeePerGas ?? 0n;
+  if (base > parseGwei("0.05")) throw new Error(`Sepolia base fee is ${formatGwei(base)} gwei, far above usual. Try again later.`);
+  const cap = base * 3n > parseGwei("0.002") ? base * 3n : parseGwei("0.002");
+  return { maxFeePerGas: cap, maxPriorityFeePerGas: cap };
 }
 
 async function sleepMs(ms: number): Promise<void> {

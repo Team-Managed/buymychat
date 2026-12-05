@@ -31,7 +31,8 @@
     "hcs:topics": "node --conditions=react-server --env-file-if-exists=../../.env src/hcs-topics.ts",
     "ledger": "node --conditions=react-server --env-file-if-exists=../../.env src/ledger-pnl.ts",
     "preseed:ens": "pnpm --filter \"@buymychat/agents^...\" build",
-    "seed:ens": "node src/seed-ens.ts"
+    "seed:ens": "node src/seed-ens.ts",
+    "names:registrar": "node --env-file-if-exists=../../.env src/names-registrar.ts"
   },
   "dependencies": {
     "@buymychat/vault": "workspace:*",
