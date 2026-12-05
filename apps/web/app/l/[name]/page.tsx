@@ -1,6 +1,8 @@
 import { notFound } from "next/navigation";
 import BrowserPurchaseActions from "@/components/BrowserPurchaseActions";
-import { SyntheticBadge } from "@/components/ui/domain";
+import { Price, SyntheticBadge } from "@/components/ui/domain";
+import { EnsName } from "@/components/ui/ens-name";
+import { shortenAddress } from "@/lib/format-address";
 import RecentListingSales from "./recent-sales";
 import styles from "./listing-purchase.module.css";
 import { loadListing } from "./listing-data";
@@ -16,9 +18,8 @@ function maxSpendUsdFromEnvironment() {
 export default async function ListingPurchasePage({ params }: { params: Promise<{ name: string }> }) {
   const listing = await loadListing((await params).name);
   if (listing.state !== "published") notFound();
-  const preview = { feature: { listing: listing.name, owner: listing.seller, nodeCount: listing.nodeCount }, ...listing.graph };
-  const records = { description: listing.description, askPrice: listing.prices.ask, packPrice: listing.prices.pack, tags: listing.tags };
-  const { title, project, synthetic } = listing;
+  const preview = { feature: { listing: listing.name }, ...listing.graph };
+  const { title, seller, sellerAddress, project, synthetic, prices } = listing;
   const sampleNodes = preview.nodes.slice(0, 5);
   const sampleRelations = preview.edges.slice(0, 5);
   const nodeTitles = new Map(preview.nodes.map((node) => [node.id, node.title]));
@@ -29,20 +30,27 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
     <main className={styles.page}>
       <div className={styles.layout}>
         <section className={styles.listing}>
-          <p className={styles.eyebrow}><a href="/listings">Listings</a><span aria-hidden="true">/</span> Details</p>
+          <p className={styles.eyebrow}><a href="/listings">Listings</a><span aria-hidden="true">/</span> Listing</p>
           <div className={styles.titleRow}>
             <h1>{title}</h1>
             {synthetic ? <SyntheticBadge /> : null}
           </div>
-          <p className={styles.name}>{preview.feature.listing}</p>
-          <p className={styles.summary}>{records.description || `${preview.feature.nodeCount} approved graph nodes. Preview shows titles and relationships only; paid content is delivered after x402 settlement.`}</p>
+          <p className={styles.name}><EnsName name={listing.name} /></p>
+          <p className={styles.summary}>{listing.description || `${listing.nodeCount} approved nodes. The preview below shows titles and links only; Ask, Pack and Chats are paid over x402.`}</p>
           <div className={styles.recordSummary}>
-            <span><small>Seller</small><b>{preview.feature.owner}</b></span>
-            <span><small>Project</small><b>{project || "—"}</b></span>
-            {records.askPrice ? <span><small>Ask price</small><b>${records.askPrice} USD</b></span> : null}
-            {records.packPrice ? <span><small>Pack price</small><b>${records.packPrice} USD</b></span> : null}
+            <span><small>Seller</small><b><a href={`/listings?seller=${encodeURIComponent(seller)}`}>{seller}</a></b></span>
+            <span>
+              <small>Paid to</small>
+              <b>{seller}</b>
+              {sellerAddress ? <a className="ui-mono-link" href={`https://sepolia.etherscan.io/address/${sellerAddress}`} target="_blank" rel="noreferrer">{shortenAddress(sellerAddress)}<span className="sr-only"> on Sepolia Etherscan</span></a> : null}
+            </span>
+            {project ? <span><small>Project</small><b><a href={`/listings?project=${encodeURIComponent(project)}`}>{project}</a></b></span> : null}
+            {prices.ask ? <span><small>Ask</small><b><Price usd={prices.ask} /></b></span> : null}
+            {prices.pack ? <span><small>Pack</small><b><Price usd={prices.pack} /></b></span> : null}
+            {prices.chats ? <span><small>Chats</small><b><Price usd={prices.chats} /></b></span> : null}
           </div>
-          {records.tags.length ? <div className={styles.tags}>{records.tags.map((tag) => <span key={tag}>{tag}</span>)}</div> : null}
+          {listing.ens ? null : <p className={styles.empty} role="status">The ENS records couldn&apos;t be read just now, so prices are hidden and nothing is for sale. Reload in a moment.</p>}
+          {listing.tags.length ? <div className={styles.tags}>{listing.tags.map((tag) => <span key={tag}>{tag}</span>)}</div> : null}
           <section className={styles.preview} aria-label="Small public listing preview">
             <div className={styles.previewColumns}>
               <section className={styles.previewColumn} aria-labelledby="free-preview-title">
@@ -75,9 +83,9 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
               </section>
             </div>
           </section>
-          <RecentListingSales listing={preview.feature.listing} />
+          <RecentListingSales listing={listing.name} />
         </section>
-        <BrowserPurchaseActions listing={preview.feature.listing} synthetic={synthetic} maxSpendUsd={maxSpendUsdFromEnvironment()} />
+        <BrowserPurchaseActions listing={listing.name} synthetic={synthetic} maxSpendUsd={maxSpendUsdFromEnvironment()} />
       </div>
     </main>
   );
