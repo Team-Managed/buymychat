@@ -1,9 +1,11 @@
 import { HeroPixelBridge } from "../components/HeroPixelBridge";
 import { AgentLogosMarquee } from "../components/AgentLogosMarquee";
 import { FeaturesIsometricBento } from "../components/FeaturesIsometricBento";
+import { FeaturesBranchDiagram } from "../components/FeaturesBranchDiagram";
 import "./home.css";
 import "./home-palette.css";
 import "./home-features.css";
+import "./how-it-works.css";
 
 export const revalidate = 45;
 
@@ -50,6 +52,15 @@ export default function HomePage() {
           <FeaturesIsometricBento />
         </div>
       </section>
+
+      <section className="section how-it-works-section" id="how-it-works">
+        <div className="section-heading wrap">
+          <p className="eyebrow">How it works</p>
+          <h2>Your work becomes<br /><em>an agent’s head start.</em></h2>
+        </div>
+        <FeaturesBranchDiagram />
+      </section>
+
 
       </main>
   );
