@@ -1,6 +1,6 @@
 import "server-only";
 import type { Sql } from "./db.ts";
-import { HttpError } from "./auth.ts";
+import { HttpError, type MembershipCheck } from "./auth.ts";
 import { PUBLISH_LIMITS, respond, type HandlerResult } from "./publish.ts";
 import { readLedger } from "./ledger.ts";
 import { listSales } from "./sales.ts";
@@ -40,6 +40,16 @@ export function handlePreview(sql: Sql, name: string): Promise<HandlerResult> {
     if (!preview) throw new HttpError(404, `${name} is not published`);
     return chats ? { ...preview, chats } : preview;
   });
+}
+
+/**
+ * The project a page shows for a listing (Agent context 6): the one our store checked at publish, and only while the
+ * seller is still in the project's eth.buymychat.members. Never the listing's own eth.buymychat.project record, which
+ * the seller writes freely. Shared by /l/<name> and /listings (BMC-22). An ENS failure hides the tag rather than guess.
+ */
+export async function liveProject(project: string, seller: string, isMember: MembershipCheck): Promise<string | null> {
+  if (!project) return null;
+  return (await isMember(project, seller).catch(() => false)) ? project : null;
 }
 
 export function handleProject(sql: Sql, project: string): Promise<HandlerResult> {

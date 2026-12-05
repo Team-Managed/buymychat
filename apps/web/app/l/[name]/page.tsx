@@ -1,54 +1,30 @@
 import { notFound } from "next/navigation";
-import { createPublicClient, http } from "viem";
-import { sepolia } from "viem/chains";
-import { normalize } from "viem/ens";
-import BrowserPurchaseActions from "@/components/BrowserPurchaseActions";
-import { SyntheticBadge } from "@/components/ui/domain";
+import { NodeTypeChip, Price, SyntheticBadge } from "@/components/ui/domain";
+import { EnsName } from "@/components/ui/ens-name";
+import { PartnerLogo, type PartnerName } from "@/components/PartnerLogo";
+import { Table } from "@/components/ui/components";
+import { shortenAddress } from "@/lib/format-address";
 import RecentListingSales from "./recent-sales";
 import styles from "./listing-purchase.module.css";
-import { readAskPrice } from "@/lib/listing-ens";
-import { publicApiUrl } from "@/lib/public-api";
+import "../../home-palette.css";
+import { loadListing, RECORD_KEYS } from "./listing-data";
+import ListingGraph from "./listing-graph";
+import ListingBuy from "./listing-buy";
+import ListingSnippets from "./listing-snippets";
+import ListingState from "./listing-state";
+import ListingLinks from "./listing-links";
+import { groupByType } from "./graph-data";
 
-type Preview = {
-  feature: { listing: string; seller: string; project: string; title: string | null; synthetic: boolean; nodeCount: number };
-  nodes: Array<{ id: string; type: string; title: string }>;
-  edges: Array<{ src: string; dst: string; type: string }>;
+// A newly published listing shows up within 30 seconds (Agent context 7.4).
+export const revalidate = 30;
+
+// The coding agent each chat came from (the datasheet's sources, Agent context 7.14), named and with its logo.
+const SOURCES: Record<string, [string, PartnerName]> = {
+  "claude-code": ["Claude Code", "claude"],
+  codex: ["Codex", "codex"],
+  antigravity: ["Antigravity", "antigravity"],
+  "local-agent": ["Antigravity", "antigravity"],
 };
-
-type ListingEnsRecords = {
-  description: string | null;
-  askPrice: string | null;
-  packPrice: string | null;
-  tags: string[];
-  synthetic: boolean;
-  project: string | null;
-};
-
-const ensClient = createPublicClient({ chain: sepolia, transport: http(process.env.SEPOLIA_RPC_URL || undefined) });
-
-async function readEnsRecords(nameInput: string): Promise<ListingEnsRecords> {
-  try {
-    const name = normalize(nameInput);
-    const [description, askPrice, packPrice, tags, synthetic, project] = await Promise.all([
-      ensClient.getEnsText({ name, key: "description" }),
-      readAskPrice(ensClient, name),
-      ensClient.getEnsText({ name, key: "eth.buymychat.pack_price" }),
-      ensClient.getEnsText({ name, key: "eth.buymychat.tags" }),
-      ensClient.getEnsText({ name, key: "eth.buymychat.synthetic" }),
-      ensClient.getEnsText({ name, key: "eth.buymychat.project" }),
-    ]);
-    return {
-      description: description?.trim() || null,
-      askPrice: askPrice?.trim() || null,
-      packPrice: packPrice?.trim() || null,
-      tags: (tags ?? "").split(",").map((tag) => tag.trim()).filter(Boolean),
-      synthetic: synthetic?.trim().toLowerCase() === "true",
-      project: project?.trim() || null,
-    };
-  } catch {
-    return { description: null, askPrice: null, packPrice: null, tags: [], synthetic: false, project: null };
-  }
-}
 
 function maxSpendUsdFromEnvironment() {
   const value = Number(process.env.BUYMYCHAT_MAX_SPEND ?? "0.50");
@@ -56,76 +32,110 @@ function maxSpendUsdFromEnvironment() {
 }
 
 export default async function ListingPurchasePage({ params }: { params: Promise<{ name: string }> }) {
-  const { name } = await params;
-  const [response, records] = await Promise.all([
-    fetch(publicApiUrl(`/api/l/${encodeURIComponent(name)}/preview`), { next: { revalidate: 30 } }),
-    readEnsRecords(name),
-  ]);
-  if (response.status === 404) notFound();
-  if (!response.ok) throw new Error("The listing preview is unavailable.");
-  const preview = await response.json() as Preview;
-  const title = preview.feature.title ?? records.description ?? preview.feature.listing;
-  const project = records.project ?? preview.feature.project;
-  const synthetic = records.synthetic || preview.feature.synthetic;
-  const sampleNodes = preview.nodes.slice(0, 5);
-  const sampleRelations = preview.edges.slice(0, 5);
-  const nodeTitles = new Map(preview.nodes.map((node) => [node.id, node.title]));
-  const titleForNode = (id: string) => nodeTitles.get(id)
-    ?? preview.nodes.find((node) => node.id.startsWith(id) || id.startsWith(node.id))?.title
-    ?? "Related node";
+  const listing = await loadListing((await params).name);
+  if (listing.state === "missing") notFound();
+  if (listing.state === "unpublished") {
+    return <ListingState name={listing.name} title="Not published yet" description="This name is on ENS, but its seller hasn't published the listing yet, so there's nothing to see or buy. Check back soon." />;
+  }
+  if (listing.state === "withdrawn") {
+    return <ListingState name={listing.name} title="Withdrawn" description="The seller withdrew this listing. It can't be bought or downloaded any more. Its past sales stay on HashScan." />;
+  }
+  const { title, seller, sellerAddress, project, synthetic, prices, graph } = listing;
   return (
-    <main className={styles.page}>
+    <main className={`home-page ${styles.page}`}>
       <div className={styles.layout}>
         <section className={styles.listing}>
-          <p className={styles.eyebrow}><a href="/listings">Listings</a><span aria-hidden="true">/</span> Details</p>
+          <p className={styles.eyebrow}><a href="/listings">Listings</a><span aria-hidden="true">/</span> Listing</p>
           <div className={styles.titleRow}>
             <h1>{title}</h1>
             {synthetic ? <SyntheticBadge /> : null}
           </div>
-          <p className={styles.name}>{preview.feature.listing}</p>
-          <p className={styles.summary}>{records.description || `${preview.feature.nodeCount} approved graph nodes. Preview shows titles and relationships only; paid content is delivered after x402 settlement.`}</p>
+          <p className={`${styles.name} ${styles.withLogo}`}><PartnerLogo name="ens" /><EnsName name={listing.name} /></p>
+          <p className={styles.summary}>{listing.description && listing.description !== title ? listing.description : `${listing.nodeCount} approved nodes. The graph below shows their titles and links for free; Ask, Pack and Chats are paid over x402.`}</p>
           <div className={styles.recordSummary}>
-            <span><small>Seller</small><b>{preview.feature.seller}</b></span>
-            <span><small>Project</small><b>{project || "—"}</b></span>
-            {records.askPrice ? <span><small>Ask price</small><b>${records.askPrice} USD</b></span> : null}
-            {records.packPrice ? <span><small>Pack price</small><b>${records.packPrice} USD</b></span> : null}
+            <span className={styles.nameTile}><small>Seller</small><b><EnsName name={seller} href={`/listings?seller=${encodeURIComponent(seller)}`} /></b></span>
+            <span className={styles.nameTile}>
+              <small>Paid to</small>
+              <b><EnsName name={seller} /></b>
+              {sellerAddress ? <a className="ui-mono-link" href={`https://sepolia.etherscan.io/address/${sellerAddress}`} target="_blank" rel="noreferrer">{shortenAddress(sellerAddress)}<span className="sr-only"> on Sepolia Etherscan</span></a> : null}
+            </span>
+            {project ? <span className={styles.nameTile}><small>Project</small><b><EnsName name={project} href={`/listings?project=${encodeURIComponent(project)}`} /></b></span> : null}
+            {prices.ask ? <span><small>Ask</small><b><Price usd={prices.ask} /></b></span> : null}
+            {prices.pack ? <span><small>Pack</small><b><Price usd={prices.pack} /></b></span> : null}
+            {prices.chats ? <span><small>Chats</small><b><Price usd={prices.chats} /></b></span> : null}
           </div>
-          {records.tags.length ? <div className={styles.tags}>{records.tags.map((tag) => <span key={tag}>{tag}</span>)}</div> : null}
-          <section className={styles.preview} aria-label="Small public listing preview">
-            <div className={styles.previewColumns}>
-              <section className={styles.previewColumn} aria-labelledby="free-preview-title">
-                <div className={styles.previewColumnHead}>
-                  <div><p className={styles.sectionKicker}>Free preview</p><h2 id="free-preview-title">A few node titles</h2></div>
-                  <span className={styles.previewCount}>{sampleNodes.length} samples</span>
-                </div>
-                <p className={styles.previewNote}>A graph node is one useful piece from a build chat, such as a decision, a fix, or a dead end.</p>
-                {sampleNodes.length ? (
-                  <ul className={styles.previewList}>{sampleNodes.map((node) => (
-                    <li key={node.id}><span>{node.type.replaceAll("_", " ")}</span><strong>{node.title}</strong></li>
-                  ))}</ul>
-                ) : <p className={styles.previewNote}>No public preview titles are available.</p>}
-              </section>
-              <section className={styles.previewColumn} aria-labelledby="graph-relations-title">
-                <div className={styles.previewColumnHead}>
-                  <div><p className={styles.sectionKicker}>Graph relation</p><h2 id="graph-relations-title">A few connections</h2></div>
-                  <span className={styles.previewCount}>{sampleRelations.length} samples</span>
-                </div>
-                <p className={styles.previewNote}>A relation shows how two pieces of build knowledge connect.</p>
-                {sampleRelations.length ? (
-                  <ul className={styles.relationList}>{sampleRelations.map((relation, index) => (
-                    <li key={`${relation.src}-${relation.dst}-${relation.type}-${index}`}>
-                      <strong>{titleForNode(relation.src)}</strong>
-                      <span>{relation.type.replaceAll("_", " ")}</span>
-                      <strong>{titleForNode(relation.dst)}</strong>
+          {listing.ens ? null : <p className={styles.empty} role="status">The ENS records couldn&apos;t be read just now, so prices are hidden and nothing is for sale. Reload in a moment.</p>}
+          {listing.tags.length ? <div className={styles.tags}>{listing.tags.map((tag) => <span key={tag}>{tag}</span>)}</div> : null}
+          <ListingLinks repos={listing.repos} links={listing.links} />
+        </section>
+        <ListingBuy listing={listing.name} synthetic={synthetic} prices={prices} maxSpendUsd={maxSpendUsdFromEnvironment()} />
+      </div>
+      <div className={styles.wide}>
+        <section className={styles.preview} aria-labelledby="graph-title">
+          <div className={styles.previewColumnHead}>
+            <div><p className={styles.sectionKicker}>Free preview</p><h2 id="graph-title">The graph</h2></div>
+            <span className={styles.previewCount}>{graph.nodes.length} nodes · {graph.edges.length} links</span>
+          </div>
+          <p className={styles.previewNote}>Each node is one thing taken from the seller&apos;s chats: a decision, a dead end, a fix, a library or a file. You see titles and links only. Hover a node to light up its links.</p>
+          <ListingGraph graph={graph} />
+          <div className={styles.graphList}>
+            {groupByType(graph.nodes).map(([type, nodes]) => (
+              <details key={type}>
+                <summary><NodeTypeChip type={type} /><span className={styles.previewCount}>{nodes.length}</span></summary>
+                <ul className={styles.previewList}>{nodes.map((node) => <li key={node.id}><strong>{node.title}</strong></li>)}</ul>
+              </details>
+            ))}
+          </div>
+        </section>
+        {listing.chats ? (
+          <section className={styles.preview} aria-labelledby="chats-title">
+            <p className={styles.sectionKicker}>Free datasheet</p>
+            <h2 id="chats-title">The Chats</h2>
+            <p className={styles.previewNote}>The redacted full chats behind this listing, as one JSONL file under the {listing.chats.licence} licence. You see the numbers before you pay.</p>
+            {listing.chats.sources ? (
+              <ul className={styles.sources} aria-label="Chats by coding agent">
+                {Object.entries(listing.chats.sources).map(([source, count]) => {
+                  // Sellers name the source, so only our own keys count, never inherited ones such as "constructor".
+                  const known = Object.hasOwn(SOURCES, source) ? SOURCES[source] : undefined;
+                  return (
+                    <li key={source} className={styles.withLogo}>
+                      {known ? <PartnerLogo name={known[1]} decorative /> : null}
+                      <span>{known?.[0] ?? source}</span>
+                      <small>{count} {count === 1 ? "chat" : "chats"}</small>
                     </li>
-                  ))}</ul>
-                ) : <p className={styles.previewNote}>No public graph connections are available.</p>}
-              </section>
+                  );
+                })}
+              </ul>
+            ) : null}
+            <div className={styles.recordSummary}>
+              {([
+                ["Chats", listing.chats.count],
+                ["Turns", listing.chats.turns],
+                ["Tool calls", listing.chats.toolCalls],
+                ["Input tokens", listing.chats.inputTokens],
+                ["Output tokens", listing.chats.outputTokens],
+                ["Redactions", listing.chats.redactions],
+              ] as const).map(([label, value]) => <span key={label}><small>{label}</small><b>{value.toLocaleString("en-US")}</b></span>)}
             </div>
           </section>
-          <RecentListingSales listing={preview.feature.listing} />
-        </section>
-        <BrowserPurchaseActions listing={preview.feature.listing} synthetic={synthetic} maxSpendUsd={maxSpendUsdFromEnvironment()} />
+        ) : null}
+        {listing.ens ? <ListingSnippets listing={listing.name} prices={prices} /> : null}
+        <RecentListingSales listing={listing.name} />
+        {listing.ens ? (
+          <section className={styles.preview} aria-labelledby="ens-title">
+            <p className={`${styles.sectionKicker} ${styles.withLogo}`}><PartnerLogo name="ens" decorative />Live from ENS</p>
+            <h2 id="ens-title">ENS records</h2>
+            <p className={styles.previewNote}>
+              Every text record this page reads for {listing.name}, straight from its resolver on Sepolia. The prices, tags and synthetic flag above come from here.
+              {listing.ens.resolver ? <> Resolver: <a className="ui-mono-link" href={`https://sepolia.etherscan.io/address/${listing.ens.resolver}`} target="_blank" rel="noreferrer">{listing.ens.resolver}</a></> : null}
+            </p>
+            <div className={styles.ensTable}><Table
+              caption={`Text records of ${listing.name}`}
+              columns={[{ key: "key", label: "Record" }, { key: "value", label: "Value" }]}
+              rows={RECORD_KEYS.map((key) => ({ key: <code>{key}</code>, value: listing.ens?.texts[key] || "not set" }))}
+            /></div>
+          </section>
+        ) : null}
       </div>
     </main>
   );

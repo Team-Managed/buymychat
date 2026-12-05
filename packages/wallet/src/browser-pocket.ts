@@ -1,8 +1,9 @@
-import { AccountAllowanceApproveTransaction, AccountId, Client, Hbar, HbarUnit, PrivateKey } from "@hiero-ledger/sdk";
+import { AccountAllowanceApproveTransaction, AccountDeleteTransaction, AccountId, Client, Hbar, HbarUnit, PrivateKey, TransferTransaction } from "@hiero-ledger/sdk";
 import type { Address } from "viem";
 import type { BrowserDevice } from "./device-browser.ts";
 import { saveBrowserDevice } from "./device-browser.ts";
 import { accountOf, mirrorGet, TINYBARS_PER_HBAR, type MirrorOptions } from "./mirror.ts";
+import { deviceClient } from "./x402.ts";
 
 const RECOVERY_ALLOWANCE_HBAR = 1_000_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -115,4 +116,46 @@ export async function initializeBrowserPocket(
   // Blocky402 reads the payer's public key from the mirror node before the first x402 payment.
   await sleep(options.settleMs ?? 10_000);
   return { device: saved, pocket, ownerAccount, recoveryTx };
+}
+
+/**
+ * Tops the pocket up from the spending budget the wallet approved (budgetCall), signed by this browser's own key, so
+ * there's no MetaMask popup. The ledger enforces the budget; checking first avoids a failed, fee-charging transaction.
+ */
+export async function topUpFromBudget(device: BrowserDevice, hbar: number, options: MirrorOptions = {}): Promise<string> {
+  const status = await pocketStatusForDevice(device.address, device.approval?.owner, options);
+  if (!status.pocket || !status.ownerAccount) throw new Error("Top up this browser's pocket from MetaMask first.");
+  const budget = status.budgetHbar ?? 0;
+  if (!(hbar > 0) || hbar > budget) throw new Error(`The spending budget has ${budget} HBAR left.`);
+  const client = deviceClient({ ...device, pocket: status.pocket });
+  try {
+    const response = await new TransferTransaction()
+      .addApprovedHbarTransfer(status.ownerAccount, Hbar.from(-hbar, HbarUnit.Hbar))
+      .addHbarTransfer(status.pocket, Hbar.from(hbar, HbarUnit.Hbar))
+      .execute(client);
+    await response.getReceipt(client);
+    return response.transactionId.toString();
+  } finally {
+    client.close();
+  }
+}
+
+/**
+ * Disconnecting, step one: this browser deletes its pocket and everything left goes back to the wallet, signed with its
+ * own key (as vault logout does). A pocket that's already gone is skipped, so a failed disconnect can be run again.
+ */
+export async function closeBrowserPocket(device: BrowserDevice, options: MirrorOptions = {}): Promise<string | null> {
+  const pocket = await accountOf(device.address, options);
+  if (!pocket) return null;
+  const owner = device.approval?.owner ?? device.pocketOwner;
+  const ownerAccount = owner ? (await accountOf(owner, options))?.id : undefined;
+  if (!ownerAccount) throw new Error("The wallet has no Hedera account, so there's nowhere to return the HBAR.");
+  const client = deviceClient({ ...device, pocket: pocket.id });
+  try {
+    const response = await new AccountDeleteTransaction().setAccountId(pocket.id).setTransferAccountId(ownerAccount).execute(client);
+    await response.getReceipt(client);
+    return response.transactionId.toString();
+  } finally {
+    client.close();
+  }
 }

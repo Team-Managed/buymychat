@@ -33,6 +33,12 @@ export async function recordSale(sql: Sql, sale: NewSale): Promise<void> {
   );
 }
 
+/** How many sales have settled, for the landing page's live count (BMC-68). */
+export async function countSales(sql: Sql): Promise<number> {
+  const [row] = await sql.query("SELECT count(*)::int AS n FROM sales");
+  return Number(row?.n ?? 0);
+}
+
 /**
  * Newest first, one page at a time: pass the previous page's `next` as `before`. `seller` matches every listing that
  * seller published.

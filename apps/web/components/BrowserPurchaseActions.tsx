@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { SyntheticBadge, TxLink } from "@/components/ui/domain";
-import BrowserBuyerSetup from "./BrowserBuyerSetup";
+import WalletPanel from "./WalletPanel";
+import { PartnerLogo } from "./PartnerLogo";
 import { publicApiUrl } from "@/lib/public-api";
 import styles from "./browser-purchase.module.css";
 
@@ -118,7 +119,7 @@ function paymentError(status: number, body: unknown) {
     ? body.error
     : "";
   if (status === 413) return "That question is too long. Keep it under 2,000 characters.";
-  if (status === 404) return "This listing is not published yet.";
+  if (status === 404) return "This listing isn't published, or it was withdrawn.";
   if (status === 409) return "This payment was already used. Prepare a new price quote before trying again.";
   if (status === 402) return "Payment settlement failed. Nothing was delivered; check the pocket and try again.";
   if (status === 503) return error || "The service is busy. You were not charged; try again shortly.";
@@ -134,14 +135,22 @@ function withTransaction(responseHeader: string | null) {
   }
 }
 
+/**
+ * Ask and Buy Pack for one listing, paid by this browser's pocket. A product shows only when it has a price: pass the
+ * listing's ENS price (askPrice, packPrice), or null when it has none. Leaving a price out shows that product anyway.
+ */
 export default function BrowserPurchaseActions({
   listing,
   synthetic = false,
   maxSpendUsd = 0.5,
+  askPrice,
+  packPrice,
 }: {
   listing: string;
   synthetic?: boolean;
   maxSpendUsd?: number;
+  askPrice?: string | null;
+  packPrice?: string | null;
 }) {
   const [question, setQuestion] = useState("");
   const [pending, setPending] = useState<PendingPurchase | null>(null);
@@ -345,29 +354,30 @@ export default function BrowserPurchaseActions({
     <section className={styles.panel} aria-label="Buy from this listing">
       <p className={styles.kicker}>BUY FROM THE BROWSER</p>
       <h2>Ask, or buy the Pack</h2>
-      <p className={styles.intro}>The exact HBAR price comes from the paid route. First-time wallet setup stays here; nothing is paid until you confirm the quoted price.</p>
-      <label className={styles.label} htmlFor="buyer-question">Ask this listing</label>
-      <textarea id="buyer-question" className={styles.question} maxLength={2000} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="What do you need to know?" />
+      <p className={styles.intro}>Pay with <PartnerLogo name="x402" size={14} decorative /> x402 on <PartnerLogo name="hedera" size={14} decorative /> Hedera, from this browser&apos;s pocket. You see the exact HBAR price first, and nothing is paid until you confirm it.</p>
+      {askPrice !== null ? (
+        <>
+          <label className={styles.label} htmlFor="buyer-question">{askPrice ? `Ask this listing · $${askPrice}` : "Ask this listing"}</label>
+          <textarea id="buyer-question" className={styles.question} maxLength={2000} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="What do you need to know?" />
+        </>
+      ) : null}
       <div className={styles.actions}>
-        <button className={styles.primary} onClick={() => void prepare("ask")} disabled={Boolean(busy) || !question.trim()}>{busy === "quote" ? "Getting price…" : "Get the Ask price"}</button>
-        <button className={styles.secondary} onClick={() => void prepare("pack")} disabled={Boolean(busy)}>{busy === "quote" ? "Getting price…" : "Get the Pack price"}</button>
+        {askPrice !== null ? <button className={styles.primary} onClick={() => void prepare("ask")} disabled={Boolean(busy) || !question.trim()}>{busy === "quote" ? "Getting price…" : "Get the Ask price"}</button> : null}
+        {packPrice !== null ? <button className={styles.secondary} onClick={() => void prepare("pack")} disabled={Boolean(busy)}>{busy === "quote" ? "Getting price…" : packPrice ? `Buy the Pack · $${packPrice}` : "Buy the Pack"}</button> : null}
       </div>
+      {askPrice === null && packPrice === null ? <p className={styles.intro}>Nothing from this listing is on sale right now.</p> : null}
       <p className={styles.cap}>Browser session spend · ${spentUsd.toFixed(2)} of ${maxSpendUsd.toFixed(2)} USD used · ${Math.max(0, maxSpendUsd - spentUsd).toFixed(2)} remaining</p>
 
       {setupIntent ? (
-        <div className={styles.backdrop} role="presentation">
-          <section className={styles.setupDialog} role="dialog" aria-modal="true" aria-labelledby="buyer-setup-title">
-            <BrowserBuyerSetup
-              requiredHbar={setupRequiredHbar}
-              onCancel={() => { setSetupIntent(null); setSetupRequiredHbar(null); }}
-              onReady={() => { const intent = setupIntent; setSetupIntent(null); setSetupRequiredHbar(null); void prepare(intent); }}
-            />
-          </section>
-        </div>
+        <WalletPanel
+          requiredHbar={setupRequiredHbar}
+          onClose={() => { setSetupIntent(null); setSetupRequiredHbar(null); }}
+          onReady={() => { const intent = setupIntent; setSetupIntent(null); setSetupRequiredHbar(null); void prepare(intent); }}
+        />
       ) : null}
 
       {notice ? <p className={styles.notice} role="status">{notice}</p> : null}
-      {transaction && !pack ? <p className={styles.tx}>HashScan receipt <TxLink txId={transaction} /></p> : null}
+      {transaction && !pack ? <p className={styles.tx}><PartnerLogo name="hedera" size={13} decorative /> HashScan receipt <TxLink txId={transaction} /></p> : null}
 
       {savedReceipt && !pending && !busy && !answer && !pack && !transaction ? (
         <article className={styles.result} aria-label="Previous purchase receipt">
@@ -421,8 +431,8 @@ export default function BrowserPurchaseActions({
             <p className={styles.kicker}>CONFIRM ONE PAYMENT</p>
             <h3 id="payment-title">{pending.mode === "ask" ? "Buy this Ask?" : "Buy this Pack?"}</h3>
             <p>{pending.description}</p>
-            <div className={styles.price}><span>Exact Hedera price</span><strong>{hbarPrice(pending.priceHbar)} HBAR</strong></div>
-            <p className={styles.finePrint}>${pending.priceUsd.toFixed(2)} USD · this uses the browser's pocket. MetaMask will not open for this purchase.</p>
+            <div className={styles.price}><span><PartnerLogo name="hedera" size={14} decorative /> Exact Hedera price</span><strong>{hbarPrice(pending.priceHbar)} HBAR</strong></div>
+            <p className={styles.finePrint}>${pending.priceUsd.toFixed(2)} USD, paid with <PartnerLogo name="x402" size={12} decorative /> x402 from this browser&apos;s pocket. MetaMask won&apos;t open for this purchase.</p>
             {spentUsd + pending.priceUsd > maxSpendUsd + 1e-9 ? <p className={styles.limit}>Above the remaining session cap. No payment will be signed.</p> : null}
             <div className={styles.actions}>
               <button className={styles.secondary} onClick={() => setPending(null)} disabled={Boolean(busy)}>Cancel</button>
