@@ -55,6 +55,9 @@ export function buildPublishBody(
   if (!isNormalizedEnsName(target.project)) {
     throw new Error(`The project "${target.project}" must be a normalized ENS name, like buymychat.${target.owner}`);
   }
+  if (!isNormalizedEnsName(target.listing)) {
+    throw new Error(`The listing "${target.listing}" must be a normalized ENS name`);
+  }
   if (!isListingOf(target.listing, target.owner)) {
     throw new Error(`The listing ${target.listing} must be a subname of ${target.owner}`);
   }

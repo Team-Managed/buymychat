@@ -48,6 +48,17 @@ test("a creator publishes into someone else's project only when that project lis
   assert.equal((await verifyPublish(team, { isController, now, isMember })).project, "buymychat.tyra.buymychat.eth");
 });
 
+test("names must be in normalized ENS form, so one creator can't get a second daily cap by changing case", async () => {
+  // The stand-in ENS check accepts any casing, the way the real lookup normalizes before resolving.
+  const anyCase: ControllerCheck = async (owner, signer) => isController(owner.toLowerCase(), signer);
+  const shouty = await signModelCall("KUNAL.buymychat.eth", "redact", { batch: [], publicNames: [] }, CREATOR, now);
+  await assert.rejects(verifyModelCall(shouty, { isController: anyCase, now }), status(400));
+  const mixedOwner = await signPublish({ ...body, owner: "Kunal.buymychat.eth", listing: "x402.Kunal.buymychat.eth" }, CREATOR, now);
+  await assert.rejects(verifyPublish(mixedOwner, { isController: anyCase, now }), status(400));
+  const mixedListing = await signPublish({ ...body, listing: "X402.kunal.buymychat.eth" }, CREATOR, now);
+  await assert.rejects(verifyPublish(mixedListing, { isController: anyCase, now }), status(400));
+});
+
 test("verifyModelCall needs a creator signature over the exact input", async () => {
   const call = await signModelCall("kunal.buymychat.eth", "redact", { batch: [{ id: "t1", text: "hi" }] }, CREATOR, now);
   assert.equal((await verifyModelCall(call, { isController, now })).task, "redact");

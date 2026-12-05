@@ -93,8 +93,12 @@ async function checkSigner(
   }
 }
 
+// Names must arrive in normalized ENS form: the store and the daily cap key on the exact string,
+// so "Kunal.eth" and "kunal.eth" must not count as two creators.
+const isEnsName = (v: unknown): v is string => typeof v === "string" && isNormalizedEnsName(v);
+
 const SIGNED_FIELDS = {
-  owner: isString,
+  owner: isEnsName,
   contentHash: (v: unknown) => isHex(v) && v.length === 66,
   signedAt: Number.isSafeInteger,
   signature: (v: unknown) => isHex(v),
@@ -107,7 +111,7 @@ export async function verifyPublish(request: unknown, options: VerifyOptions): P
     ...SIGNED_FIELDS,
     featureId: isString,
     project: (v) => typeof v === "string" && isNormalizedEnsName(v),
-    listing: isString,
+    listing: isEnsName,
     synthetic: (v) => typeof v === "boolean",
     nodes: (v) => Array.isArray(v) && v.length > 0,
     edges: Array.isArray,
