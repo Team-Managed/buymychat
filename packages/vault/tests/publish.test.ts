@@ -27,7 +27,7 @@ test("the publish body holds approved nodes, edges between them and their quotes
   const node = (id: string, type: NodeType, status: NodeStatus, body = `${id} body`) =>
     upsertNode(db, { id, type, title: `${id} title`, body, status, synthetic: false, data: { k: id }, createdAt: "2026-12-05T10:00:00Z" });
   node("feat", "feature", "approved");
-  node("sess", "session", "approved");
+  node("sess", "chat", "approved");
   node("dec", "decision", "approved");
   node("prop", "decision", "proposed", "PROPOSED BODY");
   node("rej", "dead_end", "rejected", "REJECTED BODY");

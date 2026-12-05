@@ -518,7 +518,7 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
     assert.equal(allHits[0]?.title, "Use SQLite FTS5");
     assert.equal(JSON.stringify(listNodes(db)).includes("HIDDEN CLI THINKING"), false);
 
-    const [chatNode] = listNodes(db, { type: "session" });
+    const [chatNode] = listNodes(db, { type: "chat" });
     assert.equal(chatNode?.title, "Store graph for [REDACTED:path]");
     assert.equal(chatNode?.data.parentChatHash, chatHash("local-agent", "raw-parent-conversation"));
     assert.equal(JSON.stringify(chatNode).includes("raw-parent-conversation"), false);

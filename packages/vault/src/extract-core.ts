@@ -12,7 +12,7 @@ import type {
 
 export const DEFAULT_CHUNK_TURNS = 40;
 export const DEFAULT_CHUNK_MAX_CHARS = 24_000;
-export const EXTRACTION_SCHEMA_NAME = "session_knowledge";
+export const EXTRACTION_SCHEMA_NAME = "chat_knowledge";
 // Room for one chunk's findings plus the model's thinking tokens, which count toward this limit.
 const EXTRACTION_MAX_TOKENS = 16_000;
 
@@ -583,13 +583,13 @@ export async function extractChatCore(
 
   const { meta, turns } = chat;
   const scopeId = options.featureId ?? meta.chatHash;
-  const chatNodeId = deterministicNodeId("session", meta.chatHash, meta.chatHash);
+  const chatNodeId = deterministicNodeId("chat", meta.chatHash, meta.chatHash);
   const firstTimestamp = turns[0]?.timestamp ?? meta.createTime ?? new Date().toISOString();
   const gitBranch = turns.find((t) => Boolean(t.gitBranch))?.gitBranch;
 
   const chatNode: UpsertNodeInput = {
     id: chatNodeId,
-    type: "session",
+    type: "chat",
     title: meta.title?.trim() || meta.summary?.trim() || `Chat ${meta.chatHash}`,
     body: meta.summary?.trim() ?? "",
     status: "proposed",

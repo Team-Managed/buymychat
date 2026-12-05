@@ -22,7 +22,7 @@ function graph(t: TestContext) {
   const node = (id: string, type: NodeType) =>
     upsertNode(db, { id, type, title: `${id} title`, body: `${id} body`, createdAt: "2026-12-05T10:00:00Z" });
   node("feat", "feature");
-  node("sess", "session");
+  node("sess", "chat");
   node("dec", "decision");
   node("fix", "fix");
   node("other", "decision");

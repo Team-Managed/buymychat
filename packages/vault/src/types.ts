@@ -68,15 +68,14 @@ export type ParsedChat = {
 
 export type NodeType =
   | "feature"
-  | "session"
+  | "chat"
   | "decision"
   | "dead_end"
   | "fix"
   | "problem"
   | "file"
   | "library"
-  | "commit"
-  | "pack";
+  | "commit";
 
 export type NodeStatus = "proposed" | "approved" | "rejected";
 
@@ -88,8 +87,7 @@ export type EdgeType =
   | "SOLVES"
   | "TOUCHES"
   | "DEPENDS_ON"
-  | "SHIPPED_AS"
-  | "DERIVED_FROM";
+  | "SHIPPED_AS";
 
 export type GraphNode = {
   id: string;

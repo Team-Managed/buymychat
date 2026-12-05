@@ -248,7 +248,7 @@ function quoteBlock(text: string, lang = "text"): string {
 export function renderReviewMarkdown(records: ChatsRecord[]): string {
   const main = records.find((record) => !record.sidechain) ?? records[0];
   const lines = [
-    `# Training data review: ${main?.title ?? main?.id ?? "session"}`,
+    `# Training data review: ${main?.title ?? main?.id ?? "chat"}`,
     "",
     `Chat \`${main?.id ?? ""}\` · ${CHATS_FORMAT} · licence \`${CHATS_LICENCE}\`${main?.synthetic ? " · SYNTHETIC" : ""}`,
     "",

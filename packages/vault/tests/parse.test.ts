@@ -110,7 +110,7 @@ test("parseChatFileWithMeta reads a Claude Code chat with its subagent chats and
 });
 
 test("a chat id hashes the source agent with its session id: stable, 16 hex characters, distinct per source", () => {
-  assert.equal(deterministicNodeId("session", "title", "scope"), "95d3e0144aeb");
+  assert.equal(deterministicNodeId("chat", "title", "scope"), "b4d724070a81");
   const hash = chatHash("claude-code", "11111111-2222-4333-8444-555555555555");
   assert.match(hash, /^[0-9a-f]{16}$/);
   assert.equal(hash, chatHash("claude-code", "11111111-2222-4333-8444-555555555555"));
