@@ -1597,7 +1597,7 @@ export function buildListingRecordsPreview(input: PublishListingInput): ListingR
   const texts: Record<string, string> = {
     [ENS_TEXT_KEYS.description]: description,
     [ENS_TEXT_KEYS.url]: url,
-    [ENS_TEXT_KEYS.feature]: featureId,
+    // Never eth.buymychat.feature (it repeats the label) or hedera_account (sales pay the seller name's address).
     [ENS_TEXT_KEYS.askPrice]: priceRaw,
     [ENS_TEXT_KEYS.synthetic]: input.synthetic ? "true" : "false",
   };
@@ -1627,10 +1627,7 @@ export function buildListingRecordsPreview(input: PublishListingInput): ListingR
   }
 
   const hederaAccountId = cleanText(input.hederaAccountId);
-  if (hederaAccountId !== null) {
-    hederaEntityToEvmAddress(hederaAccountId);
-    texts[ENS_TEXT_KEYS.hederaAccount] = hederaAccountId;
-  }
+  if (hederaAccountId !== null) hederaEntityToEvmAddress(hederaAccountId); // checks it
 
   const hederaAssetId = cleanText(input.hederaAssetId);
   if (hederaAssetId !== null) {
@@ -2028,7 +2025,6 @@ function buildSeedAgentSpec(input: {
   if (hederaAccountId !== null) {
     const derived = hederaEntityToEvmAddress(hederaAccountId);
     if (!resolvedAddress) resolvedAddress = derived;
-    texts[ENS_TEXT_KEYS.hederaAccount] = hederaAccountId;
   }
 
   const hederaAssetId = cleanText(input.hederaAssetId);
