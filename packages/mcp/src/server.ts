@@ -88,4 +88,16 @@ server.registerTool(
   ({ listing, product }) => reply(() => buyer.download(listing, product)),
 );
 
+server.registerTool(
+  "purchases",
+  { description: "Everything this wallet bought, from any of its devices. Each Pack and Chats can be downloaded again for free; Asks can't." },
+  () => reply(() => buyer.purchases()),
+);
+
+server.registerTool(
+  "balance",
+  { description: "This device's pocket on Hedera testnet: its HBAR balance, its refill budget, and how to top it up." },
+  () => reply(() => buyer.balance()),
+);
+
 await server.connect(new StdioServerTransport());

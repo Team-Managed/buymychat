@@ -1,4 +1,4 @@
-import { accountOf, createPayment, HASHSCAN_URL, HBAR_ASSET, login, MIRROR_URL, readDevice, X402_NETWORK, type DeviceFile } from "@buymychat/wallet";
+import { accountOf, createPayment, pocketStatus, HASHSCAN_URL, HBAR_ASSET, login, MIRROR_URL, readDevice, X402_NETWORK, type DeviceFile } from "@buymychat/wallet";
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import type { PaymentRequirements } from "@x402/core/types";
 import fs from "node:fs";
@@ -373,5 +373,18 @@ export function createBuyer(deps: Deps) {
     return `Download again isn't available yet: it needs BMC-76 on our API. ${listingName(listing)}'s ${product} from an earlier buy is still in .buymychat/ in the project it was bought from.`;
   }
 
-  return { api, urlRecord, prices, search, preview, ask, connect, buy, download, payFor, checkOffer };
+  /** The wallet's purchases from every device (BMC-76), each Pack and Chats downloadable again. */
+  async function purchases(): Promise<string> {
+    // shortcut: GET /api/sales?buyer= is BMC-76's and not on our API yet, so this never calls it (Kunal's coordinator, Dec 6). Wire it when BMC-76 merges.
+    return "Purchases aren't available yet: they need BMC-76 on our API. Packs and Chats bought from this project are in its .buymychat/ folder.";
+  }
+
+  /** This device's pocket: what it holds and what the owner allowed it, plus how to top it up. */
+  async function balance() {
+    const file = connected();
+    const status = await pocketStatus(file, { fetchFn: deps.fetchFn });
+    return { name: file.name, ...status, hashscan: `${HASHSCAN_URL}/account/${file.pocket}`, topUp: topUp(file) };
+  }
+
+  return { api, urlRecord, prices, search, preview, ask, connect, buy, download, purchases, balance, payFor, checkOffer };
 }
