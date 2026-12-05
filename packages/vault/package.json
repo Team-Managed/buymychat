@@ -16,5 +16,8 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "viem": "^2.58.10"
   }
 }

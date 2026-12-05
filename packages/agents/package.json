@@ -3,5 +3,14 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Knowledge agent and broker agent: x402 on Hedera, HCS ledgers, royalties (BMC-14, BMC-15, BMC-20)"
+  "description": "Knowledge agent and broker agent: x402 on Hedera, HCS ledgers, royalties (BMC-14, BMC-15, BMC-20)",
+  "dependencies": {
+    "@buymychat/vault": "workspace:*",
+    "@neondatabase/serverless": "^1.2.2",
+    "server-only": "^0.0.1",
+    "viem": "^2.58.10"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1"
+  }
 }
