@@ -61,17 +61,16 @@ type DraftRecord = Omit<ChatExtractionResult, "chatNode" | "nodes"> & {
 };
 type Notice = { kind: "info" | "success" | "error"; text: string };
 type PublishBody = {
-  owner: string;
-  featureId: string;
+  seller: string;
+  label: string;
   project: string;
   listing: string;
   synthetic: boolean;
   nodes: Array<Omit<ReviewNode, "status" | "synthetic">>;
   edges: Array<{ src: string; dst: string; type: EdgeType }>;
-  // Wire names until BMC-79 changes the signed Publish message: sessionHash is the chat id.
-  provenance: Array<{ nodeId: string; sessionHash: string; messageId: string; quote: string | null }>;
+  provenance: Array<{ nodeId: string; chatHash: string; messageId: string; quote: string | null }>;
 };
-type PublishedListing = { listing: string; title: string; featureId: string; contentHash: string; ensTransactions: string[]; recordsReady: boolean };
+type PublishedListing = { listing: string; title: string; label: string; contentHash: string; ensTransactions: string[]; recordsReady: boolean };
 
 const DATABASE = "buymychat-browser-workbench";
 const STORE = "drafts";
@@ -202,22 +201,26 @@ function validPrice(value: string): boolean {
   return /^\d+(?:\.\d{1,4})?$/.test(value) && Number(value) > 0;
 }
 
-function approvedPublishBody(draft: DraftRecord, ownerName: string, project: string, listing: string): PublishBody {
+function approvedPublishBody(draft: DraftRecord, seller: string, project: string, label: string, listing: string): PublishBody {
+  // The listing's label is its id (BMC-79), so the top node goes out under the label, whatever id the draft gave it.
+  const id = (nodeId: string) => (nodeId === draft.featureNode.id ? label : nodeId);
   const nodes = [draft.featureNode, draft.chatNode, ...draft.nodes]
     .filter((node) => node.status === "approved")
-    .map(({ status: _status, synthetic: _synthetic, ...node }) => node);
+    .map(({ status: _status, synthetic: _synthetic, ...node }) => ({ ...node, id: id(node.id) }));
   const publishedIds = new Set(nodes.map((node) => node.id));
   return {
-    owner: ownerName,
-    featureId: draft.featureNode.id,
+    seller,
+    label,
     project,
     listing,
     synthetic: draft.synthetic,
     nodes,
-    edges: draft.edges.filter((edge) => publishedIds.has(edge.src) && publishedIds.has(edge.dst)),
+    edges: draft.edges
+      .map((edge) => ({ ...edge, src: id(edge.src), dst: id(edge.dst) }))
+      .filter((edge) => publishedIds.has(edge.src) && publishedIds.has(edge.dst)),
     provenance: draft.provenance
-      .filter((row) => publishedIds.has(row.nodeId))
-      .map(({ chatHash: hash, ...row }) => ({ ...row, sessionHash: hash })),
+      .map((row) => ({ ...row, nodeId: id(row.nodeId) }))
+      .filter((row) => publishedIds.has(row.nodeId)),
   };
 }
 
@@ -478,7 +481,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
     // The connected browser signs model calls with its own key: no MetaMask popup per call.
     return createBrowserModelCaller({
       apiUrl: publicApiBase,
-      owner: activeDevice.name,
+      seller: activeDevice.name,
       account: privateKeyToAccount(activeDevice.privateKey),
     });
   }
@@ -610,7 +613,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
 
     const listing = normalizedEnsName(`${label}.${normalizedOwner}`);
     if (!listing) return setNotice({ kind: "error", text: "The listing ENS name could not be normalized." });
-    const body = approvedPublishBody(activeDraft, normalizedOwner, normalizedProject, listing);
+    const body = approvedPublishBody(activeDraft, normalizedOwner, normalizedProject, label, listing);
     const recordInput: ListingRecordInput = {
       owner: normalizedOwner,
       label,
@@ -634,12 +637,12 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
       const result = await response.json().catch(() => ({})) as { error?: string; contentHash?: string };
       if (!response.ok) throw new Error(result.error || `The publish was refused (HTTP ${response.status}).`);
 
-      setPublishedListing({ listing, title: activeDraft.featureNode.title, featureId: activeDraft.featureNode.id, contentHash: result.contentHash ?? signed.contentHash, ensTransactions: [], recordsReady: false });
+      setPublishedListing({ listing, title: activeDraft.featureNode.title, label, contentHash: result.contentHash ?? signed.contentHash, ensTransactions: [], recordsReady: false });
       setPendingEnsInput(recordInput);
       setNotice({ kind: "info", text: "Approved content is published. Confirm the Sepolia ENS record transactions to make the listing live." });
       try {
         const records = await writeListingEnsRecords(account, recordInput);
-        setPublishedListing({ listing: records.listing, title: activeDraft.featureNode.title, featureId: activeDraft.featureNode.id, contentHash: result.contentHash ?? signed.contentHash, ensTransactions: records.transactions, recordsReady: true });
+        setPublishedListing({ listing: records.listing, title: activeDraft.featureNode.title, label, contentHash: result.contentHash ?? signed.contentHash, ensTransactions: records.transactions, recordsReady: true });
         setPendingEnsInput(null);
         setNotice({ kind: "success", text: "Listing published and its ENS records are live." });
       } catch (error) {
@@ -715,7 +718,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
           <aside className={styles.headingBoundary} aria-label="Publish receipt">
             <p className={styles.pageEyebrow}>PUBLISH RECEIPT</p>
             <strong>{publishedListing.listing}</strong>
-            <p>Listing {publishedListing.featureId.slice(0, 12)} · content {publishedListing.contentHash.slice(0, 12)}…</p>
+            <p>Listing {publishedListing.label} · content {publishedListing.contentHash.slice(0, 12)}…</p>
           </aside>
         </section>
         <article className={styles.completePanel}>
@@ -990,6 +993,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
                     activeDraft,
                     normalizedEnsName(owner),
                     normalizedEnsName(projectName),
+                    listingLabel,
                     normalizedEnsName(`${listingLabel}.${owner}`),
                   ), null, 2)}</pre>
                 </details>

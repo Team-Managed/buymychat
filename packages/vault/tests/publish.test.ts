@@ -39,29 +39,31 @@ test("the publish body holds approved nodes, edges between them and their quotes
   upsertProvenance(db, { nodeId: "prop", chatHash: "843d6add9a1164e1", messageId: "m2", quote: "PROPOSED QUOTE" });
   upsertProvenance(db, { nodeId: "sess", chatHash: "843d6add9a1164e1", messageId: "m0", quote: "sess title" });
 
-  const body = buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" });
+  const body = buildPublishBody(db, "feat", { seller: "kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" });
 
   assert.deepEqual(body.nodes.map((n) => n.id).sort(), ["dec", "feat", "sess"]);
   assert.deepEqual(body.edges.map((e) => `${e.src}>${e.dst}`).sort(), ["dec>feat", "sess>feat"]);
   assert.deepEqual(body.provenance.map((p) => p.nodeId), ["sess", "dec"]);
   assert.ok(body.provenance[1]!.quote!.length <= 240);
-  // The wire keeps sessionHash until BMC-79 changes the signed Publish message.
-  assert.deepEqual(Object.keys(body.provenance[0]!).sort(), ["messageId", "nodeId", "quote", "sessionHash"]);
+  assert.deepEqual(Object.keys(body.provenance[0]!).sort(), ["chatHash", "messageId", "nodeId", "quote"]);
   const json = JSON.stringify(body);
   for (const leaked of ["PROPOSED", "REJECTED", "status", "approved"]) {
     assert.equal(json.includes(leaked), false, leaked);
   }
   assert.deepEqual(Object.keys(body.nodes[0]!).sort(), ["body", "createdAt", "data", "id", "title", "type"]);
-  assert.deepEqual(Object.keys(body).sort(), ["edges", "featureId", "listing", "nodes", "owner", "project", "provenance", "synthetic"]);
+  assert.deepEqual(Object.keys(body).sort(), ["edges", "label", "listing", "nodes", "project", "provenance", "seller", "synthetic"]);
+  // The label is the listing's id, so the listing is always named <label>.<seller>.
+  assert.deepEqual([body.label, body.listing, body.seller], ["feat", "feat.kunal.buymychat.eth", "kunal.buymychat.eth"]);
 
-  assert.throws(() => buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.tyra.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /subname/);
-  assert.throws(() => buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.kunal.buymychat.eth", project: "My App" }), /normalized ENS name/);
-  assert.throws(() => buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "X402.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /normalized ENS name/);
+  assert.throws(() => buildPublishBody(db, "feat", { seller: "kunal.buymychat.eth", project: "My App" }), /normalized ENS name/);
+  for (const label of ["Feat", "a.feat", ""]) {
+    assert.throws(() => buildPublishBody(db, label, { seller: "kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /must be one ENS label/);
+  }
   node("feat2", "feature", "proposed", "", "feat2");
   node("dec2", "decision", "approved", "", "feat2");
   upsertEdge(db, { src: "dec2", dst: "feat2", type: "DECIDED_FOR" });
-  assert.throws(() => buildPublishBody(db, "feat2", { owner: "kunal.buymychat.eth", listing: "b.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /Approve the feature node feat2/);
-  assert.throws(() => buildPublishBody(db, "nothing-approved", { owner: "kunal.buymychat.eth", listing: "a.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /no approved nodes/);
+  assert.throws(() => buildPublishBody(db, "feat2", { seller: "kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /Approve the listing's top node feat2/);
+  assert.throws(() => buildPublishBody(db, "nothing-approved", { seller: "kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /no approved nodes/);
 });
 
 test("a quote cut at 240 characters never ends in half an emoji", (t) => {
@@ -73,7 +75,7 @@ test("a quote cut at 240 characters never ends in half an emoji", (t) => {
   upsertNode(db, { id: "feat", type: "feature", title: "f", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z", listing: "feat" });
   // The emoji starts at UTF-16 index 239, so a plain slice(0, 240) keeps only its first half.
   upsertProvenance(db, { nodeId: "feat", chatHash: "843d6add9a1164e1", messageId: "m1", quote: "a".repeat(239) + "\u{1F600} tail" });
-  const body = buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" });
+  const body = buildPublishBody(db, "feat", { seller: "kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" });
   const quote = body.provenance[0]!.quote!;
   assert.equal(quote.isWellFormed(), true);
   assert.ok(quote.length <= 240);
@@ -107,11 +109,14 @@ test("vault publish signs the approved feature with the device key and posts it 
   const origLog = console.log;
   console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
   try {
-    // The feature ID may come after the flags.
-    assert.equal(await runCli(["publish", "--listing", "x402.kunal.buymychat.eth", "--repo", dir, "feat"], { fetchFn }), 0);
+    // The label may come after the flags. --listing may only name the listing the label already names.
+    await assert.rejects(runCli(["publish", "--listing", "x402.kunal.buymychat.eth", "--repo", dir, "feat"], { fetchFn }), /named after its label: feat\.kunal\.buymychat\.eth/);
+    assert.equal(Boolean(sent), false);
+    assert.equal(await runCli(["publish", "--repo", dir, "feat"], { fetchFn }), 0);
   } finally {
     console.log = origLog;
   }
+  assert.equal(sent?.body.listing, "feat.kunal.buymychat.eth");
 
   assert.equal(sent?.url, "https://api.test/api/publish");
   assert.equal(sent?.body.project, "buymychat.kunal.buymychat.eth");
@@ -122,7 +127,7 @@ test("vault publish signs the approved feature with the device key and posts it 
     domain: SIGNING_DOMAIN,
     types: SIGNED_TYPES,
     primaryType: "Publish",
-    message: { owner: sent!.body.owner, featureId: "feat", contentHash: sent!.body.contentHash, signedAt: BigInt(sent!.body.signedAt) },
+    message: { seller: sent!.body.seller, label: "feat", contentHash: sent!.body.contentHash, signedAt: BigInt(sent!.body.signedAt) },
     signature: sent!.body.signature,
   });
   assert.equal(signer, privateKeyToAccount(KEY).address);

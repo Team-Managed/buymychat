@@ -88,7 +88,7 @@ test("vault review --reject then --approve-all works without prompts; without a 
     rejected: ["fix"],
     approved: ["dec", "feat", "sess"],
     refused: [],
-    next: "vault publish feat --listing <name.your-ens.eth>",
+    next: "vault publish feat",
   });
   assert.deepEqual(["feat", "sess", "dec", "fix", "other"].map(status), ["approved", "approved", "approved", "rejected", "proposed"]);
 

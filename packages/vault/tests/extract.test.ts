@@ -164,7 +164,7 @@ test("browser extraction calls the signed model route and returns proposed graph
   let route = "";
   const modelCall = createBrowserModelCaller({
     apiUrl: "https://api.test",
-    owner: "kunal.buymychat.eth",
+    seller: "kunal.buymychat.eth",
     account: privateKeyToAccount("0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"),
     fetchFn: (async (url: string | URL | Request) => {
       route = String(url);

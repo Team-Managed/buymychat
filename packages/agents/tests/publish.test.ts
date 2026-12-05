@@ -14,17 +14,17 @@ const isController = async (owner: string, signer: `0x${string}`) =>
   owner === "kunal.buymychat.eth" && isAddressEqual(signer, SELLER_KEY.address);
 
 const body: PublishBody = {
-  owner: "kunal.buymychat.eth",
-  featureId: "feat",
+  seller: "kunal.buymychat.eth",
+  label: "x402",
   project: "buymychat.kunal.buymychat.eth",
   listing: "x402.kunal.buymychat.eth",
   synthetic: false,
   nodes: [
-    { id: "feat", type: "feature", title: "x402 on Hedera", body: "", data: {}, createdAt: "2026-12-05T10:00:00Z" },
+    { id: "x402", type: "feature", title: "x402 on Hedera", body: "", data: {}, createdAt: "2026-12-05T10:00:00Z" },
     { id: "dec", type: "decision", title: "Settle in HBAR", body: "why", data: {}, createdAt: "2026-12-05T10:00:00Z" },
   ],
-  edges: [{ src: "dec", dst: "feat", type: "DECIDED_FOR" }],
-  provenance: [{ nodeId: "dec", sessionHash: "843d6add9a1164e1", messageId: "m1", quote: "settle in HBAR" }],
+  edges: [{ src: "dec", dst: "x402", type: "DECIDED_FOR" }],
+  provenance: [{ nodeId: "dec", chatHash: "843d6add9a1164e1", messageId: "m1", quote: "settle in HBAR" }],
 };
 
 test("POST /api/publish stores a signed feature, and refuses strangers and dangling edges", async (t) => {
@@ -43,9 +43,10 @@ test("POST /api/publish stores a signed feature, and refuses strangers and dangl
   assert.equal((await handlePublish(longQuote, deps)).status, 400);
   assert.equal((await handlePublish("not json", deps)).status, 400);
 
-  // A second feature can't take a listing name that's already published.
-  const clash = await handlePublish(await signPublish({ ...body, featureId: "other", nodes: body.nodes.slice(0, 1), edges: [], provenance: [] }, SELLER_KEY), deps);
-  assert.equal(clash.status, 409);
+  // A listing published before BMC-79 may hold a name whose first part isn't its label; a new label can't take it.
+  await replaceListing(sql, { ...body, label: "f-legacy", listing: "legacy.kunal.buymychat.eth", nodes: [], edges: [], provenance: [], contentHash: "0x" });
+  const legacy = { ...body, label: "legacy", listing: "legacy.kunal.buymychat.eth", nodes: [{ ...body.nodes[0]!, id: "legacy" }], edges: [], provenance: [] };
+  assert.equal((await handlePublish(await signPublish(legacy, SELLER_KEY), deps)).status, 409);
 });
 
 test("publish limits: request size, listings per seller and listings in the store; republishing always passes", async (t) => {
@@ -55,12 +56,12 @@ test("publish limits: request size, listings per seller and listings in the stor
   const deps = { sql, verify: { isController }, limits };
   assert.equal((await handlePublish(await signPublish(body, SELLER_KEY), deps)).status, 200);
   assert.equal((await handlePublish(await signPublish({ ...body, synthetic: true }, SELLER_KEY), deps)).status, 200); // republish
-  const second = { ...body, featureId: "second", listing: "second.kunal.buymychat.eth", nodes: body.nodes.slice(0, 1), edges: [], provenance: [] };
+  const second = { ...body, label: "second", listing: "second.kunal.buymychat.eth", nodes: [{ ...body.nodes[0]!, id: "second" }], edges: [], provenance: [] };
   assert.equal((await handlePublish(await signPublish(second, SELLER_KEY), deps)).status, 403);
   const huge = { ...body, nodes: [{ ...body.nodes[0]!, body: "x".repeat(5_000) }], edges: [], provenance: [] };
   assert.equal((await handlePublish(await signPublish(huge, SELLER_KEY), deps)).status, 413);
-  await replaceListing(sql, { ...second, label: second.featureId, seller: "tyra.buymychat.eth", listing: "second.tyra.buymychat.eth", contentHash: "0x" });
-  const third = await signPublish({ ...second, featureId: "third", listing: "third.kunal.buymychat.eth" }, SELLER_KEY);
+  await replaceListing(sql, { ...second, seller: "tyra.buymychat.eth", listing: "second.tyra.buymychat.eth", contentHash: "0x" });
+  const third = await signPublish({ ...second, label: "third", listing: "third.kunal.buymychat.eth", nodes: [{ ...body.nodes[0]!, id: "third" }] }, SELLER_KEY);
   assert.equal((await handlePublish(third, { ...deps, limits: { ...limits, maxListingsPerSeller: 10 } })).status, 503);
 });
 

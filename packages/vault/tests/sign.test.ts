@@ -9,12 +9,12 @@ import type { PublishBody } from "../src/publish.ts";
 const KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 
 const body: PublishBody = {
-  owner: "kunal.buymychat.eth",
-  featureId: "feat",
+  seller: "kunal.buymychat.eth",
+  label: "x402",
   project: "buymychat.kunal.buymychat.eth",
   listing: "x402.kunal.buymychat.eth",
   synthetic: false,
-  nodes: [{ id: "feat", type: "feature", title: "x402", body: "", data: { b: 1, a: 2 }, createdAt: "2026-12-05T10:00:00Z" }],
+  nodes: [{ id: "x402", type: "feature", title: "x402", body: "", data: { b: 1, a: 2 }, createdAt: "2026-12-05T10:00:00Z" }],
   edges: [],
   provenance: [],
 };
@@ -32,7 +32,7 @@ test("a signed publish recovers to the seller's address and covers the whole bod
     domain: SIGNING_DOMAIN,
     types: SIGNED_TYPES,
     primaryType: "Publish",
-    message: { owner: signed.owner, featureId: signed.featureId, contentHash: signed.contentHash, signedAt: BigInt(signed.signedAt) },
+    message: { seller: signed.seller, label: signed.label, contentHash: signed.contentHash, signedAt: BigInt(signed.signedAt) },
     signature: signed.signature,
   });
   assert.equal(signer, privateKeyToAccount(KEY).address);
@@ -46,7 +46,7 @@ test("a model-call signature can't be read as a publish signature", async () => 
     domain: SIGNING_DOMAIN,
     types: SIGNED_TYPES,
     primaryType: "Publish",
-    message: { owner: call.owner, featureId: call.task, contentHash: call.contentHash, signedAt: BigInt(call.signedAt) },
+    message: { seller: call.seller, label: call.task, contentHash: call.contentHash, signedAt: BigInt(call.signedAt) },
     signature: call.signature,
   });
   assert.notEqual(asPublish, privateKeyToAccount(KEY).address);

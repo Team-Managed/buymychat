@@ -33,9 +33,7 @@ export function handlePublish(
       throw new HttpError(413, `One listing may be at most ${Math.round(limits.maxBytes / 1000)} KB. Split it and publish again.`);
     }
     const signed = await verifyPublish(request, deps.verify);
-    // The signed body keeps the wire names owner and sessionHash until BMC-79 changes the Publish message.
-    const seller = signed.owner;
-    const label = signed.featureId;
+    const { seller, label } = signed;
     const others = await countOtherListings(deps.sql, seller, label);
     if (others.seller >= limits.maxListingsPerSeller) {
       throw new HttpError(403, `${seller} already has ${others.seller} listings, the most one seller can publish.`);
@@ -52,12 +50,7 @@ export function handlePublish(
       throw new HttpError(400, "Every quote must belong to a published node and be at most 240 characters");
     }
     try {
-      await replaceListing(deps.sql, {
-        ...signed,
-        seller,
-        label,
-        provenance: signed.provenance.map(({ sessionHash, ...row }) => ({ ...row, chatHash: sessionHash })),
-      });
+      await replaceListing(deps.sql, signed);
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
       // features_listing_key until 006b renames it.

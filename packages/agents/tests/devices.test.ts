@@ -33,12 +33,12 @@ const ens: ControllerCheck = async (name, signer) =>
 const register = (sql: Parameters<typeof registerDevice>[0], request: unknown) => registerDevice(sql, request, ens);
 
 const body: PublishBody = {
-  owner: "kunal.buymychat.eth",
-  featureId: "feat",
+  seller: "kunal.buymychat.eth",
+  label: "x402",
   project: "buymychat.kunal.buymychat.eth",
   listing: "x402.kunal.buymychat.eth",
   synthetic: false,
-  nodes: [{ id: "feat", type: "feature", title: "x402", body: "", data: {}, createdAt: "2026-12-05T10:00:00Z" }],
+  nodes: [{ id: "x402", type: "feature", title: "x402", body: "", data: {}, createdAt: "2026-12-05T10:00:00Z" }],
   edges: [],
   provenance: [],
 };
@@ -53,9 +53,9 @@ test("a device the name's owner approved can publish; an unregistered one can't"
 
   const stored = await register(sql, await approve());
   assert.equal(stored.owner, OWNER.address);
-  assert.equal((await verifyPublish(signed, { isController })).featureId, "feat");
+  assert.equal((await verifyPublish(signed, { isController })).label, "x402");
   // The owner's own key still works.
-  assert.equal((await verifyPublish(await signPublish(body, OWNER), { isController })).featureId, "feat");
+  assert.equal((await verifyPublish(await signPublish(body, OWNER), { isController })).label, "x402");
   await sql.close();
 });
 
@@ -74,7 +74,7 @@ test("nobody can take over a registered device by signing a newer approval for i
   await register(sql, await approve());
   await assert.rejects(register(sql, await approve(STRANGER, STRANGER.address, inDays(365), "mallory.buymychat.eth")), status(409));
   assert.equal(await approvedOwner(sql, DEVICE.address), OWNER.address);
-  assert.equal((await verifyPublish(await signPublish(body, DEVICE), { isController: withDevices(ens, () => sql) })).featureId, "feat");
+  assert.equal((await verifyPublish(await signPublish(body, DEVICE), { isController: withDevices(ens, () => sql) })).label, "x402");
   await sql.close();
 });
 

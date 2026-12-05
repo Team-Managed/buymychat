@@ -148,7 +148,7 @@ export async function callModel<I>(
   return callModelRoute(task, input, {
     ...options,
     apiUrl: creds.apiUrl,
-    owner: creds.seller,
+    seller: creds.seller,
     account: creds.account,
   });
 }

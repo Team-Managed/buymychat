@@ -166,7 +166,7 @@ function parseCliArgs(argv: string[]): CliOptions {
           "       vault review <featureId>                              approve or reject the feature's proposed nodes one at a time",
           "       vault review <featureId> [--reject <nodeId>]... [--approve-all]   no prompts: reject those nodes, then approve the rest",
           "       vault review --move <nodeId>... --to <label>          move nodes to another listing (a chat is imported once)",
-          "       vault publish <featureId> --listing <name.your-ens.eth> [--project <project.your-ens.eth>] [--db <data/graph.sqlite>]",
+          "       vault publish <label> [--project <project.your-ens.eth>] [--db <data/graph.sqlite>]   publishes <label>.<your-ens.eth>",
           "       vault login --name <your-ens.eth> [--fund <hbar>]   approve this computer as a device in MetaMask",
           "       vault device                                        show this device, its approval and its pocket",
           "       vault refill <hbar>                                 top up this device's pocket from the owner's refill budget",
@@ -322,7 +322,7 @@ async function reviewInteractively(db: DatabaseSync, featureId: string): Promise
     rl.close();
   }
   console.log(`\nApproved ${tally.approved}, rejected ${tally.rejected}, skipped ${tally.skipped}; ${proposedNodes(db, featureId).length} still proposed.`);
-  console.log(`Next: vault publish ${featureId} --listing <name.your-ens.eth>`);
+  console.log(`Next: vault publish ${featureId}`);
 }
 
 // Handled by device-cli.ts, which is loaded only for these, so the rest of the vault never loads the Hedera SDK.
@@ -367,7 +367,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
         const { approved, refused } = opts.approveAll ? approveAll(db, featureId) : { approved: [], refused: [] };
         console.log(
           JSON.stringify(
-            { command: "review", featureId, rejected: opts.reject, approved, refused, next: `vault publish ${featureId} --listing <name.your-ens.eth>` },
+            { command: "review", featureId, rejected: opts.reject, approved, refused, next: `vault publish ${featureId}` },
             null,
             2,
           ),
@@ -383,16 +383,19 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
   }
 
   if (opts.command === "publish") {
-    if (!opts.featureId || !opts.listing) {
-      throw new Error("Usage: vault publish <featureId> --listing <name.your-ens.eth>");
+    if (!opts.featureId) {
+      throw new Error("Usage: vault publish <label> [--project <project.your-ens.eth>]");
     }
     const creds = sellerCredentials();
+    // The listing's name is <label>.<seller> (BMC-79); --listing may still name it, but only that way.
+    if (opts.listing && opts.listing !== `${opts.featureId}.${creds.seller}`) {
+      throw new Error(`The listing is named after its label: ${opts.featureId}.${creds.seller}. Drop --listing.`);
+    }
     const db = openGraphDb(opts.dbPath, opts.repoRoot);
     let body;
     try {
       body = buildPublishBody(db, opts.featureId, {
-        owner: creds.seller,
-        listing: opts.listing,
+        seller: creds.seller,
         project: opts.project ?? defaultProjectName(readProjectName(opts.repoRoot), creds.seller),
       });
     } finally {
