@@ -9,8 +9,8 @@ import { handleListings, handlePreview } from "../src/free.ts";
 import { quote } from "../src/paid.ts";
 import { handleWithdraw } from "../src/publish.ts";
 import { recordSale } from "../src/sales.ts";
-import { isWithdrawn, replaceListing } from "../src/store.ts";
-import { testSql } from "./helpers.ts";
+import { getChatsDatasheet, getChatsRecords, isWithdrawn, replaceListing, storeChat } from "../src/store.ts";
+import { chatRecord, testSql } from "./helpers.ts";
 
 // Withdraw (BMC-80): a seller takes a listing, or one chat of it, off sale, from any client.
 
@@ -49,12 +49,10 @@ async function setup() {
   const sql = await testSql();
   await publish(sql, A, "f-a");
   await publish(sql, B, "f-b");
-  // c1 is in both listings' Chats, c2 only in A's.
-  for (const chat of ["c1", "c2"]) {
-    await sql.query("INSERT INTO chats (seller, chat_hash, synthetic, record, sha256, stats, published_at) VALUES ($1, $2, false, '[]', 'x', '{}', now())", [SELLER, chat]);
-  }
-  for (const [listing, chat] of [[A, "c1"], [A, "c2"], [B, "c1"]]) {
-    await sql.query("INSERT INTO listing_chats (listing, seller, chat_hash) VALUES ($1, $2, $3)", [listing, SELLER, chat]);
+  // c1 is in both listings' Chats (their nodes quote it), c2 is linked to A only.
+  const stats = { source: "claude-code", turns: 2, toolCalls: 0, inputTokens: 5, outputTokens: 3, redactions: 1, bytes: 100 };
+  for (const [listing, chat] of [[A, "c1"], [A, "c2"], [B, "c1"]] as const) {
+    await storeChat(sql, { seller: SELLER, listing, chatHash: chat, records: [chatRecord(chat) as never], sha256: "s", stats, synthetic: false });
   }
   await sql.query("INSERT INTO devices (device, owner, expires_at, signature, registered_at) VALUES ($1, $2, now() + interval '30 days', '0x', now())", [
     DEVICE.address.toLowerCase(),
@@ -121,11 +119,17 @@ test("a connected device of the seller may withdraw; nobody else can, and a stal
 test("withdrawing a chat removes it from that listing only, and deletes it once no listing links it", async (t) => {
   const { sql, withdraw, links, chats } = await setup();
   t.after(() => sql.close());
+  assert.equal((await getChatsDatasheet(sql, A))?.count, 1);
+  assert.deepEqual((await getChatsRecords(sql, A)).map((r) => r.id), ["c1"]);
 
   const result = await withdraw(await signWithdraw({ seller: SELLER, listing: A, chat: "c1" }, WALLET));
   assert.deepEqual([result.status, result.body], [200, { ok: true, listing: A, chat: "c1" }]);
   assert.deepEqual(await links(), [`${B}:c1`, `${A}:c2`]);
   assert.deepEqual(await chats(), ["c1", "c2"], "B still sells c1");
+  // Gone from A's Chats download and datasheet, still in B's.
+  assert.equal(await getChatsDatasheet(sql, A), null);
+  assert.deepEqual(await getChatsRecords(sql, A), []);
+  assert.equal((await getChatsDatasheet(sql, B))?.count, 1);
 
   assert.equal((await withdraw(await signWithdraw({ seller: SELLER, listing: B, chat: "c1" }, WALLET))).status, 200);
   assert.deepEqual(await chats(), ["c2"]);
