@@ -12,7 +12,7 @@ import "./faq-footer.css";
 export const revalidate = 45;
 
 export default function HomePage() {
-  const brokerAccountId: string | null = null;
+  const brokerAccountId = process.env.BROKER_ACCOUNT_ID || null;
   return (
     <main className="home-page">
       <header className="home-nav wrap">
