@@ -46,12 +46,13 @@ Specs, prompts and planning artifacts belong in the repo (`docs/specs/`, BMC-45)
 | --- | --- |
 | `packages/vault` | Transcript parser, redaction, graph extraction, `vault publish` (working graph in `data/graph.sqlite`, gitignored) |
 | `packages/agents` | Knowledge agent, broker, x402, Hedera, HCS ledgers, ENS helpers, the server-only Neon store (`import "server-only"`), hosted model calls |
-| `packages/wallet` | Device keys, pockets, x402 payments and the local login page; a browser entry for the web app |
-| `packages/mcp` | MCP server: buyer, setup and seller tools |
-| `apps/web` | Next.js on Vercel: pages and the public API under `/api`. The creator flow (`/start`, `/sell`, `/sell/new`, `/wallet`) runs in the creator's browser; only `/kit` is local |
+| `packages/wallet` | Device keys, pockets, x402 payments and the local login page; a browser entry for the web app is coming (BMC-58) |
+| `packages/governed` | ParticleCS demo: a Bloxchain account governs a name's ENS records (scripts only, BMC-55) |
+| `packages/mcp` | MCP server: buyer, setup and seller tools (BMC-23, BMC-65; not built yet) |
+| `apps/web` | Next.js on Vercel: pages and the public API under `/api`. The creator flow (`/start`, `/sell`, `/sell/new`, `/wallet`; being built in BMC-43, BMC-62 and BMC-63) runs in the creator's browser; only `/kit` is local |
 
 The published copy of each listing lives in Neon Postgres, and only `POST /api/publish` writes it. No database credentials ever go on a creator's laptop. Since BMC-47, creators don't need an OpenAI key either; team members may still set one locally for development.
 
-Every flow (onboard, sell, buy) works from every client: web, CLI and MCP. Raw transcripts never reach our server from any of them. The per-client table is in the Agent context doc, section 7.16.
+Every flow (onboard, sell, buy, training data included) must work from every client: web, CLI and MCP (being built in BMC-43 and BMC-57 to BMC-67). Raw transcripts never reach our server from any of them. The per-client table is in the Agent context doc, section 7.16.
 
 Requires Node 22 or later and pnpm. Run `pnpm install`, copy `.env.example` to `.env`, and fill it in locally. Each package adds its own `tsconfig.json` (extending `../../tsconfig.base.json`) and its `typecheck` and `test` scripts. Tests use `node:test`.
