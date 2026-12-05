@@ -156,8 +156,9 @@ export default function WalletPanel({
   const connectWallet = () => run("wallet", async () => setWallet(await connectMetaMask()));
 
   const claim = () => run("claim", async () => {
-    setNotice("Registering your name… about 30 seconds.");
-    const claimed = await claimBuymychatName(label, wallet!);
+    const claimed = await claimBuymychatName(label, wallet!, (stage) => setNotice(
+      stage === "signing" ? "Sign the claim in MetaMask. There's no fee." : "Registering your name on Sepolia… about 15 to 30 seconds.",
+    ));
     setName(claimed.name);
     setNotice(`${claimed.name} is yours. Now connect this browser.`);
   });
@@ -271,7 +272,7 @@ export default function WalletPanel({
             {nameMode === "claim" ? (
               <>
                 <p className={styles.warning}>The name&apos;s address is set to this wallet, {shortenAddress(wallet)}, and can&apos;t be changed later. Every sale of your listings is paid to this name, so to this wallet. A lost wallet means a lost name.</p>
-                <button type="button" className={styles.primary} onClick={claim} disabled={Boolean(busy) || !label.trim()}>{busy === "claim" ? "Registering… about 30 seconds" : "Claim this name"}</button>
+                <button type="button" className={styles.primary} onClick={claim} disabled={Boolean(busy) || !label.trim()}>{busy === "claim" ? "Claiming…" : "Claim this name"}</button>
                 <p className={styles.fine}>One MetaMask signature, no fee: our server registers the name on Sepolia and pays the gas.</p>
               </>
             ) : (
