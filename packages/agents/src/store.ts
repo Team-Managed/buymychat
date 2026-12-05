@@ -1,0 +1,145 @@
+import "server-only";
+import type { Sql } from "./db.ts";
+
+// The published copy of each listing (BMC-47, Agent context 7.3).
+// Free helpers return titles only. Node bodies come only from getNodes, which paid handlers call after x402.
+
+export type FeatureRows = {
+  owner: string;
+  featureId: string;
+  listing: string;
+  synthetic: boolean;
+  contentHash: string;
+  nodes: Array<{ id: string; type: string; title: string; body: string; data: Record<string, unknown>; createdAt: string }>;
+  edges: Array<{ src: string; dst: string; type: string }>;
+  provenance: Array<{ nodeId: string; sessionHash: string; messageId: string; quote: string | null }>;
+};
+
+export type ListingSummary = {
+  listing: string;
+  owner: string;
+  featureId: string;
+  title: string | null;
+  synthetic: boolean;
+  nodeCount: number;
+  publishedAt: string;
+};
+
+export type NodeTitle = { id: string; type: string; title: string };
+
+/** Replaces one feature's rows in one transaction, so a republish after a merge or split leaves nothing stale. */
+export async function replaceFeature(sql: Sql, rows: FeatureRows, publishedAt = new Date()): Promise<void> {
+  const key = [rows.owner, rows.featureId];
+  await sql.transaction([
+    // Nodes, edges and provenance go with it (on delete cascade).
+    ["DELETE FROM features WHERE owner = $1 AND feature_id = $2", key],
+    [
+      "INSERT INTO features (owner, feature_id, listing, synthetic, content_hash, published_at) VALUES ($1, $2, $3, $4, $5, $6)",
+      [...key, rows.listing, rows.synthetic, rows.contentHash, publishedAt.toISOString()],
+    ],
+    [
+      `INSERT INTO nodes (owner, feature_id, id, type, title, body, synthetic, data, created_at)
+       SELECT $1, $2, x.id, x.type, x.title, x.body, $3, x.data, x."createdAt"
+       FROM jsonb_to_recordset($4::jsonb) AS x(id text, type text, title text, body text, data jsonb, "createdAt" timestamptz)`,
+      [...key, rows.synthetic, JSON.stringify(rows.nodes)],
+    ],
+    [
+      `INSERT INTO edges (owner, feature_id, src, dst, type)
+       SELECT $1, $2, x.src, x.dst, x.type FROM jsonb_to_recordset($3::jsonb) AS x(src text, dst text, type text)`,
+      [...key, JSON.stringify(rows.edges)],
+    ],
+    [
+      `INSERT INTO provenance (owner, feature_id, node_id, session_hash, message_id, quote)
+       SELECT $1, $2, x."nodeId", x."sessionHash", x."messageId", x.quote
+       FROM jsonb_to_recordset($3::jsonb) AS x("nodeId" text, "sessionHash" text, "messageId" text, quote text)`,
+      [...key, JSON.stringify(rows.provenance)],
+    ],
+  ]);
+}
+
+const SUMMARY_COLUMNS = `f.listing, f.owner, f.feature_id, f.synthetic, f.published_at,
+  (SELECT n.title FROM nodes n WHERE n.owner = f.owner AND n.feature_id = f.feature_id AND n.id = f.feature_id) AS title,
+  (SELECT count(*) FROM nodes n WHERE n.owner = f.owner AND n.feature_id = f.feature_id)::int AS node_count`;
+
+function toSummary(row: Record<string, unknown>): ListingSummary {
+  return {
+    listing: String(row.listing),
+    owner: String(row.owner),
+    featureId: String(row.feature_id),
+    title: row.title == null ? null : String(row.title),
+    synthetic: Boolean(row.synthetic),
+    nodeCount: Number(row.node_count),
+    publishedAt: new Date(row.published_at as string).toISOString(),
+  };
+}
+
+export async function listListings(sql: Sql): Promise<ListingSummary[]> {
+  const rows = await sql.query(`SELECT ${SUMMARY_COLUMNS} FROM features f ORDER BY f.published_at DESC`);
+  return rows.map(toSummary);
+}
+
+/** Free: the listing's node titles and edges, never bodies (7.13). Null when the listing isn't published. */
+export async function getPreview(
+  sql: Sql,
+  listing: string,
+): Promise<{ feature: ListingSummary; nodes: NodeTitle[]; edges: Array<{ src: string; dst: string; type: string }> } | null> {
+  const [feature] = await sql.query(`SELECT ${SUMMARY_COLUMNS} FROM features f WHERE f.listing = $1`, [listing]);
+  if (!feature) return null;
+  const key = [feature.owner, feature.feature_id];
+  const [nodes, edges] = await Promise.all([
+    sql.query("SELECT id, type, title FROM nodes WHERE owner = $1 AND feature_id = $2 ORDER BY created_at, id", key),
+    sql.query("SELECT src, dst, type FROM edges WHERE owner = $1 AND feature_id = $2 ORDER BY src, dst, type", key),
+  ]);
+  return {
+    feature: toSummary(feature),
+    nodes: nodes.map((n) => ({ id: String(n.id), type: String(n.type), title: String(n.title) })),
+    edges: edges.map((e) => ({ src: String(e.src), dst: String(e.dst), type: String(e.type) })),
+  };
+}
+
+/** Free: full-text search over published nodes, returning titles and rank only. */
+export async function searchNodes(
+  sql: Sql,
+  query: string,
+  options: { listing?: string; limit?: number } = {},
+): Promise<Array<NodeTitle & { listing: string; rank: number }>> {
+  const rows = await sql.query(
+    `SELECT f.listing, n.id, n.type, n.title, ts_rank(n.search, q) AS rank
+     FROM nodes n
+     JOIN features f ON f.owner = n.owner AND f.feature_id = n.feature_id,
+          websearch_to_tsquery('english', $1) q
+     WHERE n.search @@ q AND ($2::text IS NULL OR f.listing = $2)
+     ORDER BY rank DESC, n.id
+     LIMIT $3`,
+    [query, options.listing ?? null, options.limit ?? 20],
+  );
+  return rows.map((r) => ({ listing: String(r.listing), id: String(r.id), type: String(r.type), title: String(r.title), rank: Number(r.rank) }));
+}
+
+/** Paid only: full nodes with their quotes. Call this only from a handler that has verified an x402 payment. */
+export async function getNodes(
+  sql: Sql,
+  listing: string,
+  ids?: string[],
+): Promise<Array<NodeTitle & { body: string; data: Record<string, unknown>; quotes: Array<{ sessionHash: string; messageId: string; quote: string | null }> }>> {
+  const rows = await sql.query(
+    `SELECT n.id, n.type, n.title, n.body, n.data,
+       COALESCE(json_agg(json_build_object('sessionHash', p.session_hash, 'messageId', p.message_id, 'quote', p.quote)
+         ORDER BY p.session_hash, p.message_id) FILTER (WHERE p.node_id IS NOT NULL), '[]') AS quotes
+     FROM nodes n
+     JOIN features f ON f.owner = n.owner AND f.feature_id = n.feature_id
+     LEFT JOIN provenance p ON p.owner = n.owner AND p.feature_id = n.feature_id AND p.node_id = n.id
+     WHERE f.listing = $1 AND ($2::text[] IS NULL OR n.id = ANY($2))
+     GROUP BY n.owner, n.feature_id, n.id
+     ORDER BY n.created_at, n.id`,
+    [listing, ids ?? null],
+  );
+  return rows.map((r) => ({
+    id: String(r.id),
+    type: String(r.type),
+    title: String(r.title),
+    body: String(r.body),
+    data: r.data as Record<string, unknown>,
+    quotes: (typeof r.quotes === "string" ? JSON.parse(r.quotes) : r.quotes) as Array<{ sessionHash: string; messageId: string; quote: string | null }>,
+  }));
+}
