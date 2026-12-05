@@ -43,13 +43,13 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
           <p className={styles.name}><EnsName name={listing.name} /></p>
           <p className={styles.summary}>{listing.description || `${listing.nodeCount} approved nodes. The preview below shows titles and links only; Ask, Pack and Chats are paid over x402.`}</p>
           <div className={styles.recordSummary}>
-            <span><small>Seller</small><b><a href={`/listings?seller=${encodeURIComponent(seller)}`}>{seller}</a></b></span>
-            <span>
+            <span className={styles.nameTile}><small>Seller</small><b><EnsName name={seller} href={`/listings?seller=${encodeURIComponent(seller)}`} /></b></span>
+            <span className={styles.nameTile}>
               <small>Paid to</small>
-              <b>{seller}</b>
+              <b><EnsName name={seller} /></b>
               {sellerAddress ? <a className="ui-mono-link" href={`https://sepolia.etherscan.io/address/${sellerAddress}`} target="_blank" rel="noreferrer">{shortenAddress(sellerAddress)}<span className="sr-only"> on Sepolia Etherscan</span></a> : null}
             </span>
-            {project ? <span><small>Project</small><b><a href={`/listings?project=${encodeURIComponent(project)}`}>{project}</a></b></span> : null}
+            {project ? <span className={styles.nameTile}><small>Project</small><b><EnsName name={project} href={`/listings?project=${encodeURIComponent(project)}`} /></b></span> : null}
             {prices.ask ? <span><small>Ask</small><b><Price usd={prices.ask} /></b></span> : null}
             {prices.pack ? <span><small>Pack</small><b><Price usd={prices.pack} /></b></span> : null}
             {prices.chats ? <span><small>Chats</small><b><Price usd={prices.chats} /></b></span> : null}
