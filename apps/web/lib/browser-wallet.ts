@@ -1,4 +1,5 @@
 import { getAddress, isAddressEqual, isHex, type Address, type Hex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import { normalize } from "viem/ens";
 import {
   clearBrowserDevice,
@@ -245,4 +246,31 @@ export async function claimBuymychatName(labelInput: string, owner: Address): Pr
   const body = await response.json().catch(() => ({})) as { name?: string; txHash?: string; error?: string };
   if (!response.ok || !body.name) throw new Error(CLAIM_REFUSALS[response.status] ?? body.error ?? `Claiming failed (HTTP ${response.status}).`);
   return { name: body.name, txHash: body.txHash ?? "" };
+}
+
+/**
+ * Disconnecting, last step: this browser signs RevokeDevice with its own key, the API refuses the key from then on,
+ * and the key is deleted here. The browser version of vault logout's revokeThisDevice, which is Node-only.
+ */
+export async function revokeBrowserDevice(device: BrowserDevice): Promise<void> {
+  if (device.approval) {
+    const revocation = { owner: device.approval.owner, device: device.address, signedAt: Math.floor(Date.now() / 1000) };
+    const signature = await privateKeyToAccount(device.privateKey).signTypedData({
+      domain: DEVICE_DOMAIN,
+      types: DEVICE_TYPES,
+      primaryType: "RevokeDevice",
+      message: { ...revocation, signedAt: BigInt(revocation.signedAt) },
+    });
+    const response = await fetch("/api/devices/revoke", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...revocation, signature }),
+    });
+    // 404: the server never had this device, so there's nothing to revoke.
+    if (!response.ok && response.status !== 404) {
+      const body = await response.json().catch(() => ({})) as { error?: string };
+      throw new Error(body.error ?? `Disconnecting failed (HTTP ${response.status}).`);
+    }
+  }
+  await clearBrowserDevice();
 }

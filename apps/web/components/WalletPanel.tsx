@@ -13,6 +13,7 @@ import {
   connectMetaMask,
   currentMetaMaskAccount,
   DeviceRefused,
+  revokeBrowserDevice,
   sendHederaTransaction,
   waitForHederaReceipt,
 } from "@/lib/browser-wallet";
@@ -201,6 +202,24 @@ export default function WalletPanel({
     setNotice("Pocket topped up from your spending budget.");
   });
 
+  const disconnect = () => run("disconnect", async () => {
+    if (!device) return;
+    const { closeBrowserPocket } = await import("@buymychat/wallet/browser");
+    if ((pocket?.budgetHbar ?? 0) > 0) {
+      if (!walletMatches) throw new Error(`Switch MetaMask to ${shortenAddress(owner)} first, to revoke this browser's spending budget.`);
+      setNotice("Revoking the spending budget in MetaMask…");
+      const { budgetCall } = await import("@buymychat/wallet/browser");
+      await waitForHederaReceipt(await sendHederaTransaction(wallet!, budgetCall(wallet!, device.address, 0)));
+    }
+    setNotice("Returning the pocket's HBAR to your wallet…");
+    const closeTx = await closeBrowserPocket(device);
+    await revokeBrowserDevice(device);
+    if (closeTx) setLastTx(closeTx);
+    setName("");
+    await load(null);
+    setNotice("This browser is disconnected, and its pocket's HBAR went back to your wallet.");
+  });
+
   async function finishPocket() {
     const { initializeBrowserPocket } = await import("@buymychat/wallet/browser");
     let current = device!;
@@ -308,11 +327,12 @@ export default function WalletPanel({
               </p>
             ) : null}
             {pocket?.pocket ? <><p className={styles.kicker}>PURCHASES</p><Purchases pocket={pocket.pocket} /></> : null}
+            <button type="button" className={styles.link} onClick={disconnect} disabled={Boolean(busy)}>{busy === "disconnect" ? "Disconnecting…" : "Disconnect this browser"}</button>
             {wallet && !walletMatches ? <p className={styles.warning}>MetaMask is on {shortenAddress(wallet)}. Switch to {shortenAddress(owner)} to top up or disconnect.</p> : null}
           </div>
         ) : null}
 
-        {lastTx ? <p className={styles.tx}>Top-up <TxLink txId={lastTx} /></p> : null}
+        {lastTx ? <p className={styles.tx}>Last transaction <TxLink txId={lastTx} /></p> : null}
         {notice ? <p className={styles.notice} role="status">{notice}</p> : null}
         {ready && onReady ? <button type="button" className={styles.continue} onClick={onReady}>Continue <span aria-hidden="true">→</span></button> : null}
       </section>

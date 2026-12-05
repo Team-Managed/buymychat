@@ -1,4 +1,4 @@
-import { AccountAllowanceApproveTransaction, AccountId, Client, Hbar, HbarUnit, PrivateKey, TransferTransaction } from "@hiero-ledger/sdk";
+import { AccountAllowanceApproveTransaction, AccountDeleteTransaction, AccountId, Client, Hbar, HbarUnit, PrivateKey, TransferTransaction } from "@hiero-ledger/sdk";
 import type { Address } from "viem";
 import type { BrowserDevice } from "./device-browser.ts";
 import { saveBrowserDevice } from "./device-browser.ts";
@@ -133,6 +133,26 @@ export async function topUpFromBudget(device: BrowserDevice, hbar: number, optio
       .addApprovedHbarTransfer(status.ownerAccount, Hbar.from(-hbar, HbarUnit.Hbar))
       .addHbarTransfer(status.pocket, Hbar.from(hbar, HbarUnit.Hbar))
       .execute(client);
+    await response.getReceipt(client);
+    return response.transactionId.toString();
+  } finally {
+    client.close();
+  }
+}
+
+/**
+ * Disconnecting, step one: this browser deletes its pocket and everything left goes back to the wallet, signed with its
+ * own key (as vault logout does). A pocket that's already gone is skipped, so a failed disconnect can be run again.
+ */
+export async function closeBrowserPocket(device: BrowserDevice, options: MirrorOptions = {}): Promise<string | null> {
+  const pocket = await accountOf(device.address, options);
+  if (!pocket) return null;
+  const owner = device.approval?.owner ?? device.pocketOwner;
+  const ownerAccount = owner ? (await accountOf(owner, options))?.id : undefined;
+  if (!ownerAccount) throw new Error("The wallet has no Hedera account, so there's nowhere to return the HBAR.");
+  const client = deviceClient({ ...device, pocket: pocket.id });
+  try {
+    const response = await new AccountDeleteTransaction().setAccountId(pocket.id).setTransferAccountId(ownerAccount).execute(client);
     await response.getReceipt(client);
     return response.transactionId.toString();
   } finally {
