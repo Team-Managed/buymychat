@@ -47,7 +47,7 @@ export default function SellerDashboard() {
         <div>
           <p className={styles.eyebrow}>Sell</p>
           <h1>Sell what your<br /><em>chats figured out.</em></h1>
-          <p className={styles.lede}>Import your coding-agent chats, check what gets removed, approve what we found, and publish it under your own ENS name. Your files stay in this browser.</p>
+          <p className={styles.lede}>Import your coding-agent chats, check what gets removed, approve what we found, and publish it under your &lt;label&gt;.buymychat.eth name. Your files stay in this browser.</p>
         </div>
         <nav className={styles.sectionNav} aria-label="On this page">
           <a href="#setup">Set up</a>
@@ -66,7 +66,7 @@ export default function SellerDashboard() {
       <section id="sell" className={styles.part} aria-labelledby="sell-title">
         <div className={styles.partHead}><p className={styles.eyebrow}>02</p><h2 id="sell-title">Sell</h2></div>
         {connected ? <SellWorkbench seller={seller} device={device} /> : (
-          <EmptyState title="Set up first" description="Selling needs your ENS name and this browser connected, so the model calls and the publish can be signed here." />
+          <EmptyState title="Set up first" description="Selling needs your <label>.buymychat.eth name and this browser connected, so the model calls and the publish can be signed here." />
         )}
       </section>
 

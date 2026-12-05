@@ -52,7 +52,7 @@ export default function SetupSteps({
 
   const steps: Step[] = [
     { key: "wallet", logo: "metamask", title: "Connect MetaMask", detail: "Your wallet approves this browser and receives every sale.", done: Boolean(wallet || device?.approval) },
-    { key: "name", logo: "ens", title: "Your ENS name", detail: "Claim a free <label>.buymychat.eth, or use the one you have. Its address is locked to your wallet.", done: Boolean(device?.name) },
+    { key: "name", logo: "ens", title: "Your ENS name", detail: "Claim your free <label>.buymychat.eth, or use the one you already claimed. Its address is locked to your wallet.", done: Boolean(device?.name) },
     { key: "device", logo: "metamask", title: "Connect this browser", detail: "One signature. After that, this browser signs model calls and the publish without popups.", done: connected },
     { key: "topup", logo: "hedera", title: "Top up", detail: "Optional for selling. Buying from this browser pays from its pocket.", done: Boolean(pocket?.pocket && pocket.balanceHbar > 0), optional: true },
   ];

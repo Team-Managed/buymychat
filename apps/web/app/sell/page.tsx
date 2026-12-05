@@ -4,7 +4,7 @@ import { PixelMarginArt } from "@/components/PixelMarginArt";
 
 export const metadata: Metadata = {
   title: "Sell · BuyMyChat",
-  description: "Import your coding-agent chats, review them in your browser and publish a listing under your own ENS name.",
+  description: "Import your coding-agent chats, review them in your browser and publish a listing under your <label>.buymychat.eth name.",
   robots: { index: false, follow: false },
 };
 
