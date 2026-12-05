@@ -118,7 +118,7 @@ function paymentError(status: number, body: unknown) {
     ? body.error
     : "";
   if (status === 413) return "That question is too long. Keep it under 2,000 characters.";
-  if (status === 404) return "This listing is not published yet.";
+  if (status === 404) return "This listing isn't published, or it was withdrawn.";
   if (status === 409) return "This payment was already used. Prepare a new price quote before trying again.";
   if (status === 402) return "Payment settlement failed. Nothing was delivered; check the pocket and try again.";
   if (status === 503) return error || "The service is busy. You were not charged; try again shortly.";
@@ -134,14 +134,22 @@ function withTransaction(responseHeader: string | null) {
   }
 }
 
+/**
+ * Ask and Buy Pack for one listing, paid by this browser's pocket. A product shows only when it has a price: pass the
+ * listing's ENS price (askPrice, packPrice), or null when it has none. Leaving a price out shows that product anyway.
+ */
 export default function BrowserPurchaseActions({
   listing,
   synthetic = false,
   maxSpendUsd = 0.5,
+  askPrice,
+  packPrice,
 }: {
   listing: string;
   synthetic?: boolean;
   maxSpendUsd?: number;
+  askPrice?: string | null;
+  packPrice?: string | null;
 }) {
   const [question, setQuestion] = useState("");
   const [pending, setPending] = useState<PendingPurchase | null>(null);
@@ -346,12 +354,17 @@ export default function BrowserPurchaseActions({
       <p className={styles.kicker}>BUY FROM THE BROWSER</p>
       <h2>Ask, or buy the Pack</h2>
       <p className={styles.intro}>The exact HBAR price comes from the paid route. First-time wallet setup stays here; nothing is paid until you confirm the quoted price.</p>
-      <label className={styles.label} htmlFor="buyer-question">Ask this listing</label>
-      <textarea id="buyer-question" className={styles.question} maxLength={2000} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="What do you need to know?" />
+      {askPrice !== null ? (
+        <>
+          <label className={styles.label} htmlFor="buyer-question">{askPrice ? `Ask this listing · $${askPrice}` : "Ask this listing"}</label>
+          <textarea id="buyer-question" className={styles.question} maxLength={2000} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="What do you need to know?" />
+        </>
+      ) : null}
       <div className={styles.actions}>
-        <button className={styles.primary} onClick={() => void prepare("ask")} disabled={Boolean(busy) || !question.trim()}>{busy === "quote" ? "Getting price…" : "Get the Ask price"}</button>
-        <button className={styles.secondary} onClick={() => void prepare("pack")} disabled={Boolean(busy)}>{busy === "quote" ? "Getting price…" : "Get the Pack price"}</button>
+        {askPrice !== null ? <button className={styles.primary} onClick={() => void prepare("ask")} disabled={Boolean(busy) || !question.trim()}>{busy === "quote" ? "Getting price…" : "Get the Ask price"}</button> : null}
+        {packPrice !== null ? <button className={styles.secondary} onClick={() => void prepare("pack")} disabled={Boolean(busy)}>{busy === "quote" ? "Getting price…" : packPrice ? `Buy the Pack · $${packPrice}` : "Buy the Pack"}</button> : null}
       </div>
+      {askPrice === null && packPrice === null ? <p className={styles.intro}>Nothing from this listing is on sale right now.</p> : null}
       <p className={styles.cap}>Browser session spend · ${spentUsd.toFixed(2)} of ${maxSpendUsd.toFixed(2)} USD used · ${Math.max(0, maxSpendUsd - spentUsd).toFixed(2)} remaining</p>
 
       {setupIntent ? (
