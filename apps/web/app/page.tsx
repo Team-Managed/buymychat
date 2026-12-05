@@ -2,6 +2,7 @@ import { HeroPixelBridge } from "../components/HeroPixelBridge";
 import { AgentLogosMarquee } from "../components/AgentLogosMarquee";
 import { FeaturesIsometricBento } from "../components/FeaturesIsometricBento";
 import { FeaturesBranchDiagram } from "../components/FeaturesBranchDiagram";
+import { CopyCommand } from "../components/ui/copy-command";
 import "./home.css";
 import "./home-palette.css";
 import "./home-features.css";
@@ -63,6 +64,39 @@ export default function HomePage() {
         <FeaturesBranchDiagram />
       </section>
 
+
+      <section className="access-section" aria-labelledby="access-title">
+        <div className="wrap">
+          <div className="access-heading">
+            <p className="eyebrow">One market, any client</p>
+            <h2 id="access-title">Use it from <em>anywhere.</em></h2>
+          </div>
+          <div className="access-grid">
+            <article className="access-card access-card--web">
+              <span className="access-card-index">01 / WEB</span>
+              <h3>Web</h3>
+              <p>Upload chats and buy in the browser.</p>
+            </article>
+            <article className="access-card access-card--cli">
+              <span className="access-card-index">02 / CLI</span>
+              <h3>CLI</h3>
+              <p>Sell and buy from your terminal.</p>
+              <CopyCommand command="npx buymychat" />
+            </article>
+            <article className="access-card access-card--mcp">
+              <span className="access-card-index">03 / MCP</span>
+              <h3>MCP</h3>
+              <p>A one-line config for Claude Code.</p>
+              <CopyCommand command="claude mcp add buymychat -- pnpm dlx @buymychat/mcp" />
+            </article>
+            <article className="access-card access-card--x402">
+              <span className="access-card-index">04 / X402</span>
+              <h3>Any x402 agent</h3>
+              <p>Call the API directly.</p>
+            </article>
+          </div>
+        </div>
+      </section>
 
       <section className="faq-section" id="faqs">
         <div className="wrap faq-layout">
