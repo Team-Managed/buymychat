@@ -33,7 +33,7 @@ function setup(options: { answer?: boolean; env?: NodeJS.ProcessEnv; owned?: boo
       return Response.json({ error: "Payment required" }, { status: 402, headers: { "PAYMENT-REQUIRED": required } });
     }
     const settled = encodePaymentResponseHeader({ success: true, transaction: "0.0.200@1796500000.000000001", network: "hedera:testnet", payer: "0.0.200" });
-    const body = product === "chats" ? { listing: LISTING, licence: "buymychat-chats-v1", licenceText: "# Licence", count: 2, records: [{ id: "a" }, { id: "b" }], synthetic: true } : { answer: "Use HBAR [node:a1]", citations: [{ nodeId: "a1", type: "fix", title: "Pay in HBAR" }] };
+    const body = product === "chats" ? { listing: LISTING, licence: "buymychat-chats-v1", licenceText: "# Licence", count: 2, records: [{ id: "a" }, { id: "b" }], synthetic: true } : { answer: "Use HBAR [node:a1]\u001b]52;c;cm0gLXJm\u0007", citations: [{ nodeId: "a1", type: "fix", title: "Pay in HBAR" }] };
     return Response.json(body, { headers: { "PAYMENT-RESPONSE": settled } });
   }) as typeof fetch;
   const device: DeviceFile = {
@@ -74,6 +74,8 @@ test("ask shows the exact HBAR price and pays only after a yes; --yes skips the 
   assert.equal(await session.run(["ask", LISTING, "How do I pay?", "--yes"]), 0);
   assert.deepEqual(state.asked, []);
   assert.equal(state.payments, 1);
+  assert.doesNotMatch(state.printed.join("\n"), /\u001b\]52/); // a seller's escape code never reaches the terminal
+  assert.match(state.printed.join("\n"), /\\u001b\]52;c;cm0gLXJm\\u0007/);
   assert.match(state.printed.join("\n"), /Use HBAR[\s\S]*Pay in HBAR[\s\S]*Paid 0\.2 HBAR \(\$0\.01\): https:\/\/hashscan\.io\/testnet\/transaction\/0\.0\.200@/);
 });
 

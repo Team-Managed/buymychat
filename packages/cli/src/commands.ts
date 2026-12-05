@@ -291,8 +291,16 @@ const priceLine = (prices: Partial<Record<Product, string>> = {}) =>
 const paidLines = (paid: Row | null | undefined) =>
   paid ? [dim(`Paid ${paid.hbar} HBAR ($${paid.usd})${paid.hashscan ? `: ${paid.hashscan}` : ""}`), ...(paid.pocketLow ? [mint(String(paid.pocketLow))] : [])] : [];
 
+// Seller text (titles, answers, links) can hold terminal escape codes that hide text or write to the clipboard,
+// so control characters print as \u escapes, as in the vault's review. --json needs none: JSON escapes them.
+const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+export const safe = (text: string) => text.replace(CONTROL, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+const safeDeep = (value: unknown): unknown =>
+  typeof value === "string" ? safe(value) : Array.isArray(value) ? value.map(safeDeep) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, safeDeep(v)])) : value;
+
 /** Each command's reply for a person; --json prints it as it is. */
-export function render(command: string, r: Row): string[] {
+export function render(command: string, reply: Row): string[] {
+  const r = safeDeep(reply) as Row;
   const rows = (key: string) => (Array.isArray(r[key]) ? (r[key] as Row[]) : []);
   switch (command) {
     case "search":
@@ -342,7 +350,10 @@ export function render(command: string, r: Row): string[] {
   }
 }
 
-/** Plain words for the CLI where the shared buyer speaks to MCP users. */
+/**
+ * Plain words for the CLI where the shared buyer speaks to MCP users.
+ * shortcut: matches buyer.ts's exact sentences; if they change, CLI users see the MCP wording. Give createBuyer a client name then.
+ */
 export function cliWords(message: string): string {
   return message
     .replace("This MCP isn't connected yet. Run the connect tool first: it opens MetaMask to get your name, connect this device and top it up.", "Not connected yet. Run: buymychat connect")

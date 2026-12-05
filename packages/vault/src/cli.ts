@@ -337,6 +337,10 @@ export const OLD_COMMAND_NAMES: Record<string, string> = {
 
 export async function runCli(givenArgv: string[], runtime: CliRuntimeOptions = {}): Promise<number> {
   const argv = givenArgv[0] && OLD_COMMAND_NAMES[givenArgv[0]] ? [OLD_COMMAND_NAMES[givenArgv[0]]!, ...givenArgv.slice(1)] : givenArgv;
+  // The command comes first, always: `buymychat --json` must never fall through to an import that calls the model.
+  if (!["import", "ingest-parse", "chats", "publish", "review", ...DEVICE_COMMANDS].includes(argv[0] ?? "")) {
+    throw new Error(argv[0] ? `Unknown command "${argv[0]}". Run buymychat --help.` : "Name a command first. Run buymychat --help.");
+  }
   if (DEVICE_COMMANDS.has(argv[0] ?? "")) {
     loadRepoEnv(process.cwd());
     const { runDeviceCli } = await import("./device-cli.ts");

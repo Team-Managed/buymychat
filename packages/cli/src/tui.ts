@@ -3,7 +3,7 @@ import path from "node:path";
 import { confirm, intro, isCancel, log, multiselect, note, outro, select, spinner, text } from "@clack/prompts";
 import { DEFAULT_GRAPH_DB_REL, discoverClaudeCodeChats, listFeatureReviews, openGraphDb, proposedNodes, setReviewStatus } from "@buymychat/vault";
 import { runCli } from "@buymychat/vault/cli";
-import { cliWords, createSession, defaultContext, type Context } from "./commands.ts";
+import { cliWords, createSession, defaultContext, safe, type Context } from "./commands.ts";
 import { dim, mint, name as ens } from "./ui.ts";
 
 // `buymychat` with no command (BMC-64, Kunal Dec 6): one interactive menu for onboarding, selling, buying and history.
@@ -123,7 +123,8 @@ export async function runTui(base: Context = defaultContext()): Promise<number> 
         const items = proposedNodes(db, listing);
         if (!items.length) log.info("Nothing left to review in this listing.");
         for (const [index, { node, quotes, leaks }] of items.entries()) {
-          note([node.body, ...quotes.map((q) => dim(`> ${q.quote ?? ""}`)), ...(leaks.length ? [`The leak scanner still finds: ${leaks.join("; ")}`] : [])].filter(Boolean).join("\n\n"), `[${index + 1}/${items.length}] ${node.type}: ${node.title}${node.synthetic ? " [Synthetic]" : ""}`);
+          // Chat text can hold escape codes from tool output, so it shows escaped, as in the vault's review.
+          note([safe(node.body), ...quotes.map((q) => dim(`> ${safe(q.quote ?? "")}`)), ...(leaks.length ? [`The leak scanner still finds: ${leaks.join("; ")}`] : [])].filter(Boolean).join("\n\n"), `[${index + 1}/${items.length}] ${node.type}: ${safe(node.title)}${node.synthetic ? " [Synthetic]" : ""}`);
           const action = await ask(select({ message: "This node", options: [...(leaks.length ? [] : [{ value: "approved", label: "Approve" }]), { value: "rejected", label: "Reject" }, { value: "skip", label: "Skip" }, { value: "stop", label: "Stop reviewing" }] }));
           if (action === "stop") break;
           if (action !== "skip") setReviewStatus(db, listing, node.id, action as "approved" | "rejected");
@@ -160,7 +161,7 @@ export async function runTui(base: Context = defaultContext()): Promise<number> 
       await session.run(["search", query, "--json"]);
       const results = (JSON.parse(printed.join("\n")).results ?? []) as Array<Record<string, unknown>>;
       if (!results.length) return void log.warn("No listing matches. Try other words.");
-      const listing = await ask(select({ message: "Pick a listing", options: results.map((r) => ({ value: String(r.listing), label: `${ens(String(r.listing))}  ${r.title}` })) }));
+      const listing = await ask(select({ message: "Pick a listing", options: results.map((r) => ({ value: String(r.listing), label: `${ens(safe(String(r.listing)))}  ${safe(String(r.title))}` })) }));
       await show(["preview", listing], "Preview");
       for (;;) {
         const action = await ask(select({ message: "Now", options: [{ value: "ask", label: "Ask a question" }, { value: "pack", label: "Buy the Pack" }, { value: "chats", label: "Buy the Chats" }, { value: "back", label: "Back to the menu" }] }));

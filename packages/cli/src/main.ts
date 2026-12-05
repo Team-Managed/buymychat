@@ -15,9 +15,9 @@ async function apiFromEns(): Promise<void> {
     // No .env here.
   }
   if (process.env.BUYMYCHAT_API_URL) return;
-  const url = await sepoliaEns().text(BROKER, "url");
-  if (!url?.startsWith("https://")) throw new Error(`Set BUYMYCHAT_API_URL: ${BROKER} has no https url record to find the API from.`);
-  process.env.BUYMYCHAT_API_URL = new URL(url).origin;
+  // Best effort: review and chats approve work offline, and commands that need the API say to set it.
+  const url = await sepoliaEns().text(BROKER, "url").catch(() => null);
+  if (url?.startsWith("https://")) process.env.BUYMYCHAT_API_URL = new URL(url).origin;
 }
 
 // The buymychat command (BMC-64). `vault` is the same program under its old name.

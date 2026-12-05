@@ -158,6 +158,8 @@ test("buymychat publish <label> publishes <label>.<seller>, and --project takes 
 
 test("a mistyped command stops with an error instead of falling back to a paid ingest", async () => {
   await assert.rejects(runCli(["publish"]), /Usage: buymychat publish/);
+  await assert.rejects(runCli(["--source", "claude-code"]), /Unknown command "--source"/);
+  await assert.rejects(runCli([]), /Name a command first/);
   await assert.rejects(runCli(["trajectory"]), /Usage: buymychat chats/);
   await assert.rejects(runCli(["chats", "exprot"]), /Usage: buymychat chats/);
   await assert.rejects(runCli(["ingest", "oops"]), /Unknown argument "oops"/);
