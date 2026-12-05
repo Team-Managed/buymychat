@@ -5,6 +5,7 @@ import { isAddressEqual, toHex, type Address } from "viem";
 import type { BrowserDevice, BrowserPocketStatus } from "@buymychat/wallet/browser";
 import { TxLink } from "@/components/ui/domain";
 import { shortenAddress } from "@/lib/format-address";
+import { publicApiUrl } from "@/lib/public-api";
 import {
   checkBrowserConnection,
   claimBuymychatName,
@@ -35,6 +36,40 @@ export function formatHbar(value: number) {
 function errorText(error: unknown) {
   if ((error as { code?: number })?.code === 4001) return "You declined in MetaMask. Try again when you're ready.";
   return error instanceof Error ? error.message : "Something went wrong. Try again.";
+}
+
+type Purchase = { id: string; listing: string; kind: string; amount: string; asset: string; txId: string | null; createdAt: string };
+
+/** This browser's purchases: the sales its pocket paid for, newest first (GET /api/sales?payer=). */
+function Purchases({ pocket }: { pocket: string }) {
+  const [rows, setRows] = useState<Purchase[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(publicApiUrl(`/api/sales?payer=${encodeURIComponent(pocket)}`), { cache: "no-store", signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`Purchases are unavailable (HTTP ${response.status}).`);
+        const body = await response.json() as { sales?: Purchase[] };
+        setRows(body.sales ?? []);
+      })
+      .catch((reason: unknown) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Purchases are unavailable."); });
+    return () => controller.abort();
+  }, [pocket]);
+
+  if (error) return <p className={styles.fine}>{error}</p>;
+  if (!rows) return <p className={styles.fine}>Loading this browser&apos;s purchases…</p>;
+  if (!rows.length) return <p className={styles.fine}>No purchases from this browser yet.</p>;
+  return (
+    <ul className={styles.purchases} aria-label="This browser's purchases">
+      {rows.slice(0, 10).map((row) => (
+        <li key={row.id}>
+          <a href={`/l/${encodeURIComponent(row.listing)}`}>{row.listing}</a>
+          <span>{row.kind === "dataset" ? "chats" : row.kind}{row.asset === "0.0.0" && /^\d+$/.test(row.amount) ? ` · ${formatHbar(Number(row.amount) / 1e8)}` : ""}</span>
+          {row.txId ? <TxLink txId={row.txId} /> : null}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /**
@@ -272,6 +307,7 @@ export default function WalletPanel({
                 {(pocket.budgetHbar ?? 0) > 0 && walletMatches ? <> <button type="button" className={styles.link} onClick={() => setBudgetTo(0)} disabled={Boolean(busy)}>Revoke the budget</button></> : null}
               </p>
             ) : null}
+            {pocket?.pocket ? <><p className={styles.kicker}>PURCHASES</p><Purchases pocket={pocket.pocket} /></> : null}
             {wallet && !walletMatches ? <p className={styles.warning}>MetaMask is on {shortenAddress(wallet)}. Switch to {shortenAddress(owner)} to top up or disconnect.</p> : null}
           </div>
         ) : null}
