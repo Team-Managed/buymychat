@@ -39,9 +39,18 @@ function sepoliaClient(rpcUrl = process.env.SEPOLIA_RPC_URL): EnsReader {
 
 // shortcut: checks the name's ETH address record on Sepolia. Swap in BMC-16's verifySubtreePermissions
 // (Enhanced Access Control rights on the subtree) once PR #7 is merged.
-export function ensAddressCheck(client: EnsReader = sepoliaClient()): ControllerCheck {
+// Remembered for a minute per name: the vault signs many model calls in a row, and each lookup is an RPC call.
+// shortcut: a changed address record takes up to a minute to apply here.
+export function ensAddressCheck(client: EnsReader = sepoliaClient(), ttlMs = 60_000): ControllerCheck {
+  const cache = new Map<string, { address: Address | null; until: number }>();
   return async (owner, signer) => {
-    const address = await client.getEnsAddress({ name: normalize(owner) });
+    const hit = cache.get(owner);
+    let address = hit && hit.until > Date.now() ? hit.address : undefined;
+    if (address === undefined) {
+      address = await client.getEnsAddress({ name: normalize(owner) });
+      if (cache.size >= 1_000) cache.clear(); // bounded memory per server instance
+      cache.set(owner, { address, until: Date.now() + ttlMs });
+    }
     return Boolean(address) && isAddressEqual(address!, signer);
   };
 }

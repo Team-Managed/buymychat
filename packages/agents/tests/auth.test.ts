@@ -76,6 +76,15 @@ test("the ENS checks: the address record must match the signer, and members are 
   assert.equal(await ensAddressCheck(fake(creator, null))("kunal.buymychat.eth", privateKeyToAccount(STRANGER).address), false);
   assert.equal(await ensAddressCheck(fake(null, null))("kunal.buymychat.eth", creator), false);
 
+  // Lookups are remembered for a minute, so a run of signed calls costs one RPC call.
+  let lookups = 0;
+  const counting = { getEnsAddress: async () => (lookups++, creator), getEnsText: async () => null } as unknown as EnsReader;
+  const cached = ensAddressCheck(counting);
+  for (let i = 0; i < 5; i++) assert.equal(await cached("kunal.buymychat.eth", creator), true);
+  assert.equal(lookups, 1);
+  assert.equal(await ensAddressCheck(counting, 0)("kunal.buymychat.eth", creator), true);
+  assert.equal(lookups, 2); // with no time to live, every call looks up again
+
   const members = ensMembersCheck(fake(null, " Kunal.buymychat.eth , tyra.buymychat.eth,"));
   assert.equal(await members("buymychat.tyra.buymychat.eth", "kunal.buymychat.eth"), true);
   assert.equal(await members("buymychat.tyra.buymychat.eth", "alice.eth"), false);
