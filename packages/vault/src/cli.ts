@@ -13,7 +13,7 @@ import { creatorCredentials, postToApi } from "./api.ts";
 import { ingestSessionToDb } from "./extract.ts";
 import { parseSessionWithMeta } from "./parse.ts";
 import { buildPublishBody, defaultProjectName } from "./publish.ts";
-import { approveAll, listFeatureReviews, proposedNodes, ReviewRefused, setReviewStatus, type ReviewItem } from "./review.ts";
+import { approveAll, listFeatureReviews, proposedNodes, rejectNodes, ReviewRefused, setReviewStatus, type ReviewItem } from "./review.ts";
 import { signPublish } from "./sign.ts";
 import {
   loadKeepList,
@@ -344,7 +344,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
       if (opts.approveAll || opts.reject.length > 0) {
         const featureId = opts.featureId;
         // Rejections go first, so "--reject a --approve-all" approves everything except a.
-        for (const nodeId of opts.reject) setReviewStatus(db, featureId, nodeId, "rejected");
+        rejectNodes(db, featureId, opts.reject);
         const { approved, refused } = opts.approveAll ? approveAll(db, featureId) : { approved: [], refused: [] };
         console.log(
           JSON.stringify(

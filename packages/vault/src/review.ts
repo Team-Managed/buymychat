@@ -79,6 +79,18 @@ export function setReviewStatus(db: DatabaseSync, featureId: string, nodeId: str
   setNodeStatus(db, nodeId, status);
 }
 
+/** Rejects these nodes of the feature in one go. Every ID is checked first, so a mistyped one rejects nothing. */
+export function rejectNodes(db: DatabaseSync, featureId: string, nodeIds: string[]): void {
+  const inFeature = new Set(featureNodes(db, featureId).nodes.map((node) => node.id));
+  const unknown = nodeIds.filter((id) => !inFeature.has(id));
+  if (unknown.length > 0) {
+    throw new Error(`Not part of feature ${featureId}: ${unknown.join(", ")}. Nothing was rejected.`);
+  }
+  withTransaction(db, () => {
+    for (const id of nodeIds) setNodeStatus(db, id, "rejected");
+  });
+}
+
 /** Approves every proposed node of the feature without prompts (scripts and the MCP), except those the leak scanner refuses. */
 export function approveAll(db: DatabaseSync, featureId: string): { approved: string[]; refused: Array<{ nodeId: string; leaks: string[] }> } {
   const approved: string[] = [];

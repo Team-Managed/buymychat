@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { getNodeById, openGraphDb, upsertEdge, upsertNode, upsertProvenance } from "../src/db.ts";
 import { runCli } from "../src/cli.ts";
-import { approveAll, listFeatureReviews, proposedNodes, ReviewRefused, setReviewStatus } from "../src/review.ts";
+import { approveAll, listFeatureReviews, proposedNodes, rejectNodes, ReviewRefused, setReviewStatus } from "../src/review.ts";
 import type { NodeType } from "../src/types.ts";
 
 const LEAKY_QUOTE = `PRIVATE_KEY is 0x${"ab".repeat(32)}`;
@@ -49,6 +49,8 @@ test("review lists features with node counts, shows each proposed node's quotes 
   assert.deepEqual(listFeatureReviews(db), [{ featureId: "feat", title: "feat title", synthetic: false, proposed: 2, approved: 1, rejected: 1 }]);
 
   assert.throws(() => setReviewStatus(db, "feat", "other", "approved"), /not part of feature feat/);
+  assert.throws(() => rejectNodes(db, "feat", ["fix", "typo"]), /Not part of feature feat: typo\. Nothing was rejected/);
+  assert.equal(status("fix"), "proposed");
   assert.throws(() => proposedNodes(db, "dec"), /No feature dec/);
   assert.equal(status("other"), "proposed");
 });
