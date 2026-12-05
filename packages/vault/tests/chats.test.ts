@@ -13,7 +13,7 @@ import {
   ChatsRefused,
   writeChatsExport,
 } from "../src/chats.ts";
-import { exportChatsCore, sha256Text } from "../src/chats-core.ts";
+import { CHATS_LICENCE_TEXT, exportChatsCore, parseChatsJsonl, scanChatsRecords, sha256Text } from "../src/chats-core.ts";
 import { runCli } from "../src/cli.ts";
 import { claudeCodeProjectDir } from "../src/discover.ts";
 import type { ParsedChat, Turn } from "../src/types.ts";
@@ -243,4 +243,24 @@ test("vault chats export writes the JSONL and review copy, and approve signs it 
     checkChatsApproval(hash, { dir: path.join(repoRoot, "data", "chats"), approvalsPath: path.join(repoRoot, "data", "chat-approvals.json") }).approved,
     true,
   );
+});
+
+test("an upload reads back only this chat's chats-v1 records, and the leak scanner runs on them again", async () => {
+  const { jsonl } = await exportChats(chat(), { apiKey: "test-key", fetchFn: stubModel() });
+  const records = parseChatsJsonl(jsonl, "abcd1234abcd1234");
+  assert.equal(records.length, 2);
+  assert.deepEqual(scanChatsRecords(records), []);
+
+  assert.throws(() => parseChatsJsonl(jsonl, "ffff0000ffff0000"), /record of the chat ffff0000ffff0000/);
+  assert.throws(() => parseChatsJsonl(`${jsonl}not json\n`, "abcd1234abcd1234"), /Line 3 is not JSON/);
+  const sideOnly = jsonl.trim().split("\n")[1]!;
+  assert.throws(() => parseChatsJsonl(sideOnly, "abcd1234abcd1234"), /exactly one main record/);
+
+  const leaky = records.map((r, i) => (i === 0 ? { ...r, messages: [{ role: "user" as const, content: "key 0x" + "ab".repeat(32) }] } : r));
+  assert.ok(scanChatsRecords(leaky).length > 0, "a key that got past redaction is caught on upload");
+});
+
+test("the licence that ships with Chats is the one in docs/licence", () => {
+  const doc = fs.readFileSync(new URL("../../../docs/licence/buymychat-chats-v1.md", import.meta.url), "utf8");
+  assert.equal(CHATS_LICENCE_TEXT, doc);
 });

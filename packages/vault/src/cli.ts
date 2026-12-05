@@ -14,7 +14,7 @@ import { importChatToDb } from "./extract-node.ts";
 import { parseChatFileWithMeta } from "./parse.ts";
 import { buildPublishBody, defaultProjectName } from "./publish.ts";
 import { approveAll, listFeatureReviews, proposedNodes, rejectNodes, ReviewRefused, setReviewStatus, type ReviewItem } from "./review.ts";
-import { signPublish } from "./sign.ts";
+import { signPublish, signPublishChat } from "./sign.ts";
 import {
   redactChat,
   scanForLeaks,
@@ -23,6 +23,7 @@ import {
 import { loadKeepList, loadManualRedactions } from "./redact-node.ts";
 import {
   approveChats,
+  checkChatsApproval,
   DEFAULT_APPROVALS_FILE,
   DEFAULT_CHATS_DIR,
   exportChats,
@@ -387,8 +388,25 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
     }
     const signed = await signPublish(body, creds.account);
     const reply = await postToApi<Record<string, unknown>>(creds.apiUrl, "/api/publish", signed, runtime.fetchFn);
-    console.log(JSON.stringify({ command: "publish", ...reply }, null, 2));
-    return 0;
+    // Then the listing's Chats: every approved chat its nodes quote, one signed request each (Agent context 7.14).
+    // Chats is opt-in, so an unapproved chat is skipped; a changed or failed one is reported and the nodes stay.
+    const chats: Array<Record<string, unknown>> = [];
+    for (const chatHash of new Set(body.provenance.map((row) => row.sessionHash))) {
+      const check = checkChatsApproval(chatHash, chatsFiles);
+      if (!check.approved) {
+        chats.push({ chatHash, uploaded: false, reason: check.reason });
+        continue;
+      }
+      const jsonl = fs.readFileSync(path.join(chatsFiles.dir, `${chatHash}.jsonl`), "utf8");
+      const upload = await signPublishChat({ seller: creds.seller, listing: opts.listing, chatHash, sha256: check.approval.sha256, jsonl }, creds.account);
+      try {
+        chats.push({ chatHash, uploaded: true, ...(await postToApi<Record<string, unknown>>(creds.apiUrl, "/api/publish/chat", upload, runtime.fetchFn)) });
+      } catch (error) {
+        chats.push({ chatHash, uploaded: false, reason: error instanceof Error ? error.message : "upload failed" });
+      }
+    }
+    console.log(JSON.stringify({ command: "publish", ...reply, chats }, null, 2));
+    return chats.some((chat) => !chat.uploaded && chat.reason !== "not approved") ? 1 : 0;
   }
 
   if (opts.command === "chats-approve") {

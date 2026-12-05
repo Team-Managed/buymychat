@@ -82,6 +82,23 @@ export function capToolOutput(turns: Turn[], cap: number = TOOL_OUTPUT_CAP): { t
 
 export const CHATS_FORMAT = "buymychat-chats-v1";
 export const CHATS_LICENCE = "buymychat-chats-v1";
+/** docs/licence/buymychat-chats-v1.md, which ships with every Chats download (a test keeps the two equal). */
+export const CHATS_LICENCE_TEXT = `# BuyMyChat Chats Licence v1
+
+Licence ID: \`buymychat-chats-v1\`
+
+This licence covers every chat sold through BuyMyChat as the Chats product of a listing. A chat is one redacted coding-agent session, with its plan, tool calls and results. Each download includes a copy of this text, and each listing that sells Chats points to it.
+
+1. **What you may do.** You get a non-exclusive, worldwide, permanent licence to use the chats you bought to train, fine-tune and evaluate models and agents, and to study them. Models you train with them are yours.
+2. **What you may not do.** You may not sell, publish, share or give away the chats, in whole or in part, as data.
+3. **Model-provider terms.** The chats contain outputs of AI models, for example Anthropic's Claude through Claude Code. Some model providers restrict using their outputs to train models that compete with them. You are responsible for following those terms in your own use.
+4. **Redaction.** Before upload, each chat was redacted by rules and by a model review, and the seller signed off on the exact file. Redaction can still miss something. If you find personal data or a secret, stop using that part, delete it, and tell us by opening an issue at https://github.com/Team-Managed/buymychat.
+5. **Synthetic chats.** Dummy chats are marked \`"synthetic": true\` and are listed as synthetic.
+6. **Downloading again.** A purchase can be downloaded again. Each download gives the current version of the listing's chats, so it can differ from an earlier download.
+7. **Withdrawn content.** A seller can withdraw a listing or one of its chats. Withdrawn content is gone: later downloads don't include it.
+8. **No warranty.** The chats are provided as they are. Our liability is limited to the price you paid for them.
+`;
+
 /** Shown wherever a seller approves a chat for sale: the web, the CLI and the MCP. */
 export const WHOLE_CHAT_WARNING =
   "This sells the whole chat. If it also covers other work, such as another listing or a client's project, that is sold too.";
@@ -203,6 +220,61 @@ export function buildChatsRecords(
 
 /** Raised when a chat can't become training data; nothing is written. */
 export class ChatsRefused extends Error {}
+
+/**
+ * Reads an uploaded export back into records, for the server: every line a chats-v1 record of this one chat, with
+ * exactly one main record whose id is the chat's. Throws ChatsRefused with the reason otherwise.
+ */
+export function parseChatsJsonl(jsonl: string, chatHash: string): ChatsRecord[] {
+  const records = jsonl
+    .split("\n")
+    .filter((line) => line.trim())
+    .map((line, i) => {
+      let record: Partial<ChatsRecord>;
+      try {
+        record = JSON.parse(line) as Partial<ChatsRecord>;
+      } catch {
+        throw new ChatsRefused(`Line ${i + 1} is not JSON`);
+      }
+      const ok =
+        record && typeof record === "object" && record.format === CHATS_FORMAT && record.licence === CHATS_LICENCE &&
+        typeof record.id === "string" && (record.id === chatHash || record.id.startsWith(`${chatHash}-sidechain-`)) &&
+        typeof record.source === "string" && typeof record.synthetic === "boolean" && typeof record.sidechain === "boolean" &&
+        Array.isArray(record.messages) && record.stats && typeof record.stats === "object" && record.redaction && typeof record.redaction === "object";
+      if (!ok) throw new ChatsRefused(`Line ${i + 1} is not a ${CHATS_FORMAT} record of the chat ${chatHash}`);
+      return record as ChatsRecord;
+    });
+  if (records.filter((record) => record.id === chatHash && !record.sidechain).length !== 1) {
+    throw new ChatsRefused(`The file needs exactly one main record with the id ${chatHash}`);
+  }
+  return records;
+}
+
+function parseArguments(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+/** The leak scanner over records, so the server checks an upload the way the export checked its turns. */
+export function scanChatsRecords(records: ChatsRecord[]): string[] {
+  return scanForLeaks(
+    records.flatMap((record) =>
+      record.messages.map((message, i): Turn => ({
+        id: `${record.id}:${i}`,
+        parentId: null,
+        chatHash: record.id,
+        role: "assistant",
+        timestamp: "",
+        text: typeof message.content === "string" ? message.content : "",
+        // The export scanned each tool input as JSON, so its stringified arguments are read back first.
+        ...("tool_calls" in message && message.tool_calls ? { toolInput: message.tool_calls.map((call) => parseArguments(call.function.arguments)) } : {}),
+      })),
+    ),
+  );
+}
 
 export type ChatsExport = { records: ChatsRecord[]; jsonl: string };
 
