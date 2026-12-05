@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import gsap from "gsap";
 
 const AGENTS = [
   { name: "Claude Code", src: "https://cdn.simpleicons.org/claudecode/D97757" },
@@ -18,18 +17,18 @@ export function AgentLogosMarquee() {
     const interval = window.setInterval(() => {
       const element = pillRef.current;
       if (!element) return;
-      gsap.to(element, {
-        y: -8,
-        opacity: 0,
-        duration: 0.24,
-        ease: "power2.in",
-        onComplete: () => {
-          setIndex((current) => (current + 1) % AGENTS.length);
-          const next = pillRef.current;
-          if (!next) return;
-          gsap.fromTo(next, { y: 10, opacity: 0 }, { y: 0, opacity: 1, duration: 0.3, ease: "power2.out" });
-        },
-      });
+      const out = element.animate(
+        [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-8px)" }],
+        { duration: 240, easing: "ease-in", fill: "forwards" },
+      );
+      out.onfinish = () => {
+        setIndex((current) => (current + 1) % AGENTS.length);
+        element.animate(
+          [{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }],
+          { duration: 300, easing: "ease-out" },
+        );
+        out.cancel(); // the fade-in now covers the pill, so drop the held fade-out
+      };
     }, 2400);
     return () => window.clearInterval(interval);
   }, []);
