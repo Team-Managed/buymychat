@@ -19,10 +19,11 @@ export type LedgerEntry = {
   ts: string;
 };
 
-/** Tinybars as an exact HBAR decimal string. */
+/** Tinybars as an exact HBAR decimal string, negative for a loss. */
 export function hbar(tinybars: bigint | string): string {
   const t = BigInt(tinybars);
-  return `${t / 100_000_000n}.${(t % 100_000_000n).toString().padStart(8, "0")}`;
+  const abs = t < 0n ? -t : t;
+  return `${t < 0n ? "-" : ""}${abs / 100_000_000n}.${(abs % 100_000_000n).toString().padStart(8, "0")}`;
 }
 
 export async function recordEntries(sql: Sql, entries: LedgerEntry[]): Promise<void> {
