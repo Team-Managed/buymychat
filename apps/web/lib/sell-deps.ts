@@ -1,4 +1,4 @@
-import { signPublishChat } from "@buymychat/vault/core";
+import { signPublishChat, SIGNING_DOMAIN } from "@buymychat/vault/core";
 import { privateKeyToAccount } from "viem/accounts";
 import type { BrowserDevice } from "@buymychat/wallet/browser";
 import { publicApiUrl } from "@/lib/public-api";
@@ -10,7 +10,7 @@ export const READY = {
   chatUpload: true,
   /** BMC-80: POST /api/withdraw. */
   withdraw: false,
-  /** BMC-60: projectRecordCalls and membersCalls in @buymychat/wallet/ens-records. */
+  /** BMC-60: projectRecordCalls, membersCalls and clearListingCalls in @buymychat/wallet/ens-records. */
   members: false,
 };
 
@@ -29,4 +29,16 @@ async function post(route: string, body: unknown): Promise<Record<string, unknow
 /** One approved full chat, in its own signed request after the publish (BMC-49 PR 2, Agent context §7.14). */
 export async function uploadChat(device: BrowserDevice, input: { seller: string; listing: string; chatHash: string; sha256: string; jsonl: string }) {
   return post("/api/publish/chat", await signPublishChat(input, privateKeyToAccount(device.privateKey)));
+}
+
+/** Withdraw a listing, or one chat from its Chats when chat is set (BMC-80). */
+export async function withdraw(device: BrowserDevice, input: { seller: string; listing: string; chat?: string }) {
+  const signedAt = Math.floor(Date.now() / 1000);
+  const signature = await privateKeyToAccount(device.privateKey).signTypedData({
+    domain: SIGNING_DOMAIN,
+    types: { Withdraw: [{ name: "seller", type: "string" }, { name: "listing", type: "string" }, { name: "chat", type: "string" }, { name: "signedAt", type: "uint256" }] },
+    primaryType: "Withdraw",
+    message: { seller: input.seller, listing: input.listing, chat: input.chat ?? "", signedAt: BigInt(signedAt) },
+  });
+  return post("/api/withdraw", { seller: input.seller, listing: input.listing, chat: input.chat ?? "", signedAt, signature });
 }

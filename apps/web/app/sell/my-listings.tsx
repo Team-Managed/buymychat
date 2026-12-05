@@ -1,16 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { createPublicClient, http } from "viem";
 import { sepolia } from "viem/chains";
 import { normalize } from "viem/ens";
 import { EmptyState } from "@/components/ui/utility";
 import { Price, SyntheticBadge, TxLink } from "@/components/ui/domain";
 import { PartnerLogo } from "@/components/PartnerLogo";
+import type { BrowserDevice } from "@buymychat/wallet/browser";
 import { readAskPrice } from "@/lib/listing-ens";
 import { publicApiUrl } from "@/lib/public-api";
 import { shortenAddress } from "@/lib/format-address";
+import { getEthereumProvider } from "@/lib/browser-wallet";
+import { parseGithub } from "@/lib/github";
+import { READY, withdraw } from "@/lib/sell-deps";
+import { loadDrafts, type DraftChat, type ListingDraft } from "@/lib/sell-drafts";
+import { checkListingRecords, writeListingEnsRecords, type ListingRecordInput } from "@/lib/sell-ens";
 import styles from "./seller-dashboard.module.css";
 
 type Listing = {
@@ -29,6 +35,9 @@ type ListingRow = Listing & {
   packPrice: number | null;
   chatsPrice: number | null;
   records: "ready" | "missing" | "unavailable";
+  tags: string;
+  github: string;
+  links: Array<{ label: string; url: string }>;
 };
 
 type Sale = {
@@ -101,24 +110,107 @@ async function loadSellerSales(seller: string): Promise<Sale[]> {
   return sales;
 }
 
-async function readListingRecords(listing: Listing): Promise<Pick<ListingRow, "askPrice" | "packPrice" | "chatsPrice" | "records">> {
+function parseLinks(value: string | null): ListingRow["links"] {
+  try {
+    const parsed = JSON.parse(value ?? "[]") as unknown;
+    return Array.isArray(parsed) ? parsed.filter((l): l is { label: string; url: string } => typeof l?.label === "string" && typeof l?.url === "string").slice(0, 5) : [];
+  } catch {
+    return [];
+  }
+}
+
+type RecordFields = Pick<ListingRow, "askPrice" | "packPrice" | "chatsPrice" | "records" | "tags" | "github" | "links">;
+
+async function readListingRecords(listing: Listing): Promise<RecordFields> {
   try {
     const name = normalize(listing.listing);
-    const [ask, pack, chats] = await Promise.all([
+    const text = (key: string) => ensClient.getEnsText({ name, key }).catch(() => null);
+    const [ask, pack, chats, tags, github, links] = await Promise.all([
       readAskPrice(ensClient, name),
-      ensClient.getEnsText({ name, key: "eth.buymychat.pack_price" }),
-      ensClient.getEnsText({ name, key: "eth.buymychat.chats_price" }),
+      text("eth.buymychat.pack_price"),
+      text("eth.buymychat.chats_price"),
+      text("eth.buymychat.tags"),
+      text("com.github"),
+      text("eth.buymychat.links"),
     ]);
     const prices = { askPrice: parsePrice(ask), packPrice: parsePrice(pack), chatsPrice: parsePrice(chats) };
     // A missing price only means that product isn't for sale; a listing with no price at all isn't priced.
     const priced = Object.values(prices).some((price) => price !== null);
-    return { ...prices, records: priced ? "ready" : "missing" };
+    const ref = parseGithub(github);
+    return { ...prices, records: priced ? "ready" : "missing", tags: tags ?? "", github: ref ? `${ref.owner}/${ref.repo}` : "", links: parseLinks(links) };
   } catch {
-    return { askPrice: null, packPrice: null, chatsPrice: null, records: "unavailable" };
+    return { askPrice: null, packPrice: null, chatsPrice: null, records: "unavailable", tags: "", github: "", links: [] };
   }
 }
 
-export default function MyListings({ seller }: { seller: string }) {
+async function walletAccount() {
+  const accounts = await getEthereumProvider().request({ method: "eth_requestAccounts" }) as string[];
+  if (!accounts[0]) throw new Error("MetaMask didn't return an account.");
+  return accounts[0] as `0x${string}`;
+}
+
+const price = (value: number | null) => (value === null ? "" : String(value));
+
+/** Change price (and the repo and links) for a published listing: one MetaMask transaction on Sepolia (BMC-60). */
+function ListingEditor({ listing, seller, onDone }: { listing: ListingRow; seller: string; onDone: (message: string, ok: boolean) => void }) {
+  const [askPrice, setAskPrice] = useState(price(listing.askPrice));
+  const [packPrice, setPackPrice] = useState(price(listing.packPrice));
+  const [chatsPrice, setChatsPrice] = useState(price(listing.chatsPrice));
+  const [github, setGithub] = useState(listing.github);
+  const [linksText, setLinksText] = useState(listing.links.map((l) => `${l.label} = ${l.url}`).join("\n"));
+  const [busy, setBusy] = useState(false);
+
+  const links = linksText.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => {
+    const at = line.indexOf("=");
+    return at < 0 ? { label: line, url: "" } : { label: line.slice(0, at).trim(), url: line.slice(at + 1).trim() };
+  });
+  const ref = parseGithub(github);
+  const input: ListingRecordInput = {
+    owner: seller,
+    label: listing.listing.slice(0, -(seller.length + 1)),
+    title: listing.title ?? listing.listing,
+    project: listing.project && listing.project !== seller ? listing.project : "",
+    askPrice, packPrice, chatsPrice,
+    tags: listing.tags,
+    synthetic: listing.synthetic,
+    github: ref ? `${ref.owner}/${ref.repo}` : "",
+    links,
+  };
+  const problem = github && !ref ? "The GitHub repo should look like owner/repo." : checkListingRecords(input);
+
+  async function save() {
+    setBusy(true);
+    try {
+      await writeListingEnsRecords(await walletAccount(), input);
+      onDone(`${listing.listing}'s records are updated.`, true);
+    } catch (error) {
+      onDone(error instanceof Error ? error.message : "The ENS write failed.", false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className={styles.editor}>
+      <div className={styles.editorPrices}>
+        {([["Ask", askPrice, setAskPrice], ["Pack", packPrice, setPackPrice], ["Chats", chatsPrice, setChatsPrice]] as const).map(([name, value, set]) => (
+          <label key={name}><span>{name} · USD</span><input className={styles.input} inputMode="decimal" value={value} placeholder="not for sale" onChange={(event) => set(event.target.value.trim())} /></label>
+        ))}
+      </div>
+      <label><span><PartnerLogo name="github" size={12} decorative /> GitHub repo</span><input className={styles.input} value={github} placeholder="owner/repo" onChange={(event) => setGithub(event.target.value)} /></label>
+      <label><span>Links · one per line, Label = https://…</span><textarea className={styles.input} rows={3} value={linksText} onChange={(event) => setLinksText(event.target.value)} /></label>
+      <div className={styles.editorActions}>
+        <button type="button" className={styles.buttonPrimary} disabled={busy || Boolean(problem)} onClick={() => void save()}>{busy ? "Waiting for MetaMask…" : "Save to ENS"}</button>
+        <span className={problem ? styles.errorText : styles.muted}>{problem ?? "Rewrites this listing's records in one Sepolia transaction. An empty price means not for sale."}</span>
+      </div>
+    </div>
+  );
+}
+
+export default function MyListings({ seller, device }: { seller: string; device: BrowserDevice }) {
+  const [editing, setEditing] = useState("");
+  const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
+  const [drafts, setDrafts] = useState<{ listings: ListingDraft[]; chats: DraftChat[] }>({ listings: [], chats: [] });
   const [listings, setListings] = useState<ListingRow[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
   const [listingsError, setListingsError] = useState("");
@@ -152,8 +244,23 @@ export default function MyListings({ seller }: { seller: string }) {
   useEffect(() => {
     let active = true;
     void load(() => active);
+    void loadDrafts().then((saved) => { if (active) setDrafts(saved); }).catch(() => undefined);
     return () => { active = false; };
   }, [load, refreshKey]);
+
+  async function withdrawListing(listing: string, chat?: DraftChat) {
+    const what = chat ? `the full chat “${chat.title}” from ${listing}` : listing;
+    if (!window.confirm(`Withdraw ${what}? Nobody can buy it or download it again, including earlier buyers. Sales history stays.`)) return;
+    try {
+      await withdraw(device, { seller, listing, chat: chat?.chatHash });
+      setMessage({ text: `Withdrew ${what}. Its ENS records stay until you clear them.`, ok: true });
+      setRefreshKey((key) => key + 1);
+    } catch (error) {
+      setMessage({ text: errorText(error), ok: false });
+    }
+  }
+
+  const unpublished = drafts.listings.filter((draft) => !listings.some((l) => l.listing === `${draft.label}.${seller}`));
 
   const salesByListing = useMemo(() => {
     const grouped = new Map<string, number>();
@@ -177,10 +284,11 @@ export default function MyListings({ seller }: { seller: string }) {
         ) : listings.length ? (
           <div className={styles.tableWrap}>
             <table className={styles.table}>
-              <thead><tr><th>Listing</th><th>Status</th><th>Ask</th><th>Pack</th><th>Chats</th><th>Sales</th></tr></thead>
+              <thead><tr><th>Listing</th><th>Status</th><th>Ask</th><th>Pack</th><th>Chats</th><th>Sales</th><th aria-label="Actions" /></tr></thead>
               <tbody>
                 {listings.map((listing) => (
-                  <tr key={listing.listing}>
+                  <Fragment key={listing.listing}>
+                  <tr>
                     <td>
                       <Link className={styles.listingTitle} href={`/l/${encodeURIComponent(listing.listing)}`}>{listing.title || listing.listing}</Link>
                       <span className={styles.listingName}><PartnerLogo name="ens" size={12} decorative /> {listing.listing}</span>
@@ -196,15 +304,41 @@ export default function MyListings({ seller }: { seller: string }) {
                     <td>{listing.packPrice === null ? "—" : <Price usd={listing.packPrice} />}</td>
                     <td>{listing.chatsPrice === null ? "—" : <Price usd={listing.chatsPrice} />}</td>
                     <td>{salesError ? "—" : salesByListing.get(listing.listing.toLowerCase()) ?? 0}</td>
+                    <td className={styles.rowActions}>
+                      <button type="button" className={styles.buttonQuiet} onClick={() => setEditing(editing === listing.listing ? "" : listing.listing)}>{editing === listing.listing ? "Close" : "Change price"}</button>
+                      <button type="button" className={styles.buttonQuiet} disabled={!READY.withdraw} title={READY.withdraw ? undefined : "Withdraw lands with BMC-80"} onClick={() => void withdrawListing(listing.listing)}>{READY.withdraw ? "Withdraw" : "Withdraw · soon"}</button>
+                    </td>
                   </tr>
+                  {editing === listing.listing ? (
+                    <tr className={styles.editorRow}><td colSpan={7}>
+                      <ListingEditor listing={listing} seller={seller} onDone={(text, ok) => { setMessage({ text, ok }); if (ok) { setEditing(""); setRefreshKey((key) => key + 1); } }} />
+                      {READY.withdraw ? drafts.chats.filter((chat) => chat.fullChat && `${chat.listing}.${seller}` === listing.listing).map((chat) => (
+                        <p key={chat.chatHash} className={styles.priceNote}>Full chat “{chat.title}” <button type="button" className={styles.buttonQuiet} onClick={() => void withdrawListing(listing.listing, chat)}>Withdraw this chat</button></p>
+                      )) : null}
+                    </td></tr>
+                  ) : null}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
             <p className={styles.priceNote}>Prices are read live from ENS. An empty price means that product isn&apos;t for sale.</p>
+            {listings.some((l) => l.records === "missing") ? <p className={styles.priceNote}>“Published · not priced” means the upload worked but the ENS records are missing. Change price writes them.</p> : null}
           </div>
         ) : (
           <EmptyState title="No published listings yet" description="Import chats into a listing above, review it and publish. It shows up here." />
         )}
+        {message ? <p className={message.ok ? styles.successText : styles.errorText} role={message.ok ? "status" : "alert"}>{message.text}</p> : null}
+        {unpublished.length ? (
+          <ul className={styles.draftList} aria-label="Drafts in this browser">
+            {unpublished.map((draft) => (
+              <li key={draft.label}>
+                <span className={styles.statusUnavailable}>NOT PUBLISHED</span>
+                <b>{draft.title}</b> <span className={styles.listingName}>{draft.label}.{seller}</span>
+                <a href="#sell">Continue in Sell</a>
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </div>
 
       <div className={styles.section}>

@@ -167,3 +167,19 @@
 .readyStrip strong { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; }
 .readyStrip small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 5px; color: var(--muted); font-size: 13px; }
 .readyMark { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 50%; background: var(--mint); color: var(--accent-contrast); font-weight: 700; }
+.rowActions { text-align: right; }
+.rowActions button + button { margin-left: 6px; }
+.editorRow td { background: color-mix(in srgb, var(--mint) 4%, transparent); white-space: normal; }
+.editor { display: grid; gap: 12px; padding: 8px 0; }
+.editor label { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
+.editor label > span { display: flex; align-items: center; gap: 6px; }
+.editor .input { margin: 0; }
+.editor textarea.input { padding: 9px 11px; resize: vertical; }
+.editorPrices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.editorActions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.errorText { margin: 12px 0 0; color: var(--danger); font-size: 13px; }
+.editorActions .errorText, .editorActions .muted { margin: 0; font-size: 12px; }
+.draftList { display: grid; gap: 8px; margin: 18px 0 0; padding: 14px 0 0; border-top: 1px solid var(--seller-border); list-style: none; }
+.draftList li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; }
+.draftList .listingName { margin: 0; }
+.draftList a { margin-left: auto; color: var(--mint); font-size: 13px; text-underline-offset: 3px; }

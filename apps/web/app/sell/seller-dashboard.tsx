@@ -71,7 +71,7 @@ export default function SellerDashboard() {
 
       <section id="my-listings" className={styles.part} aria-labelledby="listings-title">
         <div className={styles.partHead}><p className={styles.eyebrow}>03</p><h2 id="listings-title">My listings</h2></div>
-        {connected ? <MyListings seller={seller} /> : (
+        {connected ? <MyListings seller={seller} device={device} /> : (
           <EmptyState title="Your listings show here" description="After you set up, this lists your listings, their prices and their sales." />
         )}
       </section>
