@@ -71,14 +71,14 @@ const UNLINKED_CHATS = `DELETE FROM chats c WHERE c.seller = $1
  * withdrawn only when the seller had it published, so a name that was never published stays "not published".
  * Withdrawing again changes nothing.
  */
-export async function withdrawListing(sql: Sql, seller: string, listing: string, at = new Date()): Promise<void> {
+export async function withdrawListing(sql: Sql, seller: string, listing: string): Promise<void> {
   await sql.transaction([
     ["DELETE FROM listing_chats WHERE seller = $1 AND listing = $2", [seller, listing]],
     [UNLINKED_CHATS, [seller]],
     [
       `WITH gone AS (DELETE FROM listings WHERE seller = $1 AND listing = $2 RETURNING listing)
-       INSERT INTO withdrawn_listings (listing, seller, withdrawn_at) SELECT listing, $1, $3 FROM gone ON CONFLICT (listing) DO NOTHING`,
-      [seller, listing, at.toISOString()],
+       INSERT INTO withdrawn_listings (listing, seller) SELECT listing, $1 FROM gone ON CONFLICT (listing) DO NOTHING`,
+      [seller, listing],
     ],
   ]);
 }

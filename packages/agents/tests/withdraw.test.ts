@@ -37,9 +37,12 @@ const publish = (sql: Awaited<ReturnType<typeof testSql>>, listing: string, feat
     listing,
     synthetic: false,
     contentHash: "0xabc",
-    nodes: [{ id: featureId, type: "feature", title: `Title of ${featureId}`, body: "PAID BODY", data: {}, createdAt: at }],
-    edges: [],
-    provenance: [],
+    nodes: [
+      { id: featureId, type: "feature", title: `Title of ${featureId}`, body: "PAID BODY", data: {}, createdAt: at },
+      { id: "d1", type: "decision", title: "A decision", body: "LEAKED SECRET", data: {}, createdAt: at },
+    ],
+    edges: [{ src: "d1", dst: featureId, type: "DECIDED_FOR" }],
+    provenance: [{ nodeId: "d1", chatHash: "c1", messageId: "m1", quote: "LEAKED QUOTE" }],
   });
 
 async function setup() {
@@ -83,6 +86,11 @@ test("the seller withdraws a listing: every route says withdrawn, its chats go, 
   assert.deepEqual(await links(), [`${B}:c1`]);
   assert.deepEqual(await chats(), ["c1"]);
   assert.equal((await sql.query("SELECT count(*)::int AS n FROM sales WHERE listing = $1", [A]))[0]!.n, 1, "the sales history stays");
+  // The point of withdrawing a leak: no body, edge or quote of the listing is left anywhere in the store.
+  for (const table of ["nodes", "edges", "provenance"]) {
+    assert.equal((await sql.query(`SELECT count(*)::int AS n FROM ${table} WHERE seller = $1 AND feature_id = 'f-a'`, [SELLER]))[0]!.n, 0, table);
+  }
+  assert.equal((await sql.query("SELECT count(*)::int AS n FROM nodes WHERE feature_id = 'f-b'"))[0]!.n, 2, "B is untouched");
 
   // Withdrawing again does nothing and still answers 200.
   assert.equal((await withdraw(await signWithdraw({ seller: SELLER, listing: A }, WALLET))).status, 200);
