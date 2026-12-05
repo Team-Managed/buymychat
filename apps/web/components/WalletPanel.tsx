@@ -58,6 +58,7 @@ export default function WalletPanel({
   const [label, setLabel] = useState("");
   const [name, setName] = useState("");
   const [amount, setAmount] = useState(String(MIN_FIRST_TOP_UP_HBAR));
+  const [budget, setBudget] = useState("1");
   const [busy, setBusy] = useState("loading");
   const [notice, setNotice] = useState("");
   const [lastTx, setLastTx] = useState("");
@@ -147,6 +148,24 @@ export default function WalletPanel({
     await finishPocket();
   });
 
+  const setBudgetTo = (hbar: number) => run("budget", async () => {
+    if (!device || !walletMatches) throw new Error(`Switch MetaMask to ${shortenAddress(owner)}, the wallet this browser is connected with.`);
+    if (!(hbar >= 0)) throw new Error("Enter a budget in HBAR.");
+    const { budgetCall } = await import("@buymychat/wallet/browser");
+    const hash = await sendHederaTransaction(wallet!, budgetCall(wallet!, device.address, hbar));
+    setLastTx(hash);
+    await waitForHederaReceipt(hash);
+    await load(device);
+    setNotice(hbar > 0 ? `Spending budget set to ${hbar} HBAR.` : "Spending budget revoked.");
+  });
+
+  const topUpFromBudget = () => run("topup", async () => {
+    const { topUpFromBudget: draw } = await import("@buymychat/wallet/browser");
+    setLastTx(await draw(device!, Number(amount)));
+    await load(device);
+    setNotice("Pocket topped up from your spending budget.");
+  });
+
   async function finishPocket() {
     const { initializeBrowserPocket } = await import("@buymychat/wallet/browser");
     let current = device!;
@@ -211,7 +230,7 @@ export default function WalletPanel({
             <button type="button" className={styles.primary} onClick={connectBrowser} disabled={Boolean(busy)}>{busy === "browser" ? "Connecting…" : "Connect this browser"}</button>
             <button type="button" className={styles.link} onClick={() => setName("")} disabled={Boolean(busy)}>Use another name</button>
           </div>
-        ) : !hasRecovery || !enough || !pocket?.pocket ? (
+        ) : (
           <div className={styles.block}>
             {requiredHbar !== null && !enough ? <p className={styles.lowBalance}>This purchase needs {formatHbar(requiredHbar)}. The pocket has {formatHbar(balance)}.</p> : null}
             <p className={styles.intro}>Top up this browser&apos;s pocket from MetaMask. It pays for your Asks, Packs and Chats. Keep it small: its key lives in this browser.</p>
@@ -226,14 +245,33 @@ export default function WalletPanel({
               </label>
               <button type="button" className={styles.primary} onClick={topUp} disabled={Boolean(busy) || Number(amount) < minTopUp}>{busy === "topup" ? "Topping up…" : "Top up"}</button>
             </div>
+            {(pocket?.budgetHbar ?? 0) > 0 && hasRecovery ? (
+              <button type="button" className={styles.secondary} onClick={topUpFromBudget} disabled={Boolean(busy) || !(Number(amount) > 0)}>Top up from your spending budget ({formatHbar(pocket?.budgetHbar ?? 0)} left), no MetaMask</button>
+            ) : null}
             <a className={styles.faucet} href={FAUCET} target="_blank" rel="noreferrer">Get free testnet HBAR ↗</a>
           </div>
-        ) : null}
+        )}
 
         {connected && device ? (
           <div className={styles.summary}>
             <p>Sales are paid to this name: <code>{owner}</code></p>
             <p>This browser <code>{shortenAddress(device.address)}</code> · pocket {pocket?.pocket ? <><code>{pocket.pocket}</code> · <strong>{formatHbar(balance)}</strong></> : "not topped up yet"}</p>
+            {pocket?.pocket && hasRecovery && walletMatches ? (
+              <div className={styles.actions}>
+                <label className={styles.amount}>
+                  <span>Spending budget</span>
+                  <input type="number" min="0" step="0.5" value={budget} onChange={(event) => setBudget(event.target.value)} disabled={Boolean(busy)} />
+                  <b>HBAR</b>
+                </label>
+                <button type="button" className={styles.secondary} onClick={() => setBudgetTo(Number(budget))} disabled={Boolean(busy)}>{busy === "budget" ? "Waiting for MetaMask…" : "Set budget"}</button>
+              </div>
+            ) : null}
+            {pocket?.pocket && hasRecovery ? (
+              <p className={styles.fine}>
+                Budget: {formatHbar(pocket.budgetHbar ?? 0)}. This browser may top up its pocket from your wallet by itself, up to the budget. Each change costs about 1.5 testnet HBAR.
+                {(pocket.budgetHbar ?? 0) > 0 && walletMatches ? <> <button type="button" className={styles.link} onClick={() => setBudgetTo(0)} disabled={Boolean(busy)}>Revoke the budget</button></> : null}
+              </p>
+            ) : null}
             {wallet && !walletMatches ? <p className={styles.warning}>MetaMask is on {shortenAddress(wallet)}. Switch to {shortenAddress(owner)} to top up or disconnect.</p> : null}
           </div>
         ) : null}

@@ -1,8 +1,9 @@
-import { AccountAllowanceApproveTransaction, AccountId, Client, Hbar, HbarUnit, PrivateKey } from "@hiero-ledger/sdk";
+import { AccountAllowanceApproveTransaction, AccountId, Client, Hbar, HbarUnit, PrivateKey, TransferTransaction } from "@hiero-ledger/sdk";
 import type { Address } from "viem";
 import type { BrowserDevice } from "./device-browser.ts";
 import { saveBrowserDevice } from "./device-browser.ts";
 import { accountOf, mirrorGet, TINYBARS_PER_HBAR, type MirrorOptions } from "./mirror.ts";
+import { deviceClient } from "./x402.ts";
 
 const RECOVERY_ALLOWANCE_HBAR = 1_000_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -115,4 +116,26 @@ export async function initializeBrowserPocket(
   // Blocky402 reads the payer's public key from the mirror node before the first x402 payment.
   await sleep(options.settleMs ?? 10_000);
   return { device: saved, pocket, ownerAccount, recoveryTx };
+}
+
+/**
+ * Tops the pocket up from the spending budget the wallet approved (budgetCall), signed by this browser's own key, so
+ * there's no MetaMask popup. The ledger enforces the budget; checking first avoids a failed, fee-charging transaction.
+ */
+export async function topUpFromBudget(device: BrowserDevice, hbar: number, options: MirrorOptions = {}): Promise<string> {
+  const status = await pocketStatusForDevice(device.address, device.approval?.owner, options);
+  if (!status.pocket || !status.ownerAccount) throw new Error("Top up this browser's pocket from MetaMask first.");
+  const budget = status.budgetHbar ?? 0;
+  if (!(hbar > 0) || hbar > budget) throw new Error(`The spending budget has ${budget} HBAR left.`);
+  const client = deviceClient({ ...device, pocket: status.pocket });
+  try {
+    const response = await new TransferTransaction()
+      .addApprovedHbarTransfer(status.ownerAccount, Hbar.from(-hbar, HbarUnit.Hbar))
+      .addHbarTransfer(status.pocket, Hbar.from(hbar, HbarUnit.Hbar))
+      .execute(client);
+    await response.getReceipt(client);
+    return response.transactionId.toString();
+  } finally {
+    client.close();
+  }
 }
