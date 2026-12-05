@@ -22,3 +22,8 @@ export function usdPrice(raw: string | null | undefined): number | null {
   const value = raw?.trim() ?? "";
   return /^\d{1,9}(\.\d{1,8})?$/.test(value) && Number(value) > 0 ? Number(value) : null;
 }
+
+/** A price as the buy panel shows it after "$": at least two decimals ($0.10, not $0.1). */
+export function usdLabel(usd: number | null): string | null {
+  return usd === null ? null : usd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 8 });
+}

@@ -366,7 +366,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
     setFeatureTitle(saved.featureNode.title);
     const settings = saved.publishSettings;
     setListingLabel(settings?.label ?? slugifyEnsLabel(saved.featureNode.title));
-    setProjectName(settings?.project ?? owner ?? device?.name ?? "");
+    setProjectName(settings?.project ?? "");
     setAskPrice(settings?.askPrice ?? "0.05");
     setPackPrice(settings?.packPrice ?? "1.00");
     setListingTags(settings?.tags ?? "");
@@ -548,7 +548,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
         createdAt,
       });
       const chatNode = reviewNode(result.chatNode);
-      const project = projectName.trim() || owner.trim() || activeDevice.name || "";
+      const project = projectName.trim();
       const settings: PublishSettings = {
         label: listingLabel || slugifyEnsLabel(featureTitle),
         project,
@@ -587,10 +587,12 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
   async function publishApprovedFeature() {
     if (!activeDraft) return;
     const normalizedOwner = normalizedEnsName(owner);
-    const normalizedProject = normalizedEnsName(projectName);
+    // A project is optional (BMC-60). Older drafts defaulted to the seller's own name, which is never a project.
+    const named = normalizedEnsName(projectName);
+    const normalizedProject = named === normalizedOwner ? "" : named;
     const label = listingLabel.trim().toLowerCase();
     if (!normalizedOwner) return setNotice({ kind: "error", text: "Enter the ENS name this browser is connected with." });
-    if (!normalizedProject) return setNotice({ kind: "error", text: "Enter a valid ENS name for the project." });
+    if (projectName.trim() && !named) return setNotice({ kind: "error", text: "Enter a valid ENS name for the project, or leave it empty." });
     if (!activeDraft.featureNode.title.trim()) return setNotice({ kind: "error", text: "The listing needs a title." });
     if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) return setNotice({ kind: "error", text: "Choose one listing label using letters, numbers, or internal hyphens." });
     if (!validPrice(askPrice) || !validPrice(packPrice)) return setNotice({ kind: "error", text: "Ask and pack prices must be positive USD values with at most four decimal places." });
@@ -1016,7 +1018,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
                 </label>
                 <label className={styles.field}>
                   <span>Project ENS name</span>
-                  <input value={projectName} onChange={(event) => updatePublishSettings({ project: event.target.value })} placeholder="project.you.buymychat.eth" autoComplete="off" />
+                  <input value={projectName} onChange={(event) => updatePublishSettings({ project: event.target.value })} placeholder="Optional: project.you.buymychat.eth" autoComplete="off" />
                 </label>
                 <label className={styles.field}>
                   <span>Ask price · USD</span>
@@ -1044,7 +1046,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
                 <div><code>eth.buymychat.pack_price</code><span>{packPrice || "—"} USD</span></div>
                 <div><code>eth.buymychat.tags</code><span>{listingTags || "No tags"}</span></div>
                 <div><code>eth.buymychat.synthetic</code><span>{String(activeDraft.synthetic)}</span></div>
-                <div><code>eth.buymychat.project</code><span>{projectName || "Project ENS name required"}</span></div>
+                <div><code>eth.buymychat.project</code><span>{projectName || "No project"}</span></div>
               </div>
               {publishedListing && !publishedListing.recordsReady ? (
                 <div className={styles.publishPending} role="status">
