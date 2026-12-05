@@ -63,6 +63,7 @@ type CliOptions = {
   listing?: string;
   project?: string;
   approveAll: boolean;
+  yes: boolean;
   reject: string[];
 };
 
@@ -94,6 +95,7 @@ function parseCliArgs(argv: string[]): CliOptions {
     files: [],
     consent: [],
     approveAll: false,
+    yes: false,
     reject: [],
   };
 
@@ -116,6 +118,8 @@ function parseCliArgs(argv: string[]): CliOptions {
       opts.listing = argv[++i]!.toLowerCase();
     } else if (arg === "--project" && argv[i + 1]) {
       opts.project = argv[++i]!.toLowerCase();
+    } else if (arg === "--yes" || arg === "-y") {
+      opts.yes = true;
     } else if (arg === "--approve-all") {
       opts.approveAll = true;
     } else if (arg === "--reject" && argv[i + 1]) {
@@ -302,6 +306,22 @@ async function reviewInteractively(db: DatabaseSync, featureId: string): Promise
   console.log(`Next: buymychat publish ${featureId}`);
 }
 
+type PublishedNode = { id: string; type: string; title: string };
+
+/**
+ * The nodes the store holds for this listing that the draft lacks, read from the free preview. Publish replaces the
+ * whole listing, so these would go (BMC-64). A listing that isn't published yet answers 404: nothing to lose.
+ * shortcut: the CLI's own copy; swap it for BMC-63's shared helper in @buymychat/vault/core once that merges.
+ */
+export async function publishWouldRemove(apiUrl: string, listing: string, draftIds: string[], fetchFn: typeof fetch = fetch): Promise<PublishedNode[]> {
+  const response = await fetchFn(`${apiUrl}/api/l/${encodeURIComponent(listing)}/preview`, { signal: AbortSignal.timeout(30_000) });
+  if (response.status === 404) return [];
+  if (!response.ok) throw new Error(`Couldn't check what ${listing} holds now (HTTP ${response.status}), so nothing was published. Try again.`);
+  const { nodes } = (await response.json()) as { nodes?: PublishedNode[] };
+  const draft = new Set(draftIds);
+  return (nodes ?? []).filter((node) => !draft.has(node.id));
+}
+
 // Handled by device-cli.ts, which is loaded only for these, so the rest of the CLI never loads the Hedera SDK.
 const DEVICE_COMMANDS = new Set(["connect", "status", "topup", "disconnect"]);
 
@@ -382,6 +402,20 @@ export async function runCli(givenArgv: string[], runtime: CliRuntimeOptions = {
       });
     } finally {
       db.close();
+    }
+    const removed = await publishWouldRemove(creds.apiUrl, body.listing, body.nodes.map((node) => node.id), runtime.fetchFn);
+    if (removed.length > 0 && !opts.yes) {
+      const list = removed.map((node) => `  ${node.id} ${node.type}: ${visible(node.title)}`).join("\n");
+      const warning = `${body.listing} is published with ${removed.length} node(s) your local draft doesn't have. Publishing replaces the whole listing, so these go:\n${list}`;
+      if (!process.stdin.isTTY) throw new Error(`${warning}\nRun again with --yes to publish anyway.`);
+      console.error(warning);
+      const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
+      const answer = await rl.question("Publish anyway? [y/N] ").catch(() => "");
+      rl.close();
+      if (answer.trim().toLowerCase() !== "y") {
+        console.error("Not published.");
+        return 1;
+      }
     }
     const signed = await signPublish(body, creds.account);
     const reply = await postToApi<Record<string, unknown>>(creds.apiUrl, "/api/publish", signed, runtime.fetchFn);
