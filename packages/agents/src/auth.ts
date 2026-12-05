@@ -5,12 +5,14 @@ import {
   contentHash,
   isListingOf,
   isNormalizedEnsName,
+  publishChatContent,
   publishContent,
   SIGNATURE_MAX_AGE_SECONDS,
   SIGNED_TYPES,
   SIGNING_DOMAIN,
   type SignedModelCall,
   type SignedPublish,
+  type SignedPublishChat,
 } from "@buymychat/vault";
 import { RECORD_KEYS } from "@buymychat/wallet/ens-records";
 
@@ -169,6 +171,37 @@ export async function verifyPublish(request: unknown, options: VerifyOptions): P
   if (!ownProject && !(await options.isMember?.(signed.project, signed.owner))) {
     throw new HttpError(403, `${signed.owner} is not a member of the project ${signed.project}.`);
   }
+  return signed;
+}
+
+/** POST /api/publish/chat's signed body (Agent context 7.14). The chat's own checks run in handlePublishChat. */
+export async function verifyPublishChat(request: unknown, options: VerifyOptions): Promise<SignedPublishChat> {
+  if (!request || typeof request !== "object") throw new HttpError(400, "Expected a JSON object");
+  const r = request as Record<string, unknown>;
+  const { owner: _owner, ...signedFields } = SIGNED_FIELDS;
+  requireFields(r, {
+    ...signedFields,
+    seller: isEnsName,
+    listing: isEnsName,
+    chatHash: (v) => typeof v === "string" && /^[0-9a-f]{16}$/.test(v),
+    sha256: (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v),
+    jsonl: isString,
+  });
+  const signed = r as SignedPublishChat;
+  if (!isListingOf(signed.listing, signed.seller)) {
+    throw new HttpError(400, `The listing ${signed.listing} must be a subname of ${signed.seller}`);
+  }
+  if (contentHash(publishChatContent(signed)) !== signed.contentHash) {
+    throw new HttpError(400, "contentHash does not match the body");
+  }
+  await checkSigner(
+    "PublishChat",
+    { seller: signed.seller, listing: signed.listing, chatHash: signed.chatHash, contentHash: signed.contentHash },
+    signed.signature,
+    signed.seller,
+    signed.signedAt,
+    options,
+  );
   return signed;
 }
 

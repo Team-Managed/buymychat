@@ -7,7 +7,8 @@ import { recoverTypedDataAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { runCli } from "../src/cli.ts";
 import { buildPublishBody, defaultProjectName } from "../src/publish.ts";
-import { SIGNED_TYPES, SIGNING_DOMAIN, type SignedPublish } from "../src/sign.ts";
+import { SIGNED_TYPES, SIGNING_DOMAIN, type SignedPublish, type SignedPublishChat } from "../src/sign.ts";
+import { approveChats } from "../src/chats.ts";
 import type { NodeStatus, NodeType } from "../src/types.ts";
 import { withTestDevice } from "./device-env.ts";
 import { ETH_REGISTRY, type EnsCall } from "@buymychat/wallet/ens-records";
@@ -194,10 +195,69 @@ test("publish checks prices first, says how to retry a failed ENS step, and --re
   }
 });
 
+test("vault publish then uploads each approved chat its nodes quote, one signed request each", async (t) => {
+  const dir = testTempDir("vault-publish-chats-");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "buymychat" }));
+  const db = openGraphDb(path.join(dir, "data", "graph.sqlite"), dir);
+  upsertNode(db, { id: "feat", type: "feature", title: "x402", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
+  upsertNode(db, { id: "dec", type: "decision", title: "HBAR", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
+  upsertEdge(db, { src: "dec", dst: "feat", type: "DECIDED_FOR" });
+  for (const chatHash of ["aaaa0000aaaa0000", "bbbb0000bbbb0000", "cccc0000cccc0000"]) {
+    upsertProvenance(db, { nodeId: "dec", chatHash, messageId: `m-${chatHash}`, quote: "q" });
+  }
+  db.close();
+  // Approved as is, approved then edited, and never approved.
+  const chats = { dir: path.join(dir, "data", "chats"), approvalsPath: path.join(dir, "data", "chat-approvals.json") };
+  fs.mkdirSync(chats.dir, { recursive: true });
+  for (const chatHash of ["aaaa0000aaaa0000", "bbbb0000bbbb0000", "cccc0000cccc0000"]) {
+    fs.writeFileSync(path.join(chats.dir, `${chatHash}.jsonl`), `{"id":"${chatHash}"}\n`);
+  }
+  approveChats("aaaa0000aaaa0000", ["Kunal"], chats);
+  approveChats("bbbb0000bbbb0000", ["Kunal"], chats);
+  fs.appendFileSync(path.join(chats.dir, "bbbb0000bbbb0000.jsonl"), "edited\n");
+
+  const KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"; // Hardhat account 0, test only
+  withTestDevice(t, KEY, { BUYMYCHAT_API_URL: "https://api.test/", SELLER_ENS_NAME: "kunal.buymychat.eth" });
+  const sent: Array<{ url: string; body: SignedPublishChat }> = [];
+  const fetchFn = (async (url: string, init: RequestInit) => {
+    sent.push({ url, body: JSON.parse(String(init.body)) });
+    return new Response(JSON.stringify({ ok: true }));
+  }) as typeof fetch;
+  const logs: string[] = [];
+  const origLog = console.log;
+  console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+  let code: number;
+  try {
+    code = await runCli(["publish", "feat", "--listing", "x402.kunal.buymychat.eth", "--repo", dir], { fetchFn, records: recordsStub().runtime });
+  } finally {
+    console.log = origLog;
+  }
+
+  assert.equal(code, 1, "a changed chat is reported, so the run fails");
+  const uploads = sent.filter((s) => s.url === "https://api.test/api/publish/chat");
+  assert.deepEqual(uploads.map((u) => u.body.chatHash), ["aaaa0000aaaa0000"]);
+  const upload = uploads[0]!.body;
+  assert.equal(upload.jsonl, '{"id":"aaaa0000aaaa0000"}\n');
+  const signer = await recoverTypedDataAddress({
+    domain: SIGNING_DOMAIN,
+    types: SIGNED_TYPES,
+    primaryType: "PublishChat",
+    message: { seller: "kunal.buymychat.eth", listing: "x402.kunal.buymychat.eth", chatHash: upload.chatHash, contentHash: upload.contentHash, signedAt: BigInt(upload.signedAt) },
+    signature: upload.signature,
+  });
+  assert.equal(signer, privateKeyToAccount(KEY).address);
+  const report = JSON.parse(logs.join("\n")) as { chats: Array<{ chatHash: string; uploaded: boolean; reason?: string }> };
+  assert.deepEqual(
+    report.chats.map((c) => [c.chatHash, c.uploaded, c.reason ?? null]),
+    [["aaaa0000aaaa0000", true, null], ["bbbb0000bbbb0000", false, "the file changed after it was approved"], ["cccc0000cccc0000", false, "not approved"]],
+  );
+});
+
 test("a mistyped command stops with an error instead of falling back to a paid ingest", async () => {
   await assert.rejects(runCli(["publish"]), /Usage: vault publish/);
-  await assert.rejects(runCli(["trajectory"]), /Usage: vault trajectory/);
-  await assert.rejects(runCli(["trajectory", "exprot"]), /Usage: vault trajectory/);
+  await assert.rejects(runCli(["chats"]), /Usage: vault chats/);
+  await assert.rejects(runCli(["chats", "exprot"]), /Usage: vault chats/);
   await assert.rejects(runCli(["ingest", "oops"]), /Unknown argument "oops"/);
   await assert.rejects(runCli(["publish", "feat", "extra"]), /Unknown argument "extra"/);
 });
