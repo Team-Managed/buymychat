@@ -28,3 +28,9 @@ export function reply(result: HandlerResult, options: { cache?: boolean } = {}):
 export async function readJson(request: Request): Promise<unknown> {
   return request.json().catch(() => null);
 }
+
+/** The browser's spend cap per session (BUYMYCHAT_MAX_SPEND, $0.50 by default), as in the CLI and the MCP. */
+export function maxSpendUsd(): number {
+  const value = Number(process.env.BUYMYCHAT_MAX_SPEND ?? "0.50");
+  return Number.isFinite(value) && value >= 0 ? value : 0.5;
+}

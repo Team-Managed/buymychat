@@ -6,16 +6,12 @@ import styles from "./listing.module.css";
 import "../home-palette.css";
 import { PixelMarginArt } from "@/components/PixelMarginArt";
 import { loadListings } from "./listings-data";
+import { maxSpendUsd } from "@/lib/api";
 
 export const metadata: Metadata = {
   title: "Listings · BuyMyChat",
   description: "Browse listings and buy an Ask, a Pack or the Chats from their sellers.",
 };
-
-function maxSpendUsdFromEnvironment() {
-  const value = Number(process.env.BUYMYCHAT_MAX_SPEND ?? "0.50");
-  return Number.isFinite(value) && value >= 0 ? value : 0.5;
-}
 
 // ?q= searches node titles, ?seller= (or ?owner=, its other name) and ?project= filter, the same as GET /api/listings.
 export default async function ListingsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -44,7 +40,7 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
 
         <section className={styles.listingLayout} aria-label="Listings">
           <ListingGrid page={page} filters={filters} />
-          <BrokerBox price={page.brokerPrice} maxSpendUsd={maxSpendUsdFromEnvironment()} ledgerTopic={process.env.HCS_LEDGER_TOPIC_ID?.trim() || null} />
+          <BrokerBox price={page.brokerPrice} maxSpendUsd={maxSpendUsd()} ledgerTopic={process.env.HCS_LEDGER_TOPIC_ID?.trim() || null} />
         </section>
       </main>
     </>
