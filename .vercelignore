@@ -1,0 +1,14 @@
+# A CLI deploy uploads the working tree: never send chat data, keys or local graphs.
+data/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.sqlite
+*.sqlite-*
+*.db
+.claude/settings.local.json
+node_modules/
+.next/
+dist/
