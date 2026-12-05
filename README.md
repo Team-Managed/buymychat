@@ -60,7 +60,7 @@ flowchart LR
 | `packages/wallet` | Device keys, pocket accounts and x402 payments for the CLI, the MCP and the browser (`@buymychat/wallet/browser`, BMC-58) |
 | `packages/governed` | ParticleCS demo: a Bloxchain account governs a name's ENS records (scripts only, BMC-55) |
 | `packages/mcp` | MCP server: buyer, setup and seller tools (BMC-23, BMC-65; not built yet) |
-| `apps/web` | Next.js on Vercel: the public API under `/api` (live), plus three pages: landing, listings (with each listing's own page) and sell, where creators upload, review and publish chats; wallet setup is a panel (BMC-22, BMC-39, BMC-43, BMC-63) |
+| `apps/web` | Next.js on Vercel: the public API under `/api` (live), plus three pages: landing, listings (with each listing's own page) and sell, where sellers import, review and publish chats; wallet setup is a panel (BMC-22, BMC-39, BMC-43, BMC-63) |
 | `docs/PLAN.md` | Design, prize strategy and risks |
 
 ## Getting started

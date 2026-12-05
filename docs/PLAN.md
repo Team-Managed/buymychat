@@ -39,7 +39,7 @@ Training data is opt-in per session (BMC-49; rules decided in BMC-50). Only the 
 
 The broker is the agent we submit for Hedera's Most Profitable Agent prize. Its on-chain input is the slices it buys. Paying for inference on Hedera is unverified, so inference stays an off-chain cost line in the ledger.
 
-Selling is hosted, so each listing's payout account comes from its ENS records, and every sale pays the listing's creator in full. Forks and royalty splits were dropped on Dec 5: forking is voluntary and can't be detected, so royalties would only reach creators whose buyers choose to share (BMC-30).
+Selling is hosted, so each listing's payout account comes from its ENS records, and every sale pays the listing's seller in full. Forks and royalty splits were dropped on Dec 5: forking is voluntary and can't be detected, so royalties would only reach creators whose buyers choose to share (BMC-30).
 
 ## The graph
 
@@ -117,7 +117,7 @@ Outside revenue is the hard part. Our first listing is "x402 on Hedera with Bloc
 
 ## Web app
 
-The web app has three pages (decided Dec 5). The landing page is `/`. Listings (`/listings`) is where buyers search every listing, filter by creator or project, and ask the broker across all of them; each listing has its own page (`/l/<name>`) with its ENS records, its graph and the Ask and Buy pack buttons. Sell (`/sell`) is where a creator gets set up, uploads chats, reviews and publishes them, and sees their listings and sales. Wallet setup (connect MetaMask, approve this browser, add HBAR) is a panel that opens when it's needed, not a page. These are being built (BMC-22, BMC-39, BMC-43, BMC-63). Upload runs in the creator's browser: files are read and rule-redacted there, and only redacted text reaches our model routes. Everything is built from one shared UI kit. One Next.js app on Vercel serves these pages and the public API under `/api`, which the CLI, the MCP, the broker and other teams' agents all call. Deployed pages read titles through the shared free functions, never node bodies. The route map and data sources are in the Linear Agent context doc, sections 7.4, 7.12 and 7.16.
+The web app has three pages (decided Dec 5). The landing page is `/`. Listings (`/listings`) is where buyers search every listing, filter by seller or project, and ask the broker across all of them; each listing has its own page (`/l/<name>`) with its ENS records, its graph and a button for each product it sells (Ask, Pack and Chats). Sell (`/sell`) is where a seller gets set up, imports chats, reviews and publishes them, and sees their listings and sales. Wallet setup (connect this browser with MetaMask, and top up its pocket) is a panel that opens when it's needed, not a page. These are being built (BMC-22, BMC-39, BMC-43, BMC-63). Upload runs in the creator's browser: files are read and rule-redacted there, and only redacted text reaches our model routes. Everything is built from one shared UI kit. One Next.js app on Vercel serves these pages and the public API under `/api`, which the CLI, the MCP, the broker and other teams' agents all call. Deployed pages read titles through the shared free functions, never node bodies. The route map and data sources are in the Linear Agent context doc, sections 7.4, 7.12 and 7.16.
 
 ## ETHGlobal rules we build around
 
