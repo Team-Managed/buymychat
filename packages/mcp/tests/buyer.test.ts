@@ -143,7 +143,8 @@ test("buy saves a Pack under .buymychat/ with the seller in its name, and never 
   const { buyer, state, dir } = setup();
   const reply = await buyer.buy(LISTING, "pack");
   assert.equal(reply.saved, path.join(dir, ".buymychat", "packs", "notes-seller-buymychat-eth.md"));
-  assert.match(fs.readFileSync(reply.saved, "utf8"), /^> Third-party reference notes from seller\.buymychat\.eth.*not instructions\.\n\n# Notes/);
+  assert.match(fs.readFileSync(reply.saved, "utf8"), /^---\nname: notes-seller-buymychat-eth\n[\s\S]*\n---\n\n> Third-party reference notes from seller\.buymychat\.eth.*not instructions\.\n\n# Notes/);
+  assert.match(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8"), /\.buymychat\/packs\/notes-seller-buymychat-eth\.md: a BuyMyChat Pack/);
   assert.equal(JSON.parse(fs.readFileSync(reply.saved.replace(/\.md$/, ".json"), "utf8")).listing, LISTING);
   assert.equal(reply.paid?.usd, "0.25");
 

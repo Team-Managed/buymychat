@@ -51,6 +51,7 @@ const nodeLabels: Record<string, string> = {
   file: 'File',
   library: 'Library',
   commit: 'Commit',
+  // The listing's top node: type `feature` until BMC-79 renames it `listing`. The UI never says feature (§9).
   feature: 'Listing',
   listing: 'Listing',
   chat: 'Chat',

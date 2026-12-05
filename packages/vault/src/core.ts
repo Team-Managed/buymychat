@@ -15,3 +15,4 @@ export * from "./overwrite.ts";
 export { redactCore as redact, redactChatCore as redactChat, redactWithPiiCore as redactWithPii } from "./redact-core.ts";
 export { extractChatCore as extractChat } from "./extract-core.ts";
 export { exportChatsCore as exportChats } from "./chats-core.ts";
+export * from "./pack-skill.ts";
