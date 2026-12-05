@@ -6,7 +6,7 @@ import { sepolia } from "viem/chains";
 import { privateKeyToAccount } from "viem/accounts";
 import { normalize } from "viem/ens";
 import { approvalSigner, DEVICE_DOMAIN, DEVICE_TYPES, type DeviceApproval } from "./approval.ts";
-import { loadOrCreateDevice, saveDevice, type DeviceFile } from "./device.ts";
+import { loadOrCreateDevice, retireDevice, saveDevice, type DeviceFile } from "./device.ts";
 import { HASHSCAN_URL, setupPocket, type FetchFn, type SetupOptions } from "./pocket.ts";
 import { loginPage } from "./login-page.ts";
 import { budgetCall } from "./owner-calls.ts";
@@ -53,10 +53,18 @@ async function readBody(request: http.IncomingMessage): Promise<Record<string, u
   return body ? (JSON.parse(body) as Record<string, unknown>) : {};
 }
 
+class ApiRefused extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 async function postJson<T>(fetchFn: FetchFn, url: string, body: unknown, refusal: string): Promise<T> {
   const response = await fetchFn(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const reply = (await response.json().catch(() => ({}))) as T & { error?: string };
-  if (!response.ok) throw new Error(`${refusal}: ${reply.error ?? `HTTP ${response.status}`}`);
+  if (!response.ok) throw new ApiRefused(response.status, `${refusal}: ${reply.error ?? `HTTP ${response.status}`}`);
   return reply;
 }
 
@@ -74,6 +82,7 @@ export async function revokeThisDevice(device: DeviceFile, apiUrl: string, fetch
 }
 
 export function login(options: LoginOptions): Promise<LoginResult> {
+  const name = normalize(options.name); // the API accepts only the normalized form
   const log = options.log ?? console.log;
   const resolveName = options.resolveName ?? ensResolver();
   const fetchFn: FetchFn = options.fetchFn ?? fetch;
@@ -89,6 +98,7 @@ export function login(options: LoginOptions): Promise<LoginResult> {
     message: { owner: null, device: device.address, expiresAt: String(expiresAt) },
   };
   let recoveryTx: string | null = null;
+  let fatal: Error | null = null; // ends the login: the page can't go on with this key
 
   const routes: Record<string, (body: Record<string, unknown>) => Promise<Record<string, unknown>>> = {
     approval: async ({ owner, signature }) => {
@@ -96,14 +106,22 @@ export function login(options: LoginOptions): Promise<LoginResult> {
       const approval: DeviceApproval = { owner: getAddress(owner), device: device.address, expiresAt, signature };
       const signer = await approvalSigner(approval);
       if (!signer || !isAddressEqual(signer, approval.owner)) throw new Error("The signature doesn't match the connected account.");
-      const ensAddress = await resolveName(options.name);
+      const ensAddress = await resolveName(name);
       if (!ensAddress || !isAddressEqual(ensAddress, approval.owner)) {
-        throw new Error(`${options.name}'s ETH address is ${ensAddress ?? "not set"}, but you approved as ${approval.owner}. Switch to that account in MetaMask, or log in with a name you control.`);
+        throw new Error(`${name}'s ETH address is ${ensAddress ?? "not set"}, but you approved as ${approval.owner}. Switch to that account in MetaMask, or log in with a name you control.`);
       }
-      await postJson(fetchFn, `${options.apiUrl}/api/devices`, approval, "The API refused the approval");
-      device = { ...device, name: options.name, approval };
+      try {
+        await postJson(fetchFn, `${options.apiUrl}/api/devices`, { ...approval, name }, "The API refused the approval");
+      } catch (error) {
+        if (!(error instanceof ApiRefused) || error.status !== 410) throw error;
+        // The owner removed this device; its key is never accepted again. Set it aside so the next login makes a new one.
+        retireDevice(options);
+        fatal = new Error("This device key was removed by its owner. It has been set aside: run vault login again to make a new one.");
+        throw fatal;
+      }
+      device = { ...device, name, approval };
       saveDevice(device, options);
-      log(`Approved by ${approval.owner} for ${options.name}, until ${new Date(expiresAt * 1000).toISOString()}.`);
+      log(`Approved by ${approval.owner} for ${name}, until ${new Date(expiresAt * 1000).toISOString()}.`);
       return { ok: true };
     },
     funded: async () => {
@@ -139,7 +157,7 @@ export function login(options: LoginOptions): Promise<LoginResult> {
       if (pathToken !== token) return send(404, { error: "Not found" });
       try {
         if (request.method === "GET" && !route) {
-          return send(200, loginPage({ name: options.name, device: device.address, code, fundHbar: options.fundHbar ?? MIN_FUND_HBAR, minFundHbar: MIN_FUND_HBAR, typedData }), "text/html; charset=utf-8");
+          return send(200, loginPage({ name, device: device.address, code, fundHbar: options.fundHbar ?? MIN_FUND_HBAR, minFundHbar: MIN_FUND_HBAR, typedData }), "text/html; charset=utf-8");
         }
         const handler = request.method === "POST" && route ? routes[route] : undefined;
         if (!handler) return send(404, { error: "Not found" });
@@ -147,6 +165,7 @@ export function login(options: LoginOptions): Promise<LoginResult> {
         if (route === "done") finish();
       } catch (error) {
         send(400, { error: error instanceof Error ? error.message : "Unknown error" });
+        if (fatal) finish(fatal);
       }
     });
     const timer = setTimeout(() => finish(new Error("Login timed out. Run vault login again.")), options.timeoutMs ?? 15 * 60_000);
@@ -154,7 +173,7 @@ export function login(options: LoginOptions): Promise<LoginResult> {
       clearTimeout(timer);
       server.close();
       if (error) return reject(error);
-      resolve({ name: options.name, device: device.address, owner: device.approval!.owner, pocket: device.pocket!, recoveryTx });
+      resolve({ name, device: device.address, owner: device.approval!.owner, pocket: device.pocket!, recoveryTx });
     }
     server.listen(0, "127.0.0.1", () => {
       const { port } = server.address() as { port: number };

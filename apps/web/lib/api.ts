@@ -3,8 +3,10 @@ import { ensAddressCheck, ensMembersCheck, getSql, withDevices, type HandlerResu
 
 // Shared by the route files, which stay thin: all logic lives in packages/agents.
 
-// A request is signed by the name's ENS address, or by a device that address approved (BMC-54).
-export const verify: VerifyOptions = { isController: withDevices(ensAddressCheck(), getSql), isMember: ensMembersCheck() };
+// The ENS address rule, cached per name. A request is signed by the name's ENS address, or by a device that address
+// approved (BMC-54); a device approval is accepted only from the name's ENS address.
+export const ens = ensAddressCheck();
+export const verify: VerifyOptions = { isController: withDevices(ens, getSql), isMember: ensMembersCheck() };
 
 // Free routes are open to the browser and to other teams' agents (Agent context 7.4).
 const CORS = { "Access-Control-Allow-Origin": "*" };

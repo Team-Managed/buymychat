@@ -1,6 +1,6 @@
 import "server-only";
 import { getAddress, isAddress, isAddressEqual, isHex, type Address } from "viem";
-import { SIGNATURE_MAX_AGE_SECONDS } from "@buymychat/vault";
+import { isNormalizedEnsName, SIGNATURE_MAX_AGE_SECONDS } from "@buymychat/vault";
 import { approvalSigner, revocationSigner, type DeviceApproval, type DeviceRevocation } from "@buymychat/wallet/approval";
 import { HttpError, type ControllerCheck } from "./auth.ts";
 import type { Sql } from "./db.ts";
@@ -27,11 +27,17 @@ function parseApproval(request: unknown): DeviceApproval {
 }
 
 /**
- * Stores an owner-signed approval. Registering again with a later expiry extends it; an older one changes nothing.
- * A revoked device can't come back.
+ * Stores an owner-signed approval for one of the owner's ENS names. The name's ETH address must be the approving
+ * owner, so only people who control a name can add rows. A device keeps its first owner: nobody can take it over by
+ * signing a newer approval for its (public) address. Registering again extends it; an older approval changes nothing.
+ * A revoked device can't come back (410), so the CLI knows to make a new key.
  */
-export async function registerDevice(sql: Sql, request: unknown, now = new Date()) {
+export async function registerDevice(sql: Sql, request: unknown, isController: ControllerCheck, now = new Date()) {
   const approval = parseApproval(request);
+  const name = (request as Record<string, unknown>).name;
+  if (typeof name !== "string" || !isNormalizedEnsName(name)) {
+    throw new HttpError(400, "Expected name: the normalized ENS name this device acts for");
+  }
   const nowSeconds = Math.floor(now.getTime() / 1000);
   if (approval.expiresAt <= nowSeconds) throw new HttpError(403, "This approval has expired. Run vault login again.");
   if (approval.expiresAt > nowSeconds + MAX_APPROVAL_SECONDS) throw new HttpError(400, "Approvals can last at most one year.");
@@ -39,19 +45,24 @@ export async function registerDevice(sql: Sql, request: unknown, now = new Date(
   if (!signer || !isAddressEqual(signer, approval.owner)) {
     throw new HttpError(403, "The approval is not signed by the owner it names.");
   }
+  if (!(await isController(name, approval.owner))) {
+    throw new HttpError(403, `${approval.owner} does not control ${name}.`);
+  }
   const device = approval.device.toLowerCase();
+  const owner = approval.owner.toLowerCase();
   await sql.query(
     `INSERT INTO devices (device, owner, expires_at, signature, registered_at) VALUES ($1, $2, to_timestamp($3), $4, $5)
-     ON CONFLICT (device) DO UPDATE SET owner = excluded.owner, expires_at = excluded.expires_at,
-       signature = excluded.signature, registered_at = excluded.registered_at
-     WHERE devices.revoked_at IS NULL AND excluded.expires_at > devices.expires_at`,
-    [device, approval.owner.toLowerCase(), approval.expiresAt, approval.signature, now],
+     ON CONFLICT (device) DO UPDATE SET expires_at = excluded.expires_at, signature = excluded.signature,
+       registered_at = excluded.registered_at
+     WHERE devices.revoked_at IS NULL AND devices.owner = excluded.owner AND excluded.expires_at > devices.expires_at`,
+    [device, owner, approval.expiresAt, approval.signature, now],
   );
   const [row] = await sql.query("SELECT owner, expires_at, revoked_at FROM devices WHERE device = $1", [device]);
   if (row?.revoked_at) {
-    throw new HttpError(403, "This device was removed. Run vault login again to approve a new device key.");
+    throw new HttpError(410, "This device was removed. Run vault login again to approve a new device key.");
   }
-  return { device: approval.device, owner: getAddress(String(row!.owner)), expiresAt: new Date(String(row!.expires_at)).toISOString() };
+  if (row?.owner !== owner) throw new HttpError(409, "This device is already approved by another owner.");
+  return { device: approval.device, owner: approval.owner, name, expiresAt: new Date(String(row.expires_at)).toISOString() };
 }
 
 function parseRevocation(request: unknown): DeviceRevocation {
@@ -110,9 +121,9 @@ export function withDevices(isController: ControllerCheck, sql: () => Sql): Cont
   };
 }
 
-/** POST /api/devices: a device registers the approval its owner signed in MetaMask. */
-export function handleRegisterDevice(request: unknown, deps: { sql: Sql }): Promise<HandlerResult> {
-  return respond("register device", () => registerDevice(deps.sql, request));
+/** POST /api/devices: a device registers the approval its owner signed in MetaMask, for one of the owner's names. */
+export function handleRegisterDevice(request: unknown, deps: { sql: Sql; isController: ControllerCheck }): Promise<HandlerResult> {
+  return respond("register device", () => registerDevice(deps.sql, request, deps.isController));
 }
 
 /** POST /api/devices/revoke: the device, or its owner, removes it. Its next request gets 403. */
