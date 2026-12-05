@@ -3,12 +3,30 @@ import type { Sql } from "./db.ts";
 import { HttpError } from "./auth.ts";
 import { respond, type HandlerResult } from "./publish.ts";
 import { readLedger } from "./ledger.ts";
-import { getPreview, listListings } from "./store.ts";
+import { getPreview, listListings, rankListings } from "./store.ts";
 
 // The free routes (Agent context 7.4, 7.13). They return titles only, never node bodies or quotes.
 
-export function handleListings(sql: Sql, project?: string): Promise<HandlerResult> {
-  return respond("listings", async () => ({ listings: await listListings(sql, project ? { project } : {}) }));
+const MAX_QUERY_CHARS = 200;
+
+/**
+ * GET /api/listings: every listing, narrowed by ?project=, ?owner= (one creator) and ?q=. A search ranks by node
+ * titles only (the broker's rankListings), best match first, so it never reveals what a paid body says.
+ */
+export function handleListings(sql: Sql, filters: { project?: string; owner?: string; q?: string } = {}): Promise<HandlerResult> {
+  return respond("listings", async () => {
+    const q = filters.q?.trim();
+    if (q && q.length > MAX_QUERY_CHARS) throw new HttpError(400, `A search may be at most ${MAX_QUERY_CHARS} characters`);
+    // shortcut: a search sees the 500 best title matches before the owner and project filters; fine below that many listings.
+    const ranked = q ? await rankListings(sql, q, 500) : undefined;
+    const listings = await listListings(sql, {
+      ...(filters.project ? { project: filters.project.toLowerCase() } : {}),
+      ...(filters.owner ? { owner: filters.owner.toLowerCase() } : {}),
+      ...(ranked ? { listings: ranked } : {}),
+    });
+    if (ranked) listings.sort((a, b) => ranked.indexOf(a.listing) - ranked.indexOf(b.listing));
+    return { listings };
+  });
 }
 
 export function handlePreview(sql: Sql, name: string): Promise<HandlerResult> {
