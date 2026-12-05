@@ -1,18 +1,18 @@
 import "server-only";
 import { callOpenAiJson } from "@buymychat/vault";
 import type { DeviceFile } from "@buymychat/wallet/device";
-import { deviceClient } from "@buymychat/wallet/pocket";
+import { accountOf, deviceClient } from "@buymychat/wallet/pocket";
 import { createPayment, HBAR_ASSET, refundPayment, X402_NETWORK } from "@buymychat/wallet/x402";
 import { TopicMessageSubmitTransaction } from "@hiero-ledger/sdk";
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import type { PaymentRequirements, ResourceInfo } from "@x402/core/types";
-import type { Hex } from "viem";
+import { isAddress, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { HttpError } from "./auth.ts";
 import type { Sql } from "./db.ts";
 import { ANSWER_MODEL, ANSWER_SCHEMA, MAX_QUESTION_CHARS } from "./knowledge.ts";
 import { hbar, recordEntries, REFUND_NOTE, submitPending, type LedgerEntry } from "./ledger.ts";
-import { LISTING_KEYS, offerFor, sell, usdToTinybars, type Offer, type Paid, type PaidDeps } from "./paid.ts";
+import { offerFor, sell, usdToTinybars, type Offer, type Paid, type PaidDeps } from "./paid.ts";
 import { respond } from "./publish.ts";
 import { rankListings } from "./store.ts";
 
@@ -22,7 +22,7 @@ import { rankListings } from "./store.ts";
 // /api/l/<name>/ask like any outside agent, so every ask is a real x402 payment on Hedera.
 // Imported as @buymychat/agents/broker, so free routes never load the Hedera SDK.
 
-/** The broker's ENS name. Its eth.buymychat.price is what a buyer pays; its payout record must be the broker's own account. */
+/** The broker's ENS name. Its eth.buymychat.price is what a buyer pays; its ETH address must be the broker's own account. */
 export const BROKER_ENS = "broker.buymychat.eth";
 export const MAX_ASKS = 3;
 /** How many title matches get priced, so listings that can't sell yet don't crowd out ones that can. */
@@ -57,6 +57,22 @@ export function brokerPayer(env: NodeJS.ProcessEnv = process.env): DeviceFile | 
   if (!pocket || !key) return null;
   const privateKey = (key.startsWith("0x") ? key : `0x${key}`) as Hex;
   return { privateKey, address: privateKeyToAccount(privateKey).address, createdAt: "", pocket };
+}
+
+// An EVM address's Hedera account never changes, so a match is kept for the instance's life.
+const accountsByAddress = new Map<string, string>();
+
+/** Does payTo land in this Hedera account? An EVM payTo is the account's alias, looked up on the mirror node. */
+async function landsIn(payTo: string, account: string, fetchFn?: typeof fetch): Promise<boolean> {
+  if (payTo === account) return true;
+  if (!isAddress(payTo)) return false;
+  const key = payTo.toLowerCase();
+  if (!accountsByAddress.has(key)) {
+    const found = await accountOf(key, fetchFn ? { fetchFn } : {}).catch(() => null);
+    if (!found) return false;
+    accountsByAddress.set(key, found.id);
+  }
+  return accountsByAddress.get(key) === account;
 }
 
 /**
@@ -198,8 +214,11 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
     const listings = await rankListings(deps.sql, question, MAX_CANDIDATES);
     if (listings.length === 0) throw new HttpError(404, "No published listing matches this question. Try other words.");
     const offer = await offerFor(BROKER_ENS, "ask", deps);
-    // It earns into the account it spends from, so both sides show on one HashScan page.
-    if (offer.payTo !== deps.payer.pocket) throw new HttpError(503, `${BROKER_ENS}'s ${LISTING_KEYS.payTo} record isn't the broker's own account`);
+    // It earns into the account it spends from, so both sides show on one HashScan page: its name's ETH address must
+    // be that account's (BMC-60), like every seller's name.
+    if (!(await landsIn(offer.payTo, deps.payer.pocket, deps.fetchFn))) {
+      throw new HttpError(503, `${BROKER_ENS}'s ETH address isn't the broker's own account ${deps.payer.pocket}`);
+    }
     return { offer, question, listings, maxAsks };
   });
   if (quoted.status !== 200) return Response.json(quoted.body, { status: quoted.status });
