@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
-import { DEFAULT_GRAPH_DB_REL, openGraphDb } from "./db.ts";
+import { DEFAULT_GRAPH_DB_REL, getNodeById, openGraphDb } from "./db.ts";
 import {
   discoverClaudeCodeSessions,
   discoverProjectSessions,
@@ -353,6 +353,10 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
   if (opts.command === "ingest") {
     const db = openGraphDb(opts.dbPath, opts.repoRoot);
     try {
+      // Checked before the loop: redaction already calls the model, and a mistyped ID must cost nothing.
+      if (opts.featureId && !opts.featureTitle?.trim() && !getNodeById(db, opts.featureId)) {
+        throw new Error(`Feature node not found: ${opts.featureId}. Add --feature-title "<title>" to create it.`);
+      }
       const sessionSummaries: Array<Record<string, unknown>> = [];
       let totalNodes = 0;
       let totalEdges = 0;

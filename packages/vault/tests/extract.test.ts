@@ -377,7 +377,9 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
     },
   ]);
 
+  let modelRequests = 0;
   const server = http.createServer((req, res) => {
+    modelRequests++;
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
     req.on("end", () => {
@@ -479,4 +481,12 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
   } finally {
     db.close();
   }
+
+  // A mistyped feature ID fails before redaction or extraction, so it costs no model call.
+  const before = modelRequests;
+  await assert.rejects(
+    runCli(["ingest", "--source", "local-agent", "--repo", repoRoot, "--file", transcriptPath, "--feature-id", "typo", "--api-url", `http://127.0.0.1:${addr.port}/v1/chat/completions`]),
+    /Feature node not found: typo/,
+  );
+  assert.equal(modelRequests, before);
 });
