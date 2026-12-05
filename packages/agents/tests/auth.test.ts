@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { privateKeyToAccount } from "viem/accounts";
 import { isAddressEqual } from "viem";
 import { signModelCall, signPublish, type PublishBody } from "@buymychat/vault";
-import { HttpError, verifyModelCall, verifyPublish, type ControllerCheck } from "../src/auth.ts";
+import { ensAddressCheck, ensMembersCheck, HttpError, verifyModelCall, verifyPublish, type ControllerCheck, type EnsReader } from "../src/auth.ts";
 
 // Throwaway test keys (Hardhat accounts 0 and 1). Never fund them.
 const CREATOR = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
@@ -66,4 +66,19 @@ test("verifyModelCall needs a creator signature over the exact input", async () 
   await assert.rejects(verifyModelCall({ ...call, task: "extract" }, { isController, now }), status(403));
   const stranger = await signModelCall("kunal.buymychat.eth", "redact", { batch: [] }, STRANGER, now);
   await assert.rejects(verifyModelCall(stranger, { isController, now }), status(403));
+});
+
+test("the ENS checks: the address record must match the signer, and members are read from a messy comma list", async () => {
+  const fake = (address: string | null, members: string | null) =>
+    ({ getEnsAddress: async () => address, getEnsText: async () => members }) as unknown as EnsReader;
+  const creator = privateKeyToAccount(CREATOR).address;
+  assert.equal(await ensAddressCheck(fake(creator.toLowerCase(), null))("kunal.buymychat.eth", creator), true);
+  assert.equal(await ensAddressCheck(fake(creator, null))("kunal.buymychat.eth", privateKeyToAccount(STRANGER).address), false);
+  assert.equal(await ensAddressCheck(fake(null, null))("kunal.buymychat.eth", creator), false);
+
+  const members = ensMembersCheck(fake(null, " Kunal.buymychat.eth , tyra.buymychat.eth,"));
+  assert.equal(await members("buymychat.tyra.buymychat.eth", "kunal.buymychat.eth"), true);
+  assert.equal(await members("buymychat.tyra.buymychat.eth", "alice.eth"), false);
+  assert.equal(await ensMembersCheck(fake(null, null))("buymychat.tyra.buymychat.eth", "kunal.buymychat.eth"), false);
+  assert.equal(await ensMembersCheck(fake(null, ""))("buymychat.tyra.buymychat.eth", ""), false);
 });

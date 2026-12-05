@@ -50,7 +50,7 @@ export function ensAddressCheck(client: EnsReader = sepoliaClient()): Controller
 export function ensMembersCheck(client: EnsReader = sepoliaClient()): MembershipCheck {
   return async (project, owner) => {
     const members = await client.getEnsText({ name: normalize(project), key: PROJECT_MEMBERS_KEY });
-    return (members ?? "").split(",").some((name) => name.trim().toLowerCase() === owner);
+    return (members ?? "").split(",").some((name) => name.trim() !== "" && name.trim().toLowerCase() === owner);
   };
 }
 
