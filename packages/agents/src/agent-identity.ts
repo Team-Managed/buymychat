@@ -5,16 +5,22 @@ import { hederaTestnet } from "viem/chains";
 import { BROKER_ENS, brokerPayer } from "./broker.ts";
 import {
   createEnsPublicClient,
+  dnsEncodeEnsName,
+  encodeErc7930EvmAddress,
+  formatEnsip25Key,
   hostedAppUrl,
   normalizeEnsName,
+  parseEnsOwnerPrivateKey,
   readAddressRecord,
+  readResolverAddress,
   readTextRecord,
+  setRecord,
   splitParentAndLabel,
 } from "./ens.ts";
 
 // On-chain agent identity (BMC-29). Registers the broker and each listing in the ERC-8004 IdentityRegistry on Hedera
-// testnet and gives each listing's entry to its seller (the address the seller's name resolves to).
-// Dry run by default: it simulates every call and prints it.
+// testnet, gives each listing's entry to its seller (the address the seller's name resolves to), and links each ENS
+// name to its entry with an ENSIP-25 text record. Dry run by default: it simulates every call and prints it.
 //   pnpm --filter @buymychat/agents agent:identity [--send] <ens name>[=<agentId>]...
 // A name given as <name>=<agentId> reuses that entry, so a run that stopped halfway can be finished.
 
@@ -26,6 +32,12 @@ const REGISTRY_ABI = parseAbi([
   "function ownerOf(uint256 tokenId) view returns (address)",
   "event Registered(uint256 indexed agentId, string agentURI, address indexed owner)",
 ]);
+const SET_TEXT_ABI = parseAbi(["function setText(bytes name, string key, string value)"]);
+
+/** The ENSIP-25 key linking an ENS name to its entry: agent-registration[<ERC-7930 registry on Hedera testnet>][<id>]. */
+export function ensip25Key(agentId: bigint): string {
+  return formatEnsip25Key(encodeErc7930EvmAddress(hederaTestnet.id, IDENTITY_REGISTRY), agentId.toString());
+}
 
 /** The EIP-8004 registration file as a data: URI, so it lives on-chain and needs no hosting. */
 export function agentUri(name: string, description: string | null, host: string): string {
@@ -60,6 +72,7 @@ async function main(argv: string[]): Promise<void> {
   const hedera = createPublicClient({ chain: hederaTestnet, transport: http() });
   const hederaWallet = createWalletClient({ account: broker, chain: hederaTestnet, transport: http() });
   const ens = createEnsPublicClient();
+  const ensAdmin = privateKeyToAccount(parseEnsOwnerPrivateKey());
   const host = hostedAppUrl();
   const registry = { address: IDENTITY_REGISTRY, abi: REGISTRY_ABI } as const;
   const hashscan = (hash: string) => `https://hashscan.io/testnet/transaction/${hash}`;
@@ -106,6 +119,21 @@ async function main(argv: string[]): Promise<void> {
       }
     }
 
+    const key = ensip25Key(agentId);
+    if ((await readTextRecord(name, key, { client: ens, cache: false })) === "1") {
+      console.log(`  3. ENSIP-25 record already set: ${key}`);
+      continue;
+    }
+    const resolver = await readResolverAddress(name, { client: ens });
+    if (!resolver) throw new Error(`${name} has no resolver.`);
+    console.log(`  3. Sepolia setText(${name}, "${key}", "1") on resolver ${resolver} from ${ensAdmin.address}`);
+    if (send) {
+      const { txHash } = await setRecord(name, key, "1");
+      console.log(`     https://sepolia.etherscan.io/tx/${txHash}`);
+    } else {
+      await ens.simulateContract({ address: resolver, abi: SET_TEXT_ABI, functionName: "setText", args: [dnsEncodeEnsName(name), key, "1"], account: ensAdmin });
+      console.log("     simulated OK");
+    }
   }
 }
 

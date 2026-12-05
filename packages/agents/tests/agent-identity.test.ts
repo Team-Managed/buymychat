@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { agentUri } from "../src/agent-identity.ts";
+import { agentUri, ensip25Key } from "../src/agent-identity.ts";
+
+test("ensip25Key encodes the Hedera testnet registry as an ERC-7930 address", () => {
+  // 0x0001 version, 0x0000 EVM, 0x02 + 0x0128 (chain 296), 0x14 + the 20-byte registry.
+  assert.equal(ensip25Key(7n), "agent-registration[0x00010000020128148004a818bfb912233c491871b3d84c89a494bd9e][7]");
+});
 
 test("agentUri points the broker and a listing at their own routes", () => {
   const read = (uri: string) => JSON.parse(Buffer.from(uri.replace("data:application/json;base64,", ""), "base64").toString());
