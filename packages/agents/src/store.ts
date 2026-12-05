@@ -206,10 +206,12 @@ export type ChatsDatasheet = {
   redactions: number;
   licence: string;
   sources: Record<string, number>;
+  /** True when any of the chats is synthetic, so buyers see it before they pay (AGENTS.md rule 1). */
+  synthetic: boolean;
 };
 
 /** One stored chat's numbers. `bytes` is its records as the paid reply carries them, for the 4 MB cap. */
-export type ChatStats = Omit<ChatsDatasheet, "count" | "licence" | "sources"> & { source: string; bytes: number };
+export type ChatStats = Omit<ChatsDatasheet, "count" | "licence" | "sources" | "synthetic"> & { source: string; bytes: number };
 
 // A listing's Chats: the chats linked to it that its current nodes still quote (rule 6), so a republish that drops
 // a chat's nodes stops selling that chat too.
@@ -266,9 +268,19 @@ export async function storeChat(
 
 /** Free: the listing's Chats datasheet, or null when it has no chat on sale. */
 export async function getChatsDatasheet(sql: Sql, listing: string): Promise<ChatsDatasheet | null> {
-  const rows = await sql.query(`SELECT c.stats ${ON_SALE_CHATS}`, [listing]);
+  const rows = await sql.query(`SELECT c.stats, c.synthetic ${ON_SALE_CHATS}`, [listing]);
   if (rows.length === 0) return null;
-  const sheet: ChatsDatasheet = { count: rows.length, turns: 0, toolCalls: 0, inputTokens: 0, outputTokens: 0, redactions: 0, licence: CHATS_LICENCE, sources: {} };
+  const sheet: ChatsDatasheet = {
+    count: rows.length,
+    turns: 0,
+    toolCalls: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    redactions: 0,
+    licence: CHATS_LICENCE,
+    sources: {},
+    synthetic: rows.some((row) => row.synthetic === true),
+  };
   for (const row of rows) {
     const stats = asJson<ChatStats>(row.stats);
     for (const key of ["turns", "toolCalls", "inputTokens", "outputTokens", "redactions"] as const) sheet[key] += stats[key];

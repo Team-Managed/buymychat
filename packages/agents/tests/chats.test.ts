@@ -54,12 +54,17 @@ test("POST /api/publish/chat stores an approved chat once per seller and links i
   assert.equal((await handlePublishChat(await upload(v2), deps)).status, 200);
   assert.equal((await sql.query("SELECT count(*)::int AS n FROM chats"))[0]!.n, 1);
   assert.deepEqual((await getChatsRecords(sql, LISTING)).map((r) => r.messages[0]!.content), ["Why HBAR, again?"]);
-  const datasheet = { count: 1, turns: 2, toolCalls: 0, inputTokens: 5, outputTokens: 3, redactions: 1, licence: "buymychat-chats-v1", sources: { "claude-code": 1 } };
+  const datasheet = { count: 1, turns: 2, toolCalls: 0, inputTokens: 5, outputTokens: 3, redactions: 1, licence: "buymychat-chats-v1", sources: { "claude-code": 1 }, synthetic: false };
   assert.deepEqual(await getChatsDatasheet(sql, LISTING), datasheet);
   // The free preview carries the datasheet, never a record.
   const preview = await handlePreview(sql, LISTING);
   assert.deepEqual(preview.body.chats, datasheet);
   assert.equal(JSON.stringify(preview.body).includes("Why HBAR"), false);
+
+  // A synthetic chat shows as synthetic before anyone pays, even in a listing that isn't (AGENTS.md rule 1).
+  const dummy = `${JSON.stringify({ ...chatRecord(CHAT), synthetic: true })}\n`;
+  assert.equal((await handlePublishChat(await upload(dummy), deps)).status, 200);
+  assert.equal((await getChatsDatasheet(sql, LISTING))?.synthetic, true);
 
   // Rule 6, at read time too: once no node quotes the chat, it isn't sold with the listing.
   await replaceListing(sql, listingRows([]));
