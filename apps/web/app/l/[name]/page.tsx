@@ -1,53 +1,12 @@
 import { notFound } from "next/navigation";
-import { createPublicClient, http } from "viem";
-import { sepolia } from "viem/chains";
-import { normalize } from "viem/ens";
 import BrowserPurchaseActions from "@/components/BrowserPurchaseActions";
 import { SyntheticBadge } from "@/components/ui/domain";
 import RecentListingSales from "./recent-sales";
 import styles from "./listing-purchase.module.css";
-import { publicApiUrl } from "@/lib/public-api";
+import { loadListing } from "./listing-data";
 
-type Preview = {
-  feature: { listing: string; owner: string; project: string; title: string | null; synthetic: boolean; nodeCount: number };
-  nodes: Array<{ id: string; type: string; title: string }>;
-  edges: Array<{ src: string; dst: string; type: string }>;
-};
-
-type ListingEnsRecords = {
-  description: string | null;
-  askPrice: string | null;
-  packPrice: string | null;
-  tags: string[];
-  synthetic: boolean;
-  project: string | null;
-};
-
-const ensClient = createPublicClient({ chain: sepolia, transport: http(process.env.SEPOLIA_RPC_URL || undefined) });
-
-async function readEnsRecords(nameInput: string): Promise<ListingEnsRecords> {
-  try {
-    const name = normalize(nameInput);
-    const [description, askPrice, packPrice, tags, synthetic, project] = await Promise.all([
-      ensClient.getEnsText({ name, key: "description" }),
-      ensClient.getEnsText({ name, key: "eth.buymychat.price" }),
-      ensClient.getEnsText({ name, key: "eth.buymychat.pack_price" }),
-      ensClient.getEnsText({ name, key: "eth.buymychat.tags" }),
-      ensClient.getEnsText({ name, key: "eth.buymychat.synthetic" }),
-      ensClient.getEnsText({ name, key: "eth.buymychat.project" }),
-    ]);
-    return {
-      description: description?.trim() || null,
-      askPrice: askPrice?.trim() || null,
-      packPrice: packPrice?.trim() || null,
-      tags: (tags ?? "").split(",").map((tag) => tag.trim()).filter(Boolean),
-      synthetic: synthetic?.trim().toLowerCase() === "true",
-      project: project?.trim() || null,
-    };
-  } catch {
-    return { description: null, askPrice: null, packPrice: null, tags: [], synthetic: false, project: null };
-  }
-}
+// A newly published listing shows up within 30 seconds (Agent context 7.4).
+export const revalidate = 30;
 
 function maxSpendUsdFromEnvironment() {
   const value = Number(process.env.BUYMYCHAT_MAX_SPEND ?? "0.50");
@@ -55,17 +14,11 @@ function maxSpendUsdFromEnvironment() {
 }
 
 export default async function ListingPurchasePage({ params }: { params: Promise<{ name: string }> }) {
-  const { name } = await params;
-  const [response, records] = await Promise.all([
-    fetch(publicApiUrl(`/api/l/${encodeURIComponent(name)}/preview`), { next: { revalidate: 30 } }),
-    readEnsRecords(name),
-  ]);
-  if (response.status === 404) notFound();
-  if (!response.ok) throw new Error("The listing preview is unavailable.");
-  const preview = await response.json() as Preview;
-  const title = preview.feature.title ?? records.description ?? preview.feature.listing;
-  const project = records.project ?? preview.feature.project;
-  const synthetic = records.synthetic || preview.feature.synthetic;
+  const listing = await loadListing((await params).name);
+  if (listing.state !== "published") notFound();
+  const preview = { feature: { listing: listing.name, owner: listing.seller, nodeCount: listing.nodeCount }, ...listing.graph };
+  const records = { description: listing.description, askPrice: listing.prices.ask, packPrice: listing.prices.pack, tags: listing.tags };
+  const { title, project, synthetic } = listing;
   const sampleNodes = preview.nodes.slice(0, 5);
   const sampleRelations = preview.edges.slice(0, 5);
   const nodeTitles = new Map(preview.nodes.map((node) => [node.id, node.title]));
