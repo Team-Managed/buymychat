@@ -51,6 +51,7 @@ type CliOptions = {
   dbPath: string;
   projectId?: string;
   featureId?: string;
+  featureTitle?: string;
   conversationIds: string[];
   files: string[];
   outPath?: string;
@@ -123,6 +124,8 @@ function parseCliArgs(argv: string[]): CliOptions {
       opts.projectId = argv[++i]!;
     } else if (arg === "--feature-id" && argv[i + 1]) {
       opts.featureId = argv[++i]!;
+    } else if (arg === "--feature-title" && argv[i + 1]) {
+      opts.featureTitle = argv[++i]!;
     } else if (arg === "--conversation" && argv[i + 1]) {
       opts.conversationIds.push(argv[++i]!);
     } else if (arg === "--file" && argv[i + 1]) {
@@ -139,7 +142,7 @@ function parseCliArgs(argv: string[]): CliOptions {
     } else if (arg === "--help" || arg === "-h") {
       console.log(
         [
-          "Usage: vault <ingest|ingest-parse> [--source claude-code|local-agent] [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--feature-id <id>] [--conversation <id>] [--file <path>] [--limit <n>] [--out <data/out.json>]",
+          "Usage: vault <ingest|ingest-parse> [--source claude-code|local-agent] [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--feature-id <id> [--feature-title <title>]] [--conversation <id>] [--file <path>] [--limit <n>] [--out <data/out.json>]",
           "       vault trajectory export [--conversation <id>] [--file <path>] [--limit <n>]",
           '       vault trajectory approve <sessionHash> --consent "Name One,Name Two"',
           "       vault publish <featureId> --listing <name.your-ens.eth> [--project <project.your-ens.eth>] [--db <data/graph.sqlite>]",
@@ -254,6 +257,9 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
     return runDeviceCli(argv, runtime);
   }
   const opts = parseCliArgs(argv);
+  if (opts.featureTitle && !opts.featureId) {
+    throw new Error('--feature-title names a new feature, so it needs an ID too: --feature-id <id> --feature-title "<title>"');
+  }
   loadRepoEnv(opts.repoRoot);
   const trajectoryFiles = {
     dir: path.join(opts.repoRoot, DEFAULT_TRAJECTORY_DIR),
@@ -368,6 +374,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
           prepared.redacted,
           {
             ...(opts.featureId ? { featureId: opts.featureId } : {}),
+            ...(opts.featureTitle ? { featureTitle: opts.featureTitle } : {}),
             ...(opts.apiUrl ? { apiUrl: opts.apiUrl } : {}),
             ...(runtime.fetchFn ? { fetchFn: runtime.fetchFn } : {}),
           },
