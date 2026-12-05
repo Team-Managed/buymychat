@@ -1,18 +1,17 @@
-import { getAddress, type Address, type Hex } from "viem";
+import { getAddress, isAddressEqual, isHex, type Address, type Hex } from "viem";
 import { normalize } from "viem/ens";
+import type { TypedDataSigner } from "@buymychat/vault/core";
 import {
   DEVICE_DOMAIN,
   DEVICE_TYPES,
-  clearBrowserDevice,
   loadOrCreateBrowserDevice,
   saveBrowserDevice,
   type BrowserDevice,
-  type DeviceApproval,
 } from "@buymychat/wallet/browser";
 
 export type WalletTransaction = { to: Address; data?: Hex; value?: Hex };
 
-type EthereumProvider = {
+export type EthereumProvider = {
   request(args: { method: string; params?: unknown[] }): Promise<unknown>;
   on?(event: "accountsChanged" | "chainChanged", listener: (...args: unknown[]) => void): void;
   removeListener?(event: "accountsChanged" | "chainChanged", listener: (...args: unknown[]) => void): void;
@@ -23,17 +22,32 @@ declare global {
     ethereum?: EthereumProvider;
   }
 }
-
-export class BrowserDeviceRotationError extends Error {
-  constructor(message: string, readonly device: BrowserDevice) {
-    super(message);
-    this.name = "BrowserDeviceRotationError";
-  }
-}
-
 export function getEthereumProvider(): EthereumProvider {
   if (!window.ethereum) throw new Error("Install MetaMask to connect a wallet.");
   return window.ethereum;
+}
+
+export async function switchMetaMaskToSepolia(): Promise<EthereumProvider> {
+  const ethereum = getEthereumProvider();
+  try {
+    await ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xaa36a7" }] });
+  } catch (error) {
+    const code = (error as { code?: number }).code;
+    const message = error instanceof Error ? error.message : String(error);
+    if (code !== 4902 && !/unrecognized chain id/i.test(message)) throw error;
+    await ethereum.request({
+      method: "wallet_addEthereumChain",
+      params: [{
+        chainId: "0xaa36a7",
+        chainName: "Sepolia",
+        nativeCurrency: { name: "Sepolia Ether", symbol: "ETH", decimals: 18 },
+        rpcUrls: ["https://ethereum-sepolia-rpc.publicnode.com"],
+        blockExplorerUrls: ["https://sepolia.etherscan.io"],
+      }],
+    });
+    await ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xaa36a7" }] });
+  }
+  return ethereum;
 }
 
 export async function connectMetaMask(): Promise<Address> {
@@ -98,85 +112,65 @@ export async function waitForHederaReceipt(hash: string): Promise<void> {
   throw new Error("No transaction receipt after two minutes. Check MetaMask's activity tab.");
 }
 
-function typedData(primaryType: "AuthorizeDevice" | "RevokeDevice", message: Record<string, string>) {
+function typedData(message: Record<string, string>) {
   return {
     domain: DEVICE_DOMAIN,
     types: {
       EIP712Domain: [{ name: "name", type: "string" }, { name: "version", type: "string" }],
-      [primaryType]: DEVICE_TYPES[primaryType],
+      AuthorizeDevice: DEVICE_TYPES.AuthorizeDevice,
     },
-    primaryType,
+    primaryType: "AuthorizeDevice",
     message,
   };
 }
 
-export async function authorizeBrowserDevice(owner: Address, nameInput: string): Promise<BrowserDevice> {
+function serializeTypedData(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) => typeof item === "bigint" ? item.toString() : item);
+}
+
+/** Stores a local browser approval without registering the buyer or seller device with an API route. */
+export async function approveBrowserDeviceLocally(owner: Address, nameInput: string): Promise<BrowserDevice> {
   const name = normalize(nameInput.trim());
   if (!name) throw new Error("Enter the ENS name this browser device will act for.");
   const device = await loadOrCreateBrowserDevice();
+  const existingOwner = device.approval?.owner ?? device.pocketOwner;
+  if (existingOwner && !isAddressEqual(existingOwner, owner)) {
+    throw new Error("This browser pocket belongs to another MetaMask account.");
+  }
   const expiresAt = Math.floor(Date.now() / 1000) + 365 * 24 * 60 * 60;
-  const data = typedData("AuthorizeDevice", {
-    owner,
-    device: device.address,
-    expiresAt: String(expiresAt),
-  });
   const signature = await getEthereumProvider().request({
     method: "eth_signTypedData_v4",
-    params: [owner, JSON.stringify(data)],
-  }) as Hex;
-  const approval: DeviceApproval = { owner, device: device.address, expiresAt, signature };
-  const response = await fetch("/api/devices", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...approval, name }),
+    params: [owner, serializeTypedData(typedData({ owner, device: device.address, expiresAt: String(expiresAt) }))],
   });
-  const body = await response.json().catch(() => ({})) as { error?: unknown };
-  if (response.status === 409 || response.status === 410) {
-    await clearBrowserDevice();
-    const freshDevice = await loadOrCreateBrowserDevice();
-    throw new BrowserDeviceRotationError(
-      response.status === 410
-        ? "This browser key was removed. A new key was created; approve it to continue."
-        : "This browser key is already linked to another owner. A new key was created; approve it to continue.",
-      freshDevice,
-    );
-  }
-  if (!response.ok) {
-    if (response.status === 403) throw new Error("That MetaMask account does not control this ENS name.");
-    throw new Error(typeof body.error === "string" ? body.error : `Device approval failed (HTTP ${response.status}).`);
-  }
-
-  const saved: BrowserDevice = { ...device, name, approval };
+  if (!isHex(signature)) throw new Error("MetaMask did not return a valid browser approval signature.");
+  const saved: BrowserDevice = {
+    ...device,
+    name,
+    pocketOwner: device.pocketOwner ?? owner,
+    approval: { owner, device: device.address, expiresAt, signature },
+  };
   await saveBrowserDevice(saved);
   return saved;
 }
 
-/** Re-checks a saved approval with the API before the browser relies on it for wallet actions. */
-export async function confirmBrowserDeviceRegistration(device: BrowserDevice): Promise<void> {
-  if (!device.approval || !device.name) throw new Error("Approve this browser device before continuing.");
-  const response = await fetch("/api/devices", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...device.approval, name: device.name }),
-  });
-  const body = await response.json().catch(() => ({})) as { error?: unknown };
-  if (!response.ok) {
-    throw new Error(typeof body.error === "string" ? body.error : `BuyMyChat could not confirm this browser (HTTP ${response.status}).`);
-  }
-}
-
-export async function revokeBrowserDevice(owner: Address, device: Address): Promise<void> {
-  const signedAt = Math.floor(Date.now() / 1000);
-  const data = typedData("RevokeDevice", { owner, device, signedAt: String(signedAt) });
-  const signature = await getEthereumProvider().request({
-    method: "eth_signTypedData_v4",
-    params: [owner, JSON.stringify(data)],
-  }) as Hex;
-  const response = await fetch("/api/devices/revoke", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ owner, device, signedAt, signature }),
-  });
-  const body = await response.json().catch(() => ({})) as { error?: unknown };
-  if (!response.ok) throw new Error(typeof body.error === "string" ? body.error : `Device removal failed (HTTP ${response.status}).`);
+/** Uses the connected MetaMask owner for seller API signatures; no device registration route is involved. */
+export function metaMaskTypedDataSigner(owner: Address): TypedDataSigner {
+  return {
+    async signTypedData(parameters: unknown) {
+      if (await currentMetaMaskAccount().catch(() => null) !== owner) {
+        throw new Error("Reconnect the MetaMask account that controls this ENS name.");
+      }
+      const value = parameters as { domain: unknown; types: Record<string, unknown>; primaryType: string; message: unknown };
+      const types = {
+        EIP712Domain: [{ name: "name", type: "string" }, { name: "version", type: "string" }],
+        ...value.types,
+      };
+      const signature = await getEthereumProvider().request({
+        method: "eth_signTypedData_v4",
+        params: [owner, serializeTypedData({ domain: value.domain, types, primaryType: value.primaryType, message: value.message })],
+      });
+      if (!isHex(signature)) throw new Error("MetaMask did not return a valid request signature.");
+      return signature;
+    },
+  } as TypedDataSigner;
 }
