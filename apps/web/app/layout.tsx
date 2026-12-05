@@ -8,7 +8,7 @@ import { SiteFooter, SiteNav } from '../components/SiteChrome';
 
 export const metadata: Metadata = {
   title: 'BuyMyChat',
-  description: 'Knowledge from build chats, one useful slice at a time.',
+  description: 'Buy what other developers\' coding-agent chats learned: one Ask, a Pack or the Chats.',
   icons: { icon: '/brand/favicon.svg', apple: '/brand/app-icon.svg' },
 };
 

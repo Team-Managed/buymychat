@@ -217,7 +217,7 @@ export default function BrowserPurchaseActions({
       if (!Number.isFinite(amount) || amount <= 0) throw new Error("The listing returned an invalid HBAR price.");
       const resource = required.resource ?? {
         url: `${window.location.origin}${url}`,
-        description: required.description ?? `${mode === "ask" ? "Answer" : "Feature pack"} from ${listing}`,
+        description: required.description ?? `${mode === "ask" ? "Ask" : "Pack"} from ${listing}`,
         mimeType: "application/json",
       };
       const description = resource.description ?? required.description ?? `${mode} from ${listing}`;
@@ -313,10 +313,10 @@ export default function BrowserPurchaseActions({
         let device: BrowserDevice | null = await readBrowserDevice();
         if (!device) throw new Error("Set up a browser pocket on this listing before buying.");
         if (!device.name || !device.approval || device.approval.device.toLowerCase() !== device.address.toLowerCase() || device.approval.expiresAt <= Math.floor(Date.now() / 1000)) {
-          throw new Error("Approve this browser with an ENS name on the listing before buying.");
+          throw new Error("Connect this browser with your ENS name before buying.");
         }
         const pocket = await browserPocketStatus(device);
-        if (!pocket.pocket) throw new Error("Fund this browser's pocket in the wallet before buying.");
+        if (!pocket.pocket) throw new Error("Top up this browser's pocket before buying.");
         if ((pocket.recoveryHbar ?? 0) <= 0) throw new Error("The pocket has no recovery allowance yet. Open the wallet to finish setup.");
         if (device.pocket !== pocket.pocket) {
           device = { ...device, pocket: pocket.pocket };
@@ -344,13 +344,13 @@ export default function BrowserPurchaseActions({
   return (
     <section className={styles.panel} aria-label="Buy from this listing">
       <p className={styles.kicker}>BUY FROM THE BROWSER</p>
-      <h2>Ask or get the pack</h2>
+      <h2>Ask, or buy the Pack</h2>
       <p className={styles.intro}>The exact HBAR price comes from the paid route. First-time wallet setup stays here; nothing is paid until you confirm the quoted price.</p>
       <label className={styles.label} htmlFor="buyer-question">Ask this listing</label>
       <textarea id="buyer-question" className={styles.question} maxLength={2000} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="What do you need to know?" />
       <div className={styles.actions}>
-        <button className={styles.primary} onClick={() => void prepare("ask")} disabled={Boolean(busy) || !question.trim()}>{busy === "quote" ? "Getting price…" : "Get answer price"}</button>
-        <button className={styles.secondary} onClick={() => void prepare("pack")} disabled={Boolean(busy)}>{busy === "quote" ? "Getting price…" : "Get pack price"}</button>
+        <button className={styles.primary} onClick={() => void prepare("ask")} disabled={Boolean(busy) || !question.trim()}>{busy === "quote" ? "Getting price…" : "Get the Ask price"}</button>
+        <button className={styles.secondary} onClick={() => void prepare("pack")} disabled={Boolean(busy)}>{busy === "quote" ? "Getting price…" : "Get the Pack price"}</button>
       </div>
       <p className={styles.cap}>Browser session spend · ${spentUsd.toFixed(2)} of ${maxSpendUsd.toFixed(2)} USD used · ${Math.max(0, maxSpendUsd - spentUsd).toFixed(2)} remaining</p>
 
@@ -371,7 +371,7 @@ export default function BrowserPurchaseActions({
 
       {savedReceipt && !pending && !busy && !answer && !pack && !transaction ? (
         <article className={styles.result} aria-label="Previous purchase receipt">
-          <div className={styles.resultHead}><strong>Previous purchase</strong><span>{savedReceipt.mode === "pack" ? "Feature pack" : "Paid answer"}</span></div>
+          <div className={styles.resultHead}><strong>Previous purchase</strong><span>{savedReceipt.mode === "pack" ? "Pack" : "Ask"}</span></div>
           <p className={styles.finePrint}>Purchased {new Date(savedReceipt.purchasedAt).toLocaleString()}</p>
           {savedReceipt.txId ? <p className={styles.tx}>HashScan receipt <TxLink txId={savedReceipt.txId} /></p> : <p className={styles.finePrint}>Payment confirmed.</p>}
         </article>
@@ -387,7 +387,7 @@ export default function BrowserPurchaseActions({
 
       {pack ? (
         <article className={styles.result}>
-          <div className={styles.resultHead}><strong>{pack.feature?.title ?? "Feature pack"}</strong>{resultSynthetic ? <SyntheticBadge /> : null}</div>
+          <div className={styles.resultHead}><strong>{pack.feature?.title ?? "Pack"}</strong>{resultSynthetic ? <SyntheticBadge /> : null}</div>
           <div className={styles.resultColumns}>
             <section className={styles.dataColumn} aria-labelledby="pack-data-title">
               <h3 id="pack-data-title">Data</h3>
@@ -419,7 +419,7 @@ export default function BrowserPurchaseActions({
         <div className={styles.backdrop} role="presentation">
           <section className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby="payment-title">
             <p className={styles.kicker}>CONFIRM ONE PAYMENT</p>
-            <h3 id="payment-title">{pending.mode === "ask" ? "Buy this answer?" : "Buy this pack?"}</h3>
+            <h3 id="payment-title">{pending.mode === "ask" ? "Buy this Ask?" : "Buy this Pack?"}</h3>
             <p>{pending.description}</p>
             <div className={styles.price}><span>Exact Hedera price</span><strong>{hbarPrice(pending.priceHbar)} HBAR</strong></div>
             <p className={styles.finePrint}>${pending.priceUsd.toFixed(2)} USD · this uses the browser's pocket. MetaMask will not open for this purchase.</p>

@@ -53,7 +53,7 @@ export default function BrokerLedgerPanel() {
             <li key={`${entry.txId}-${index}`}><span>{entry.kind} · {formatHbar(entry.amount)}</span>{entry.txId ? <TxLink txId={entry.txId} /> : <small>Off-chain</small>}</li>
           ))}</ul> : <p className={styles.ledgerNote}>Totals are read from the broker ledger.</p>}
         </>
-      ) : <p className={styles.ledgerNote}>Loading public earnings and spending…</p>}
+      ) : <p className={styles.ledgerNote}>Loading the broker ledger…</p>}
     </aside>
   );
 }

@@ -8,19 +8,19 @@ const FEATURE_ROWS: FeatureRow[] = [
   {
     id: "vault", tag: "01 · LOCAL REDACTION → PUBLISHED KNOWLEDGE",
     title: ["Clean ", brand("Claude Code", "claude.com", "https://cdn.simpleicons.org/claudecode/D97757"), ", ", brand("Codex", "openai.com", "https://appicons.co/assets/ai/ea434b96e758/svg/codex-color.svg"), " & ", brand("Antigravity", "antigravity.google", "https://developers.google.com/static/focus/images/antigravity-icon_1440.png"), " chats on your machine. Publish approved notes to ", brand("Neon", "neon.tech"), "."],
-    desc: "Sensitive details are removed on your machine before a hosted OpenAI model reviews the cleaned text. You approve the extracted feature before publishing it. Neon Cloud Store receives only approved notes, links, and short redacted quotes; raw sessions stay on your machine.",
+    desc: "Sensitive details are removed on your machine before a hosted OpenAI model reviews the cleaned text. You review the extracted nodes before publishing. Neon receives only approved nodes, links and short redacted quotes; raw chats stay on your machine.",
     visual: "vault",
   },
   {
     id: "cloud", tag: "02 · REVIEW BEFORE PUBLISHING",
     title: ["Check the source. Then publish to ", brand("ENS", "ens.domains"), "."],
-    desc: "Every extracted decision or fix links back to its source turn, so you can inspect the context before approval. Your review determines which notes become a listing, while provenance stays attached for buyers to follow back to the original conversation.",
+    desc: "Every extracted decision or fix links back to its source turn, so you can inspect the context before approval. Your review determines which notes become a listing, while provenance stays attached for buyers to follow back to the original chat.",
     visual: "publish",
   },
   {
     id: "ens", tag: "03 · DEVICES & PROJECTS",
     title: ["Connect a device to your ", brand("ENS", "ens.domains"), " name."],
-    desc: "Pair a CLI or MCP client with an ENS identity without putting a wallet key in a file. Project membership lets teammates publish under their own names; each creator keeps their listing and earnings tied to their identity.",
+    desc: "Connect a browser, the CLI or the MCP to your buymychat.eth name without putting a wallet key in a file. Project members publish under their own names, and each listing pays its own seller.",
     visual: "device",
   },
   {
@@ -32,7 +32,7 @@ const FEATURE_ROWS: FeatureRow[] = [
   {
     id: "particlecs", tag: "05 · ACCOUNT RULES",
     title: ["Set account rules with ", brand("ParticleCS", "particlecs.com"), " and ", brand("Bloxchain", "bloxchain.app"), "."],
-    desc: "A Bloxchain governed account from ParticleCS holds the ENS records of our demo name. A connected device may update listing records such as the price, while a change to the payout address is rejected on-chain. Listing updates stay convenient, and the payout stays protected.",
+    desc: "A Bloxchain governed account from ParticleCS holds the ENS records of our demo name. A connected device may update listing records such as the price, while a change to the name's ETH address is rejected on-chain. Listing updates stay convenient, and the address sales are paid to stays protected.",
     visual: "governance",
   },
 ];

@@ -18,8 +18,8 @@ export default function HomePage() {
         <div className="hero-stage">
           <HeroPixelBridge side="left" />
           <div className="hero-copy">
-            <p className="hero-hook">Claude Code deletes your sessions after 30 days. Sell them first.</p>
-            <h1>Human expertise from<br /><AgentLogosMarquee /> sessions,<br /><em>ready for agents to use.</em></h1>
+            <p className="hero-hook">Claude Code deletes your chats after 30 days. Sell them first.</p>
+            <h1>Human expertise from<br /><AgentLogosMarquee /> chats,<br /><em>ready for agents to use.</em></h1>
             <p className="hero-lede">Turn the decisions, dead ends, and fixes from your build chats into useful knowledge packs agents can discover and buy.</p>
             <div className="hero-actions">
               <a className="button button-primary" href="/listings">Browse <span aria-hidden="true">→</span></a>
@@ -54,14 +54,14 @@ export default function HomePage() {
       <section className="access-section" aria-labelledby="access-title">
         <div className="wrap">
           <div className="access-heading">
-            <p className="eyebrow">One market, any client</p>
+            <p className="eyebrow">Every client</p>
             <h2 id="access-title">Use it from <em>anywhere.</em></h2>
           </div>
           <div className="access-grid">
             <article className="access-card access-card--web">
               <span className="access-card-index">01 / WEB</span>
               <h3>Web</h3>
-              <p>Upload chats and buy in the browser.</p>
+              <p>Import chats, sell and buy in the browser.</p>
             </article>
             <article className="access-card access-card--cli">
               <span className="access-card-index">02 / CLI</span>
@@ -99,12 +99,12 @@ export default function HomePage() {
               <p>Yes. A project is an ENS name. Teammates join it as members and publish into it under their own names, and each is paid for their own work.</p>
             </details>
             <details>
-              <summary>Can anyone read a session I publish?</summary>
-              <p>A buyer who purchases a session gets access to it. Their agent can later refer to that purchased session through CLI or MCP. Review the redactions and approve the session before it is published.</p>
+              <summary>Can anyone read a chat I publish?</summary>
+              <p>Only what you approve is sold. Ask and Pack sell the nodes you approved, with short redacted quotes. A whole chat is sold only if you also offer it as the listing&apos;s Chats, after you review its redactions. A buyer&apos;s agent can then use what they bought through the CLI or MCP.</p>
             </details>
             <details>
               <summary>How do device payments work?</summary>
-              <p>Connect a CLI or MCP device to your ENS identity and approve its spending pocket once. The device pays for purchases from that pocket, and you can remove the device and recover its remaining funds.</p>
+              <p>Connect a browser, the CLI or the MCP to your ENS name once. Each device pays for purchases from its own small pocket, which you top up from MetaMask. Disconnect a device to get its remaining HBAR back.</p>
             </details>
             <details>
               <summary>How are listings priced?</summary>

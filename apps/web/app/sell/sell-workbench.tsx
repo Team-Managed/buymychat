@@ -136,7 +136,7 @@ function hasSyntheticMarker(text: string): boolean {
 
 function exactRule(value: string) {
   const escaped = value.trim().replace(/[.*+?^$()|[\]\\]/g, "\\$&");
-  return escaped ? { pattern: escaped, reason: "Creator-added browser rule" } : null;
+  return escaped ? { pattern: escaped, reason: "Seller-added browser rule" } : null;
 }
 
 function previewTurns(turns: Turn[]): string {
@@ -218,7 +218,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
   const Root = embedded ? "div" : "main";
   const [raw, setRaw] = useState("");
   const [inputMode, setInputMode] = useState<"file" | "paste">("file");
-  const [sourceName, setSourceName] = useState("Pasted transcript");
+  const [sourceName, setSourceName] = useState("Pasted chat");
   const [source, setSource] = useState<Source>("claude-code");
   const [featureTitle, setFeatureTitle] = useState("");
   const [manualTerms, setManualTerms] = useState("");
@@ -241,7 +241,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState<Notice>({
     kind: "info",
-    text: "Choose a local transcript or paste transcript text to begin.",
+    text: "Choose a chat file or paste its text to begin.",
   });
 
   const manualRedactions = useMemo(
@@ -299,13 +299,13 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
   function startNewSession() {
     setRaw("");
     setInputMode("file");
-    setSourceName("Pasted transcript");
+    setSourceName("Pasted chat");
     setFeatureTitle("");
     setListingLabel("");
     const fileInput = document.querySelector<HTMLInputElement>("#sell-transcript-input input[type=\"file\"]");
     if (fileInput) fileInput.value = "";
     clearPipeline();
-    setNotice({ kind: "info", text: "Choose a local transcript or paste transcript text to begin." });
+    setNotice({ kind: "info", text: "Choose a chat file or paste its text to begin." });
     document.getElementById("sell-transcript-input")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
@@ -313,7 +313,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
     if (mode === inputMode) return;
     setInputMode(mode);
     setRaw("");
-    setSourceName(mode === "paste" ? "Pasted transcript" : "Local transcript");
+    setSourceName(mode === "paste" ? "Pasted chat" : "Chat file");
     const fileInput = document.querySelector<HTMLInputElement>('#sell-transcript-input input[type="file"]');
     if (fileInput) fileInput.value = "";
     clearPipeline();
@@ -385,7 +385,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
 
   function parseLocally() {
     if (!raw.trim()) {
-      setNotice({ kind: "error", text: "Choose a JSONL file or paste transcript text first." });
+      setNotice({ kind: "error", text: "Choose a JSONL file or paste chat text first." });
       return;
     }
     try {
@@ -397,7 +397,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
         synthetic: markedSynthetic,
       });
       if (result.turns.length === 0) {
-        throw new Error("No transcript turns were recognized. Check the selected source format.");
+        throw new Error("No chat turns were recognized. Check the selected source format.");
       }
       const next: ParsedSession = {
         meta: {
@@ -419,13 +419,13 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
       setActiveDraft(null);
       setNotice({ kind: "success", text: "Parsed " + result.turns.length + " turns locally. No network request was made." });
     } catch (error) {
-      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Transcript parsing failed." });
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Chat parsing failed." });
     }
   }
 
   function redactLocally() {
     if (!parsed) {
-      setNotice({ kind: "error", text: "Parse the transcript before running redaction." });
+      setNotice({ kind: "error", text: "Parse the chat before running redaction." });
       return;
     }
     try {
@@ -447,7 +447,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
         kind: leaks.length ? "error" : "success",
         text: leaks.length
           ? "Local rules ran, but the leak scanner still found " + leaks.length + " possible issue(s). Review before sending anything."
-          : "Local rules redacted " + result.spans.length + " item(s). The raw transcript is still only in this browser.",
+          : "Local rules redacted " + result.spans.length + " item(s). The raw chat is still only in this browser.",
       });
     } catch (error) {
       setNotice({ kind: "error", text: error instanceof Error ? error.message : "Local redaction failed." });
@@ -461,15 +461,15 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
   }
 
   async function modelCaller(activeDevice: BrowserDevice) {
-    if (!owner.trim()) throw new Error("Enter the creator ENS name whose device is approved for model calls.");
+    if (!owner.trim()) throw new Error("Enter your ENS name, the one this browser is connected with.");
     if (!activeDevice.approval || activeDevice.approval.expiresAt <= Math.floor(Date.now() / 1000)) {
-      throw new Error("Approve this browser device in the wallet before making hosted model calls.");
+      throw new Error("Connect this browser before making hosted model calls.");
     }
     if (activeDevice.approval.device.toLowerCase() !== activeDevice.address.toLowerCase()) {
-      throw new Error("The stored approval does not match this browser key. Create a new key in the wallet.");
+      throw new Error("The stored connection does not match this browser key. Connect this browser again.");
     }
     if (activeDevice.name !== normalize(owner.trim())) {
-      throw new Error("Use the ENS name that approved this browser device.");
+      throw new Error("Use the ENS name this browser is connected with.");
     }
     const account = await currentMetaMaskAccount().catch(() => null);
     if (!account || !isAddressEqual(account, activeDevice.approval.owner)) {
@@ -484,7 +484,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
 
   async function reviewWithModel() {
     if (!parsed) {
-      setNotice({ kind: "error", text: "Parse a transcript before asking for the signed privacy review." });
+      setNotice({ kind: "error", text: "Parse a chat before asking for the signed privacy review." });
       return;
     }
     setBusy("review");
@@ -521,7 +521,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
       return;
     }
     if (!featureTitle.trim()) {
-      setNotice({ kind: "error", text: "Add the listing title before extracting its feature graph." });
+      setNotice({ kind: "error", text: "Add the listing title before extracting its graph." });
       return;
     }
     const remainingLeaks = scanForLeaks(redacted.turns);
@@ -574,7 +574,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
       setProjectName(settings.project);
       setNotice({
         kind: "success",
-        text: "Saved the proposed feature graph to IndexedDB. Review and approve what will be published.",
+        text: "Saved the proposed listing graph in this browser. Review and approve what will be published.",
       });
     } catch (error) {
       setNotice({ kind: "error", text: error instanceof Error ? error.message : "Signed extraction failed." });
@@ -588,20 +588,20 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
     const normalizedOwner = normalizedEnsName(owner);
     const normalizedProject = normalizedEnsName(projectName);
     const label = listingLabel.trim().toLowerCase();
-    if (!normalizedOwner) return setNotice({ kind: "error", text: "Enter the creator ENS name approved for this browser." });
+    if (!normalizedOwner) return setNotice({ kind: "error", text: "Enter the ENS name this browser is connected with." });
     if (!normalizedProject) return setNotice({ kind: "error", text: "Enter a valid ENS name for the project." });
-    if (!activeDraft.featureNode.title.trim()) return setNotice({ kind: "error", text: "The approved feature needs a listing title." });
+    if (!activeDraft.featureNode.title.trim()) return setNotice({ kind: "error", text: "The listing needs a title." });
     if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) return setNotice({ kind: "error", text: "Choose one listing label using letters, numbers, or internal hyphens." });
     if (!validPrice(askPrice) || !validPrice(packPrice)) return setNotice({ kind: "error", text: "Ask and pack prices must be positive USD values with at most four decimal places." });
-    if (activeDraft.featureNode.status !== "approved") return setNotice({ kind: "error", text: "Approve the feature node before publishing; its title becomes the listing title." });
+    if (activeDraft.featureNode.status !== "approved") return setNotice({ kind: "error", text: "Approve the listing node before publishing; its title becomes the listing title." });
     const approvedKnowledge = activeDraft.nodes.filter((node) => node.status === "approved");
     if (approvedKnowledge.length === 0) return setNotice({ kind: "error", text: "Approve at least one knowledge node before publishing." });
 
     const approval = device?.approval;
     if (!device || !approval || approval.expiresAt <= Math.floor(Date.now() / 1000) || approval.device.toLowerCase() !== device.address.toLowerCase()) {
-      return setNotice({ kind: "error", text: "Approve this browser in the seller dashboard before publishing." });
+      return setNotice({ kind: "error", text: "Connect this browser in the seller dashboard before publishing." });
     }
-    if (device.name !== normalizedOwner) return setNotice({ kind: "error", text: "Use the ENS name that approved this browser device." });
+    if (device.name !== normalizedOwner) return setNotice({ kind: "error", text: "Use the ENS name this browser is connected with." });
     const account = await currentMetaMaskAccount().catch(() => null);
     if (!account || !isAddressEqual(account, approval.owner)) {
       return setNotice({ kind: "error", text: "Connect the MetaMask account that controls this ENS name before publishing." });
@@ -622,7 +622,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
     };
 
     setBusy("publish");
-    setNotice({ kind: "info", text: "Signing and uploading the approved feature to the listing store…" });
+    setNotice({ kind: "info", text: "Signing and publishing the approved listing…" });
     try {
       const signed = await signPublish(body, metaMaskTypedDataSigner(account));
       const response = await fetch(publicApiUrl("/api/publish"), {
@@ -631,11 +631,11 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
         body: JSON.stringify(signed),
       });
       const result = await response.json().catch(() => ({})) as { error?: string; contentHash?: string };
-      if (!response.ok) throw new Error(result.error || `The listing store refused the publish (HTTP ${response.status}).`);
+      if (!response.ok) throw new Error(result.error || `The publish was refused (HTTP ${response.status}).`);
 
       setPublishedListing({ listing, title: activeDraft.featureNode.title, featureId: activeDraft.featureNode.id, contentHash: result.contentHash ?? signed.contentHash, ensTransactions: [], recordsReady: false });
       setPendingEnsInput(recordInput);
-      setNotice({ kind: "info", text: "Approved content is in the store. Confirm the Sepolia ENS record transactions to make the listing live." });
+      setNotice({ kind: "info", text: "Approved content is published. Confirm the Sepolia ENS record transactions to make the listing live." });
       try {
         const records = await writeListingEnsRecords(account, recordInput);
         setPublishedListing({ listing: records.listing, title: activeDraft.featureNode.title, featureId: activeDraft.featureNode.id, contentHash: result.contentHash ?? signed.contentHash, ensTransactions: records.transactions, recordsReady: true });
@@ -645,7 +645,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
         setNotice({ kind: "error", text: `The content is published, but the ENS records are not complete: ${error instanceof Error ? error.message : "ENS write failed."} Retry the record step below.` });
       }
     } catch (error) {
-      setNotice({ kind: "error", text: error instanceof Error ? error.message : "The feature could not be published." });
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "The listing could not be published." });
     } finally {
       setBusy("");
     }
@@ -714,7 +714,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
           <aside className={styles.headingBoundary} aria-label="Publish receipt">
             <p className={styles.pageEyebrow}>PUBLISH RECEIPT</p>
             <strong>{publishedListing.listing}</strong>
-            <p>Feature {publishedListing.featureId.slice(0, 12)} · content {publishedListing.contentHash.slice(0, 12)}…</p>
+            <p>Listing {publishedListing.featureId.slice(0, 12)} · content {publishedListing.contentHash.slice(0, 12)}…</p>
           </aside>
         </section>
         <article className={styles.completePanel}>
@@ -722,7 +722,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
           <div>
             <p className={styles.kicker}>PUBLISHED TO ENS</p>
             <h2>{publishedListing.listing}</h2>
-            <p>Your approved feature and pricing records are ready for buyers.</p>
+            <p>Your approved listing and its prices are ready for buyers.</p>
             <div className={styles.actionRow}>
               <a className={styles.primaryButton} href={`/l/${encodeURIComponent(publishedListing.listing)}`}>View listing <span>↗</span></a>
               <button type="button" className={styles.secondaryButton} onClick={startNewSession}>Create another listing</button>
@@ -749,11 +749,11 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
         <div className={styles.pageHeadingCopy}>
           <p className={styles.pageEyebrow}>SELL / BROWSER WORKSPACE</p>
           <h1>Sell from your<br /><em>browser.</em></h1>
-          <p className={styles.pageLede}>Prepare a session from a project you own, approve the feature graph, set its price, then publish it to your ENS listing.</p>
+          <p className={styles.pageLede}>Import a chat from a project you own, approve the listing graph, set its prices, then publish it under your ENS name.</p>
         </div>
         <aside className={styles.headingBoundary} aria-label="Data boundary">
           <p className={styles.pageEyebrow}>DATA BOUNDARY</p>
-          <strong>Raw transcript stays here.</strong>
+          <strong>Raw chats stay here.</strong>
           <p>Only redacted turns reach signed AI review. Drafts stay in this browser.</p>
           {onBack ? <button type="button" className={styles.textButton} onClick={onBack}>Back to my listings</button> : null}
         </aside>
@@ -764,20 +764,20 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
         <div className={parsed ? styles.stepDone : styles.step}><span>01</span><b>Parse</b><small>in browser</small></div>
         <div className={redacted ? styles.stepDone : styles.step}><span>02</span><b>Redact</b><small>on device</small></div>
         <div className={activeDraft ? styles.stepDone : styles.step}><span>03</span><b>Extract</b><small>signed request</small></div>
-        <div className={activeDraft?.nodes.some((node) => node.status === "approved") ? styles.stepDone : styles.step}><span>04</span><b>Approve</b><small>feature graph</small></div>
+        <div className={activeDraft?.nodes.some((node) => node.status === "approved") ? styles.stepDone : styles.step}><span>04</span><b>Approve</b><small>listing graph</small></div>
         <div className={publishedListing ? styles.stepDone : styles.step}><span>05</span><b>Price</b><small>ENS records</small></div>
         <div className={publishedListing?.recordsReady ? styles.stepDone : styles.step}><span>06</span><b>Publish</b><small>owner signed</small></div>
       </section>
 
       <div className={styles.content}>
-        <aside className={styles.sideColumn} aria-label="Saved sessions and browser setup">
+        <aside className={styles.sideColumn} aria-label="Saved drafts and browser setup">
           <article className={styles.sidePanel}>
             <div className={styles.draftHeader}>
-              <div><p className={styles.kicker}>YOUR SESSIONS</p><h2>Saved drafts</h2></div>
+              <div><p className={styles.kicker}>YOUR DRAFTS</p><h2>Saved drafts</h2></div>
               <span className={styles.draftCount}>{drafts.length}</span>
             </div>
             <button type="button" className={styles.primaryButton + " " + styles.newSessionButton} onClick={startNewSession}>
-              + New session
+              + New listing
             </button>
             {drafts.length ? (
               <div className={styles.savedList}>
@@ -789,13 +789,13 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
                   </button>
                 ))}
               </div>
-            ) : <p className={styles.emptySaved}>Saved drafts appear here after you review and extract a session. They stay in this browser.</p>}
+            ) : <p className={styles.emptySaved}>Saved drafts appear here after you import a chat. They stay in this browser.</p>}
           </article>
 
           <details className={styles.sidePanel + " " + styles.sideDetails}>
             <summary className={styles.sideDetailsSummary}>
               <span><small>DEVICE / LOCAL KEY</small><b>Browser signer</b></span>
-              <span className={browserModelAccess ? styles.setupReady : styles.setupNeeded}>{browserModelAccess ? "AI approved" : device ? "Approval needed" : "Setup needed"}</span>
+              <span className={browserModelAccess ? styles.setupReady : styles.setupNeeded}>{browserModelAccess ? "Connected" : device ? "Connect needed" : "Setup needed"}</span>
             </summary>
             <p className={styles.sideIntro}>Create or load the device key stored in this browser’s IndexedDB.</p>
             {device ? (
@@ -809,26 +809,26 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
               {busy === "device" ? "Opening IndexedDB…" : device ? "Reload browser device" : "Create browser device"}
             </button>
             <label className={styles.field}>
-              <span>Creator ENS name</span>
+              <span>Your ENS name</span>
               <input value={owner} onChange={(event) => setOwner(event.target.value)} autoComplete="off" />
             </label>
             {browserModelAccess ? (
-              <p className={styles.tinyNote}>Approved device · hosted model calls are signed locally. Local parsing and drafts stay in this browser.</p>
+              <p className={styles.tinyNote}>Connected · hosted model calls are signed locally. Local parsing and drafts stay in this browser.</p>
             ) : (
-              <p className={styles.tinyNote}>Hosted model calls are locked until this browser has a current owner approval for the ENS name above. <a href="/sell">Connect and approve this browser in your seller dashboard ↗</a></p>
+              <p className={styles.tinyNote}>Hosted model calls are locked until this browser is connected with the ENS name above. <a href="/sell">Connect this browser in your seller dashboard ↗</a></p>
             )}
           </details>
 
 
         </aside>
 
-        <section className={styles.mainColumn} aria-label="Transcript pipeline">
+        <section className={styles.mainColumn} aria-label="Import chats">
           <article className={styles.panel} id="sell-transcript-input">
             <div className={styles.panelHead}>
-              <div><p className={styles.kicker}>01 / INPUT</p><h2>Bring a session in</h2></div>
+              <div><p className={styles.kicker}>01 / INPUT</p><h2>Import chats</h2></div>
             </div>
-            <p className={styles.panelIntro}>Choose one way to add a session. The transcript is read and parsed in this tab.</p>
-            <div className={styles.inputMode} role="group" aria-label="Transcript input method">
+            <p className={styles.panelIntro}>Choose a chat file or paste it. It is read and parsed in this tab.</p>
+            <div className={styles.inputMode} role="group" aria-label="Chat input method">
               <button type="button" className={inputMode === "file" ? styles.inputModeActive : styles.inputModeButton} aria-pressed={inputMode === "file"} onClick={() => selectInputMode("file")}>Choose file</button>
               <button type="button" className={inputMode === "paste" ? styles.inputModeActive : styles.inputModeButton} aria-pressed={inputMode === "paste"} onClick={() => selectInputMode("paste")}>Paste JSONL</button>
             </div>
@@ -837,14 +837,14 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
                 <label className={styles.dropZone}>
                   <input type="file" accept=".jsonl,application/jsonl,application/x-ndjson" onChange={(event) => void chooseFile(event.target.files?.[0])} />
                   <span className={styles.uploadMark}>＋</span>
-                  <span><b>Choose a transcript</b><small>JSONL · read locally in this browser</small></span>
+                  <span><b>Choose a chat</b><small>JSONL · read locally in this browser</small></span>
                   <span className={styles.fileAction}>Browse files</span>
                 </label>
                 {raw ? <p className={styles.selectedFile}><span className={styles.statusDot} />{sourceName} · ready to parse</p> : null}
               </>
             ) : (
               <>
-                <label className={styles.fieldLabel} htmlFor="transcript">Transcript text</label>
+                <label className={styles.fieldLabel} htmlFor="transcript">Chat text</label>
                 <textarea
                   id="transcript"
                   className={styles.codeInput}
@@ -853,17 +853,17 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
                   placeholder="Paste Claude Code or BuyMyChat local-agent JSONL here…"
                   onChange={(event) => {
                     setRaw(event.target.value);
-                    setSourceName("Pasted transcript");
+                    setSourceName("Pasted chat");
                     clearPipeline();
                   }}
                 />
               </>
             )}
             <details className={styles.optionsDetails}>
-              <summary>Transcript options</summary>
+              <summary>Chat options</summary>
               <div className={styles.optionsContent}>
                 <label className={styles.field}>
-                  <span>Transcript format</span>
+                  <span>Chat format</span>
                   <select value={source} onChange={(event) => { setSource(event.target.value as Source); clearPipeline(); }}>
                     <option value="claude-code">Claude Code</option>
                     <option value="local-agent">BuyMyChat local-agent</option>
@@ -878,7 +878,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
             {parsed ? (
               <div className={styles.resultStrip}>
                 <span className={styles.statusDot} />
-                <span><b>{parsed.turns.length} turns parsed</b><small>session {parsed.meta.sessionHash} · {parsed.meta.source}</small></span>
+                <span><b>{parsed.turns.length} turns parsed</b><small>chat {parsed.meta.sessionHash} · {parsed.meta.source}</small></span>
                 {parsed.meta.synthetic ? <span className={styles.synthetic}>SYNTHETIC</span> : null}
               </div>
             ) : null}
@@ -902,7 +902,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
               </button>
               {redacted ? <button type="button" className={styles.textButton} onClick={exportRedacted}>Download redacted JSONL</button> : null}
             </div>
-            {!browserModelAccess ? <p className={styles.aiLockNote}>Signed AI review needs an approved browser device. <a href="/sell">Connect and approve this browser in your seller dashboard ↗</a></p> : null}
+            {!browserModelAccess ? <p className={styles.aiLockNote}>Signed AI review needs a connected browser. <a href="/sell">Connect this browser in your seller dashboard ↗</a></p> : null}
             {redacted ? (
               <>
                 <div className={styles.metrics}>
@@ -925,11 +925,11 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
               <div><p className={styles.kicker}>03 / SIGNED MODEL CALL</p><h2>Extract a draft graph</h2></div>
               <span className={styles.routeTag}>POST /api/model/extract</span>
             </div>
-            <p className={styles.panelIntro}>Only redacted turns are sent for extraction. The result stays a local draft until you edit and approve the feature graph below.</p>
+            <p className={styles.panelIntro}>Only redacted turns are sent for extraction. The result stays a local draft until you edit and approve the listing graph below.</p>
             {!activeDraft ? (
               <label className={styles.field}>
-                <span>Listing title <small>becomes the feature node title</small></span>
-                <input value={featureTitle} onChange={(event) => { setFeatureTitle(event.target.value); setListingLabel(slugifyEnsLabel(event.target.value)); }} maxLength={120} placeholder="What did this session solve?" />
+                <span>Listing title <small>becomes the listing node title</small></span>
+                <input value={featureTitle} onChange={(event) => { setFeatureTitle(event.target.value); setListingLabel(slugifyEnsLabel(event.target.value)); }} maxLength={120} placeholder="What did this chat solve?" />
               </label>
             ) : null}
             <div className={styles.actionRow}>
@@ -942,7 +942,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
             {activeDraft ? (
               <div className={styles.graphResult}>
                 <div className={styles.resultHeader}>
-                  <div><b>Approve the feature and useful knowledge</b><small>{activeDraft.nodes.length + 2} items · {activeDraft.edges.length} graph relations · {activeDraft.provenance.length} evidence links</small></div>
+                  <div><b>Approve the listing and useful knowledge</b><small>{activeDraft.nodes.length + 2} items · {activeDraft.edges.length} graph relations · {activeDraft.provenance.length} evidence links</small></div>
                   {activeDraft.synthetic ? <span className={styles.synthetic}>SYNTHETIC</span> : null}
                 </div>
                 <div className={styles.reviewList}>
@@ -952,7 +952,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
                     return (
                       <section className={isFeature ? styles.reviewFeature : styles.reviewNode} key={node.id}>
                         <div className={styles.reviewHeader}>
-                          <span className={styles.nodeType}>{isFeature ? "FEATURE / LISTING TITLE" : node.type.replace("_", " ")}</span>
+                          <span className={styles.nodeType}>{isFeature ? "LISTING TITLE" : node.type.replace("_", " ")}</span>
                           <span className={node.status === "approved" ? styles.reviewApproved : node.status === "rejected" ? styles.reviewRejected : styles.reviewProposed}>{node.status.toUpperCase()}</span>
                           {node.synthetic ? <span className={styles.synthetic}>SYNTHETIC</span> : null}
                         </div>
@@ -982,7 +982,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
                     );
                   })}
                 </div>
-                <p className={styles.tinyNote}>Only approved nodes, their connected graph relations, and matching redacted evidence are sent to the listing store.</p>
+                <p className={styles.tinyNote}>Only approved nodes, their connected graph relations, and matching redacted evidence are published.</p>
                 <details className={styles.jsonDetails}>
                   <summary>Preview exact content to publish</summary>
                   <pre>{JSON.stringify(approvedPublishBody(
@@ -1007,7 +1007,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
                 <div><p className={styles.kicker}>05 / PRICE & PUBLISH</p><h2>Set up your listing</h2></div>
                 <span className={styles.routeTag}>OWNER SIGNATURE · SEPOLIA ENS</span>
               </div>
-              <p className={styles.panelIntro}>Review the public name, prices, and payout account. Publishing stores approved content, then MetaMask asks you to write the listing’s ENS records.</p>
+              <p className={styles.panelIntro}>Review the public name and prices. Publishing stores approved content, then MetaMask asks you to write the listing’s ENS records.</p>
               <div className={styles.publishFields}>
                 <label className={styles.field}>
                   <span>Listing ENS label</span>
@@ -1015,7 +1015,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
                 </label>
                 <label className={styles.field}>
                   <span>Project ENS name</span>
-                  <input value={projectName} onChange={(event) => updatePublishSettings({ project: event.target.value })} placeholder="project.creator.eth" autoComplete="off" />
+                  <input value={projectName} onChange={(event) => updatePublishSettings({ project: event.target.value })} placeholder="project.you.buymychat.eth" autoComplete="off" />
                 </label>
                 <label className={styles.field}>
                   <span>Ask price · USD</span>
@@ -1036,9 +1036,9 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
               </div>
               <div className={styles.ensPreview}>
                 <p className={styles.kicker}>ENS RECORD PREVIEW</p>
-                <strong>{listingLabel || "your-listing"}.{normalizedEnsName(owner) || "creator.eth"}</strong>
+                <strong>{listingLabel || "your-listing"}.{normalizedEnsName(owner) || "you.buymychat.eth"}</strong>
                 <div><code>description</code><span>{activeDraft.featureNode.title || "Listing title"}</span></div>
-                <div><code>url</code><span>{publicApiUrl(`/api/l/${encodeURIComponent(`${listingLabel || "your-listing"}.${normalizedEnsName(owner) || "creator.eth"}`)}`)}</span></div>
+                <div><code>url</code><span>{publicApiUrl(`/api/l/${encodeURIComponent(`${listingLabel || "your-listing"}.${normalizedEnsName(owner) || "you.buymychat.eth"}`)}`)}</span></div>
                 <div><code>eth.buymychat.price</code><span>{askPrice || "—"} USD</span></div>
                 <div><code>eth.buymychat.pack_price</code><span>{packPrice || "—"} USD</span></div>
                 <div><code>eth.buymychat.tags</code><span>{listingTags || "No tags"}</span></div>
@@ -1047,7 +1047,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
               </div>
               {publishedListing && !publishedListing.recordsReady ? (
                 <div className={styles.publishPending} role="status">
-                  <div><b>Approved content is stored. ENS records are still pending.</b><p>Retry the ENS write after checking the creator name and Sepolia wallet connection. The content will not be uploaded again.</p></div>
+                  <div><b>Approved content is stored. ENS records are still pending.</b><p>Retry the ENS write after checking your ENS name and Sepolia wallet connection. The content will not be uploaded again.</p></div>
                   <button type="button" className={styles.secondaryButton} onClick={() => void retryEnsWrites()} disabled={Boolean(busy)}>{busy === "records" ? "Writing records…" : "Retry ENS records"}</button>
                 </div>
               ) : null}
@@ -1055,7 +1055,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
                 <button type="button" className={styles.primaryButton} onClick={() => void publishApprovedFeature()} disabled={Boolean(busy) || !activeDraft.featureNode.title.trim() || activeDraft.featureNode.status !== "approved" || !activeDraft.nodes.some((node) => node.status === "approved") || !validPrice(askPrice) || !validPrice(packPrice) || Boolean(publishedListing)}>
                   {busy === "publish" ? "Waiting for wallet…" : "Publish approved listing"}<span>→</span>
                 </button>
-                  <span className={styles.signedNote}>{activeDraft.featureNode.status === "approved" && activeDraft.nodes.some((node) => node.status === "approved") ? "Feature and at least one knowledge node approved" : "Approve the feature and at least one knowledge node first"}</span>
+                  <span className={styles.signedNote}>{activeDraft.featureNode.status === "approved" && activeDraft.nodes.some((node) => node.status === "approved") ? "Listing and at least one knowledge node approved" : "Approve the listing and at least one knowledge node first"}</span>
               </div>
             </article>
           ) : null}

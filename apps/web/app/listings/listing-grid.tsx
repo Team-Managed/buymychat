@@ -161,7 +161,7 @@ export default function ListingGrid({ initialListings, initialError }: { initial
                   <EnsName name={listing.listing} />
                   <p className={styles.description}>{record.status === "loading" ? "Reading listing details from ENS…" : record.description || "No description is set for this listing."}</p>
                   <div className={styles.cardMeta}>
-                    <span>Creator <b>{listing.owner}</b></span>
+                    <span>Seller <b>{listing.owner}</b></span>
                     <span>Project <b>{record.project || listing.project || "—"}</b></span>
                   </div>
                   {record.tags.length ? <div className={styles.tags}>{record.tags.map((tag) => <span key={tag}>{tag}</span>)}</div> : null}
@@ -179,7 +179,7 @@ export default function ListingGrid({ initialListings, initialError }: { initial
       ) : (
         <EmptyState
           title={activeQuery ? "No matching listings" : "No published listings yet"}
-          description={activeQuery ? "Try a different title or clear your search." : "Listings appear here after a creator publishes them. No sample listings are being shown."}
+          description={activeQuery ? "Try a different title or clear your search." : "Listings appear here after a seller publishes them. No sample listings are being shown."}
           action={activeQuery ? <button className={styles.clearButton} onClick={() => { setSearchInput(""); setActiveQuery(""); setListings(initialListings); }}>Clear search</button> : <Link className={styles.viewLink} href="/sell">Prepare a listing <span aria-hidden="true">↗</span></Link>}
         />
       )}

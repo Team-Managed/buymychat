@@ -6,7 +6,7 @@ import { animateWhenVisible } from "./animate-when-visible";
 type Scene = "vault" | "publish" | "device" | "payment" | "governance";
 const COLORS = ["#FDFCDC", "#00AFB9", "#0081A7", "#FED9B7", "#F07167", "#00AFB9", "#FDFCDC"];
 const LABELS: Record<Scene, string> = {
-  vault: "Pixel rows of Claude Code, Codex, and Antigravity sessions flow through redaction into Neon Cloud Store",
+  vault: "Pixel rows of Claude Code, Codex, and Antigravity chats flow through redaction into Neon",
   publish: "Approved notes move from review into the store",
   device: "Kunal and Tyra ENS names connect through diagonal pixel branches to a shared project with the Claude Code logo",
   payment: "A payment crosses a pixel bridge from the buyer to the seller",

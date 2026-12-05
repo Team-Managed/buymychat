@@ -92,7 +92,7 @@ export default function BrowserBuyerSetup({ onReady, onCancel, requiredHbar = nu
       const saved = await approveBrowserDeviceLocally(walletAddress, name);
       setDevice(saved);
       setEnsName(name);
-      setNotice(`This browser is approved for ${name}. Approval stays in this browser.`);
+      setNotice(`This browser is connected as ${name}.`);
     } catch (error) {
       setNotice(errorText(error));
     } finally {
@@ -105,14 +105,14 @@ export default function BrowserBuyerSetup({ onReady, onCancel, requiredHbar = nu
     setNotice("");
     try {
       if (!walletAddress) throw new Error("Connect MetaMask first.");
-      if (!approved || !device?.approval) throw new Error("Approve this browser with an ENS name first.");
+      if (!approved || !device?.approval) throw new Error("Connect this browser with your ENS name first.");
       const amount = Number(fundAmount);
-      if (!(amount >= 2)) throw new Error("Fund at least 2 HBAR for pocket creation and recovery setup.");
+      if (!(amount >= 2)) throw new Error("Top up at least 2 HBAR for pocket creation and recovery setup.");
 
       const { loadOrCreateBrowserDevice, browserPocketStatus, initializeBrowserPocket } = await import("@buymychat/wallet/browser");
       let activeDevice = device ?? await loadOrCreateBrowserDevice();
       if (!isAddressEqual(activeDevice.approval?.owner ?? activeDevice.pocketOwner ?? walletAddress, walletAddress)) {
-        throw new Error("This browser pocket belongs to another MetaMask account. Reconnect that account before adding funds.");
+        throw new Error("This browser pocket belongs to another MetaMask account. Reconnect that account before topping up.");
       }
       setDevice(activeDevice);
 
@@ -127,7 +127,7 @@ export default function BrowserBuyerSetup({ onReady, onCancel, requiredHbar = nu
       setRecoveryTx(setup.recoveryTx ?? "");
       const status = await browserPocketStatus(activeDevice).catch(() => null);
       setPocket(status);
-      setNotice("Pocket funded. Its recovery allowance is being confirmed on the mirror node.");
+      setNotice("Pocket topped up. Its recovery allowance is being confirmed on the mirror node.");
     } catch (error) {
       setNotice(errorText(error));
     } finally {
@@ -139,8 +139,8 @@ export default function BrowserBuyerSetup({ onReady, onCancel, requiredHbar = nu
     setBusy("recovery");
     setNotice("");
     try {
-      if (!device || !walletAddress) throw new Error("Connect the MetaMask account that funded this pocket.");
-      if (!approved) throw new Error("Approve this browser with its ENS name before setting up recovery.");
+      if (!device || !walletAddress) throw new Error("Connect the MetaMask account that topped up this pocket.");
+      if (!approved) throw new Error("Connect this browser with its ENS name before setting up recovery.");
       const { initializeBrowserPocket, browserPocketStatus } = await import("@buymychat/wallet/browser");
       const setup = await initializeBrowserPocket(device);
       setDevice(setup.device);
@@ -157,16 +157,16 @@ export default function BrowserBuyerSetup({ onReady, onCancel, requiredHbar = nu
   return (
     <section className={styles.setup} aria-labelledby="buyer-setup-title">
       <div className={styles.heading}>
-        <div><p className={styles.kicker}>FIRST PURCHASE SETUP</p><h3 id="buyer-setup-title">Connect and fund this browser</h3></div>
+        <div><p className={styles.kicker}>FIRST PURCHASE SETUP</p><h3 id="buyer-setup-title">Connect and top up this browser</h3></div>
         <button type="button" className={styles.cancel} onClick={onCancel}>Close</button>
       </div>
-      <p className={styles.intro}>Approve this browser with an ENS name whose ETH address resolves to your connected MetaMask account. The signed approval stays in this browser; buyer setup does not register a device with an API. MetaMask then funds a small Hedera pocket. No purchase is made during setup.</p>
-      {requiredHbar !== null ? <p className={styles.lowBalance}>This quote needs {formatHbar(requiredHbar)}. Your pocket has {formatHbar(currentBalanceHbar)}. Add HBAR here to continue.</p> : null}
+      <p className={styles.intro}>Connect this browser with your ENS name, whose ETH address is your MetaMask account. Then top up a small Hedera pocket from MetaMask. Nothing is bought during setup.</p>
+      {requiredHbar !== null ? <p className={styles.lowBalance}>This quote needs {formatHbar(requiredHbar)}. Your pocket has {formatHbar(currentBalanceHbar)}. Top up here to continue.</p> : null}
 
       <div className={styles.steps}>
         <div className={walletAddress ? styles.stepDone : styles.step}><b>01</b><span>Connect</span><small>MetaMask</small></div>
-        <div className={approved ? styles.stepDone : styles.step}><b>02</b><span>Approve</span><small>ENS identity</small></div>
-        <div className={ready ? styles.stepDone : styles.step}><b>03</b><span>Fund</span><small>your pocket</small></div>
+        <div className={approved ? styles.stepDone : styles.step}><b>02</b><span>Connect</span><small>your ENS name</small></div>
+        <div className={ready ? styles.stepDone : styles.step}><b>03</b><span>Top up</span><small>your pocket</small></div>
       </div>
 
       <div className={styles.actions}>
@@ -175,22 +175,22 @@ export default function BrowserBuyerSetup({ onReady, onCancel, requiredHbar = nu
           <span>ENS name</span>
           <input type="text" autoComplete="off" spellCheck={false} placeholder="you.eth" value={ensName} onChange={(event) => setEnsName(event.target.value)} disabled={!walletAddress || Boolean(busy)} />
         </label>
-        <button type="button" className={styles.secondary} onClick={() => void approveBrowser()} disabled={!walletAddress || !ensName.trim() || Boolean(busy)}>{busy === "approve" ? "Approving…" : approved ? "Approve another ENS name" : "Approve browser"}</button>
+        <button type="button" className={styles.secondary} onClick={() => void approveBrowser()} disabled={!walletAddress || !ensName.trim() || Boolean(busy)}>{busy === "approve" ? "Connecting…" : approved ? "Connect with another ENS name" : "Connect this browser"}</button>
         <label className={styles.amount}>
-          <span>Amount to add</span>
+          <span>Top-up amount</span>
           <input type="number" min="2" step="0.1" value={fundAmount} onChange={(event) => setFundAmount(event.target.value)} disabled={!approved || Boolean(busy)} />
           <b>HBAR</b>
         </label>
         <button type="button" className={styles.primary} onClick={() => void fundPocket()} disabled={!approved || Boolean(busy) || Number(fundAmount) < 2}>
-          {busy === "fund" ? "Setting up pocket…" : pocket?.pocket ? "Add HBAR" : "Create pocket and add HBAR"}
+          {busy === "fund" ? "Setting up pocket…" : pocket?.pocket ? "Top up" : "Create pocket and top up"}
         </button>
       </div>
 
       {walletAddress ? <p className={styles.wallet}>Connected <code>{shortenAddress(walletAddress)}</code> · Hedera testnet</p> : null}
-      {approved ? <p className={styles.wallet}>Approved as <strong>{device?.name}</strong> · {shortenAddress(device?.approval?.owner)}</p> : null}
+      {approved ? <p className={styles.wallet}>Connected as <strong>{device?.name}</strong> · {shortenAddress(device?.approval?.owner)}</p> : null}
       {pocket?.pocket ? <p className={styles.balance}>Pocket balance <strong>{formatHbar(pocket.balanceHbar)}</strong>{pocketOwner ? <span> · recovery wallet {shortenAddress(pocketOwner)}</span> : null}</p> : null}
       {ownerMatches && pocket?.pocket && (pocket.recoveryHbar ?? 0) <= 0 ? <button type="button" className={styles.secondary} onClick={() => void finishRecovery()} disabled={Boolean(busy)}>{busy === "recovery" ? "Setting up recovery…" : "Finish pocket recovery setup"}</button> : null}
-      {lastTx ? <p className={styles.tx}>Funding transaction <TxLink txId={lastTx} /></p> : null}
+      {lastTx ? <p className={styles.tx}>Top-up transaction <TxLink txId={lastTx} /></p> : null}
       {recoveryTx ? <p className={styles.tx}>Recovery allowance <TxLink txId={recoveryTx} /></p> : null}
       {notice ? <p className={styles.notice} role="status">{notice}</p> : null}
       {ready ? <button type="button" className={styles.continue} onClick={onReady}>Continue to this listing’s price <span aria-hidden="true">→</span></button> : null}

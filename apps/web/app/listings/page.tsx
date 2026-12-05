@@ -7,7 +7,7 @@ import { publicApiUrl } from "@/lib/public-api";
 
 export const metadata: Metadata = {
   title: "Listings · BuyMyChat",
-  description: "Browse build knowledge listings and buy answers or packs from their creators.",
+  description: "Browse listings and buy an Ask, a Pack or the Chats from their sellers.",
 };
 
 export const revalidate = 30;
@@ -37,7 +37,7 @@ export default async function ListingsPage() {
           <div>
             <p className={styles.kicker}>LISTINGS</p>
             <h1>Useful work,<br /><em>already figured out.</em></h1>
-            <p className={styles.lede}>Browse real published listings. Preview the graph, then buy an answer or pack on its listing page.</p>
+            <p className={styles.lede}>Browse real published listings. Preview the graph, then buy an Ask, the Pack or the Chats on its listing page.</p>
           </div>
           <a className={styles.sellLink} href="/sell">Have build chats to share? <span>Start selling ↗</span></a>
         </header>

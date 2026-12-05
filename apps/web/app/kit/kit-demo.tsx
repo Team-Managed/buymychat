@@ -165,7 +165,7 @@ export default function KitDemo() {
               <h3>Empty state</h3>
               <EmptyState
                 title="No listings yet"
-                description="When a creator publishes an approved feature, it will appear here."
+                description="When a seller publishes a listing, it appears here."
                 action={<Button variant="secondary" size="sm">Browse the graph</Button>}
               />
             </Card>

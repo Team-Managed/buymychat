@@ -134,10 +134,10 @@ async function parentRegistryFor(
   ownerName: string,
 ): Promise<{ registry: Address; ownerLabel: string }> {
   const labels = normalize(ownerName).split(".");
-  if (labels.at(-1) !== "eth") throw new Error("Only Sepolia .eth creator names can publish ENS listings.");
+  if (labels.at(-1) !== "eth") throw new Error("Only Sepolia .eth seller names can publish ENS listings.");
   const path = labels.slice(0, -1).reverse();
   const ownerLabel = path.pop();
-  if (!ownerLabel) throw new Error("Enter a complete creator ENS name.");
+  if (!ownerLabel) throw new Error("Enter your complete ENS name.");
   let registry: Address = ETH_REGISTRY;
   for (const label of path) {
     const next = await client.readContract({ address: registry, abi: registryAbi, functionName: "getSubregistry", args: [label] });

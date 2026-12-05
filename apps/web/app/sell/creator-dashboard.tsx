@@ -339,7 +339,7 @@ export default function CreatorDashboard() {
       const approvedDevice = await approveBrowserDeviceLocally(walletAddress, cleanName);
       setDevice(approvedDevice);
       setName(approvedDevice.name ?? cleanName);
-      setNotice({ kind: "success", text: `This browser is approved locally for ${cleanName}. Seller requests will be signed by MetaMask.` });
+      setNotice({ kind: "success", text: `This browser is connected as ${cleanName}. MetaMask signs seller requests.` });
       const currentPocket = await browserPocketStatus(approvedDevice).catch(() => null);
       setPocket(currentPocket);
     });
@@ -347,11 +347,11 @@ export default function CreatorDashboard() {
 
   async function fundPocket() {
     await run("fund", async () => {
-      if (!device?.approval) throw new Error("Approve this browser before funding its pocket.");
-      if (!walletAddress || !isAddressEqual(walletAddress, device.approval.owner)) throw new Error("Reconnect the MetaMask account that approved this device.");
-      if (device.name !== cleanName) throw new Error("Use the ENS name that approved this browser device.");
+      if (!device?.approval) throw new Error("Connect this browser before topping up its pocket.");
+      if (!walletAddress || !isAddressEqual(walletAddress, device.approval.owner)) throw new Error("Reconnect the MetaMask account that connected this browser.");
+      if (device.name !== cleanName) throw new Error("Use the ENS name this browser is connected with.");
       const amount = Number(fundAmount);
-      if (!Number.isFinite(amount) || amount < 2) throw new Error("Fund at least 2 HBAR so the pocket can cover account creation and recovery setup.");
+      if (!Number.isFinite(amount) || amount < 2) throw new Error("Top up at least 2 HBAR so the pocket can cover account creation and recovery setup.");
       const hash = await sendHederaTransaction(walletAddress, { to: device.address, value: hbarValue(amount) });
       setLastTx(hash);
       await waitForHederaReceipt(hash);
@@ -359,7 +359,7 @@ export default function CreatorDashboard() {
       setDevice(setup.device);
       const currentPocket = await browserPocketStatus(setup.device).catch(() => null);
       setPocket(currentPocket);
-      setNotice({ kind: "success", text: "Pocket funded. Its recovery allowance is set up for this browser." });
+      setNotice({ kind: "success", text: "Pocket topped up. Its recovery allowance is set up for this browser." });
     });
   }
 
@@ -379,13 +379,13 @@ export default function CreatorDashboard() {
           <header className={styles.setupHeader}>
             <div>
               <p className={styles.eyebrow}>SELLER IDENTITY / SEPOLIA</p>
-              <h1 id="seller-setup-title">Build your creator<br /><em>profile.</em></h1>
-              <p className={styles.lede}>Your ENS name is your seller identity. Connect the wallet it points to, verify the record, then approve this browser. Use an existing name; free-name claiming is not available here yet.</p>
+              <h1 id="seller-setup-title">Set up your seller<br /><em>profile.</em></h1>
+              <p className={styles.lede}>Your ENS name is your seller identity. Connect the wallet it points to, verify the record, then connect this browser.</p>
             </div>
             <aside className={styles.setupStatus} aria-label="Seller profile status">
               <span>PROFILE STATUS</span>
               <strong>{nameVerified ? "ENS verified" : walletAddress ? "Name needed" : "Wallet needed"}</strong>
-              <small>Your listings and sales appear here after browser approval.</small>
+              <small>Your listings and sales appear here after you connect this browser.</small>
             </aside>
           </header>
 
@@ -438,12 +438,12 @@ export default function CreatorDashboard() {
               <section className={styles.identityRow}>
                 <span className={approvalCurrent && ownerConnected ? styles.rowIndexDone : styles.rowIndex}>03</span>
                 <div className={styles.rowCopy}>
-                  <h2>Approve this browser</h2>
-                  <p>One MetaMask signature stores this browser approval locally. Seller API requests are signed directly by MetaMask; no device API registration is needed.</p>
+                  <h2>Connect this browser</h2>
+                  <p>One MetaMask signature connects this browser. MetaMask signs seller requests.</p>
                 </div>
                 <div className={styles.rowControls}>
                   <button type="button" className={styles.buttonPrimary} onClick={() => void approveDevice()} disabled={!nameVerified || Boolean(busy)}>
-                    {busy === "approve" ? "Waiting for MetaMask…" : approvalCurrent ? "Renew approval" : "Approve browser"}
+                    {busy === "approve" ? "Waiting for MetaMask…" : approvalCurrent ? "Connect again" : "Connect this browser"}
                   </button>
                   {device?.address ? <code className={styles.address}>Device {shortenAddress(device.address)}</code> : null}
                 </div>
@@ -454,8 +454,8 @@ export default function CreatorDashboard() {
               <p className={styles.eyebrow}>SELLER PROFILE</p>
               <strong className={styles.profileName}>{nameVerified ? cleanName : "ENS name not verified"}</strong>
               <div className={styles.profileRecord}><span>ETH address</span><code>{walletAddress ? shortenAddress(walletAddress) : "Connect MetaMask"}</code></div>
-              <div className={styles.profileRecord}><span>Browser device</span><b>{approved ? "Approved" : approvalCurrent ? "Approval needs checking" : "Not approved"}</b></div>
-              <p>Once verified, this identity owns the listings, prices and sales shown on your dashboard. Pocket funding is optional.</p>
+              <div className={styles.profileRecord}><span>Browser device</span><b>{approved ? "Connected" : approvalCurrent ? "Connection needs checking" : "Not connected"}</b></div>
+              <p>Once verified, this identity owns the listings, prices and sales shown on your dashboard. Topping up the pocket is optional.</p>
             </aside>
           </div>
           {notice ? <p className={`${styles.notice} ${styles[`notice_${notice.kind}`]}`} role="status">{notice.text}</p> : null}
@@ -466,9 +466,9 @@ export default function CreatorDashboard() {
         <>
           <header className={styles.header}>
             <div>
-              <p className={styles.eyebrow}>SELLER / CREATOR DASHBOARD</p>
+              <p className={styles.eyebrow}>SELLER DASHBOARD</p>
               <h1>Your listings.<br /><em>Your work.</em></h1>
-              <p className={styles.lede}><EnsName name={cleanName} href={`/a/${encodeURIComponent(cleanName)}`} /> · connected wallet {shortenAddress(walletAddress)}</p>
+              <p className={styles.lede}><EnsName name={cleanName} href={`/listings?seller=${encodeURIComponent(cleanName)}`} /> · connected wallet {shortenAddress(walletAddress)}</p>
             </div>
             <div className={styles.headerActions}>
               <button type="button" className={styles.buttonPrimary} onClick={() => setShowWorkbench(true)}>Sell a chat <span aria-hidden="true">→</span></button>
@@ -476,7 +476,7 @@ export default function CreatorDashboard() {
             </div>
           </header>
 
-          <section className={styles.metrics} aria-label="Creator sales summary">
+          <section className={styles.metrics} aria-label="Seller sales summary">
             <div><span>Published listings</span><strong>{loadingData && !listings.length ? "…" : listingsError ? "—" : listings.length}</strong></div>
             <div><span>Sales indexed</span><strong>{loadingData && !sales.length ? "…" : salesError ? "—" : sales.length}</strong></div>
             <div><span>Indexed earnings</span><strong>{loadingData && !sales.length ? "…" : salesError ? "—" : formatTinybars(totalEarnings)}</strong></div>
@@ -486,16 +486,16 @@ export default function CreatorDashboard() {
             <section className={styles.pocketPanel}>
               <div>
                 <p className={styles.stepLabel}>OPTIONAL / BUYING FROM THIS BROWSER</p>
-                <h2>Add testnet HBAR to your browser pocket</h2>
-                <p>Publishing does not need a funded pocket. Add at least 2 HBAR only if you also want this browser to buy; the transfer goes to your own device address.</p>
+                <h2>Top up your browser pocket</h2>
+                <p>Publishing doesn&apos;t need a pocket. Top up at least 2 HBAR of testnet HBAR only if this browser should also buy; it goes to your own device address.</p>
                 <a href="https://portal.hedera.com/faucet" target="_blank" rel="noreferrer">Get free testnet HBAR ↗</a>
-                {lastTx ? <p className={styles.txRow}>Funding transaction <TxLink txId={lastTx} /></p> : null}
+                {lastTx ? <p className={styles.txRow}>Top-up transaction <TxLink txId={lastTx} /></p> : null}
               </div>
               <div className={styles.fundControls}>
                 <label className={styles.label} htmlFor="seller-fund-amount">Amount</label>
                 <div className={styles.amountInput}><input id="seller-fund-amount" type="number" min="2" step="0.1" value={fundAmount} onChange={(event) => setFundAmount(event.target.value)} /><span>HBAR</span></div>
                 <button type="button" className={styles.buttonSecondary} onClick={() => void fundPocket()} disabled={Boolean(busy) || Number(fundAmount) < 2}>
-                  {busy === "fund" ? "Funding pocket…" : "Fund browser pocket"}
+                  {busy === "fund" ? "Topping up…" : "Top up"}
                 </button>
               </div>
             </section>
@@ -531,11 +531,11 @@ export default function CreatorDashboard() {
                     ))}
                   </tbody>
                 </table>
-                {listingRows.some((listing) => listing.records === "missing") ? <p className={styles.priceNote}>A listing marked “published · not priced” is in the store, but one or more ENS price records are missing.</p> : null}
-                <p className={styles.priceNote}>Price updates are not available on this branch yet. Listings read their prices from ENS.</p>
+                {listingRows.some((listing) => listing.records === "missing") ? <p className={styles.priceNote}>A listing marked “published · not priced” is published, but one or more ENS price records are missing.</p> : null}
+                <p className={styles.priceNote}>Listings read their prices from ENS.</p>
               </div>
             ) : !listingsError && !loadingData ? (
-            <EmptyState title="No published listings yet" description="Start a new listing to prepare a transcript and save a reviewed draft in this browser." action={<button type="button" className={styles.buttonPrimary} onClick={() => setShowWorkbench(true)}>Prepare a listing <span aria-hidden="true">→</span></button>} />
+            <EmptyState title="No published listings yet" description="Import chats into a new listing and save a reviewed draft in this browser." action={<button type="button" className={styles.buttonPrimary} onClick={() => setShowWorkbench(true)}>Start a listing <span aria-hidden="true">→</span></button>} />
             ) : null}
           </section>
 
@@ -548,7 +548,7 @@ export default function CreatorDashboard() {
                   <tbody>{sales.slice(0, 20).map((sale) => (
                     <tr key={sale.id}>
                       <td><Link className={styles.listingTitle} href={`/l/${encodeURIComponent(sale.listing)}`}>{sale.listing}</Link></td>
-                      <td>{sale.kind}</td>
+                      <td>{sale.kind === "dataset" ? "chats" : sale.kind}</td>
                       <td>{formatTinybars(saleTinybars(sale))}</td>
                       <td>{sale.payerAccount ? shortenAddress(sale.payerAccount) : "—"}</td>
                       <td>{formatDate(sale.createdAt)}</td>

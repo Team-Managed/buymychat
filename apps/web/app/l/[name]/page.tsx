@@ -84,7 +84,7 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
           <p className={styles.name}>{preview.feature.listing}</p>
           <p className={styles.summary}>{records.description || `${preview.feature.nodeCount} approved graph nodes. Preview shows titles and relationships only; paid content is delivered after x402 settlement.`}</p>
           <div className={styles.recordSummary}>
-            <span><small>Creator</small><b>{preview.feature.owner}</b></span>
+            <span><small>Seller</small><b>{preview.feature.owner}</b></span>
             <span><small>Project</small><b>{project || "—"}</b></span>
             {records.askPrice ? <span><small>Ask price</small><b>${records.askPrice} USD</b></span> : null}
             {records.packPrice ? <span><small>Pack price</small><b>${records.packPrice} USD</b></span> : null}
