@@ -6,18 +6,24 @@ import test from "node:test";
 import { collect, render, scrub, toGitHub } from "./export-specs.ts";
 
 const USER = "11111111-2222-3333-4444-555555555555";
+// Key-shaped fixtures are built at run time, so the repo never holds a literal that looks like a key.
+const HEX64 = "ab".repeat(32);
+const TX = `https://sepolia.etherscan.io/tx/0x${"cd".repeat(32)}`;
+const ADDRESS = `0x${"ef".repeat(20)}`;
 
-test("scrub removes emails, keys, user ids, home folders and private terms, and keeps tx ids", () => {
+test("scrub removes emails, keys, user ids, home folders and private terms, and keeps tx hashes and addresses", () => {
   const out = scrub(
     [
       "mail a.b@example.com",
-      "key lin_api_abcdefghijklmnopqrstuvwxyz",
-      "DEPLOYER_PRIVATE_KEY=0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d",
-      "der 302e020100300506032b657004220420aabbccddeeff00112233445566778899aabbccddeeff",
+      `key lin_api_${"a".repeat(24)}`,
+      `DEPLOYER_PRIVATE_KEY=0x${HEX64}`,
+      "`CRON_SECRET=` stays empty, HEDERA_SECRET=short and OPENAI_API_KEY = sk",
+      `const account = privateKeyToAccount("0x${HEX64}")`,
+      `der 302e0201${"00".repeat(24)}`,
       `user ${USER}`,
       "path /Users/someone/.herdr/x",
       "org AcmeCorp-ai",
-      "tx 0.0.7162784@1796382633.691795945 and https://sepolia.etherscan.io/tx/0x7290f26c48774e150fab56f32f536b88c8f087ee02281f529955f9515069d185",
+      `tx 0.0.7162784@1796382633.691795945 and ${TX} from ${ADDRESS}`,
     ].join("\n"),
     [USER],
     ["acmecorp"],
@@ -27,12 +33,14 @@ test("scrub removes emails, keys, user ids, home folders and private terms, and 
     [
       "mail [email removed]",
       "key [key removed]",
-      "DEPLOYER_[key removed]",
+      "DEPLOYER_PRIVATE_KEY=[redacted]",
+      "`CRON_SECRET=` stays empty, HEDERA_SECRET=[redacted] and OPENAI_API_KEY = [redacted]",
+      'const account = privateKeyToAccount("[redacted]")',
       "der [key removed]",
       "user [user id removed]",
       "path ~/.herdr/x",
       "org [redacted]-ai",
-      "tx 0.0.7162784@1796382633.691795945 and https://sepolia.etherscan.io/tx/0x7290f26c48774e150fab56f32f536b88c8f087ee02281f529955f9515069d185",
+      `tx 0.0.7162784@1796382633.691795945 and ${TX} from ${ADDRESS}`,
     ].join("\n"),
   );
 });

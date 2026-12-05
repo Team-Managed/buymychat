@@ -145,6 +145,9 @@ const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
  */
 export function scrub(text: string, userIds: Iterable<string>, terms: string[] = []): string {
   let out = text;
+  // Env-style secrets keep their name and lose the value; so does a 64-hex string right after "private key".
+  out = out.replace(/\b([A-Z0-9_]*(?:PRIVATE_KEY|SECRET|API_KEY)\s*=\s*)[^\s`'"|)]+/g, "$1[redacted]");
+  out = out.replace(/(private[ _]?key[^\n]{0,40}?)(?:0x)?[0-9a-fA-F]{64}\b/gi, "$1[redacted]");
   for (const re of SECRETS) out = out.replace(re, "[key removed]");
   out = out.replace(EMAIL, "[email removed]");
   for (const id of userIds) out = out.replaceAll(id, "[user id removed]");
