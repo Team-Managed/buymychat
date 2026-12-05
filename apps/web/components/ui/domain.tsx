@@ -39,6 +39,7 @@ const nodeStyles: Record<string, string> = {
   library: 'library',
   commit: 'commit',
   feature: 'feature',
+  listing: 'feature',
   chat: 'chat',
   problem: 'problem',
 };
@@ -50,7 +51,8 @@ const nodeLabels: Record<string, string> = {
   file: 'File',
   library: 'Library',
   commit: 'Commit',
-  feature: 'Feature',
+  feature: 'Listing',
+  listing: 'Listing',
   chat: 'Chat',
   problem: 'Problem',
 };
@@ -63,17 +65,20 @@ const nodeMarks: Record<string, string> = {
   library: '⌘',
   commit: '▤',
   feature: '◇',
+  listing: '◇',
   chat: '◷',
   problem: '!',
 };
 
+// The listing's own top node is type "feature" until BMC-79 renames it "listing"; the chip says Listing for both,
+// because "feature" is plain English only (Agent context 9). An unknown type shows its own name.
 export function NodeTypeChip({ type }: { type: string }) {
-  const key = nodeStyles[type] ? type : 'feature';
+  const known = Object.hasOwn(nodeStyles, type);
 
   return (
-    <span className={'ui-node-chip ui-node-chip--' + nodeStyles[key]}>
-      <span className="ui-node-mark" aria-hidden="true">{nodeMarks[key]}</span>
-      {nodeLabels[key]}
+    <span className={'ui-node-chip ui-node-chip--' + (known ? nodeStyles[type] : 'problem')}>
+      <span className="ui-node-mark" aria-hidden="true">{known ? nodeMarks[type] : '·'}</span>
+      {known ? nodeLabels[type] : type.replaceAll('_', ' ')}
     </span>
   );
 }

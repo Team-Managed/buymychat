@@ -117,7 +117,7 @@ export default async function HomePage() {
       </section>
 
       <section className="stats-band" aria-labelledby="stats-title">
-        <h2 id="stats-title" className="sr-only">Live market stats</h2>
+        <h2 id="stats-title" className="sr-only">Live stats</h2>
         <div className="wrap stats-grid">
           {live.listings?.length ? (
             <StatTile label="Listings" value={live.listings.length} source="Store" />
