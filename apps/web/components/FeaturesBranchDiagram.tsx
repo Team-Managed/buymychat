@@ -1,7 +1,7 @@
 import { HowItWorksBridge } from "./HowItWorksBridge";
 
 const USER_FLOWS = [
-  { step: "01", title: "Ingest and redact" },
+  { step: "01", title: "Import and redact" },
   { step: "02", title: "Approve and publish" },
   { step: "03", title: "Sell to agents" },
 ];

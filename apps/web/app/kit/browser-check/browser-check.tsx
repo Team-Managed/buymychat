@@ -91,7 +91,7 @@ function hasSyntheticMarker(text: string): boolean {
 
 function exactRule(value: string) {
   const escaped = value.trim().replace(/[.*+?^$()|[\]\\]/g, "\\$&");
-  return escaped ? { pattern: escaped, reason: "Creator-added browser rule" } : null;
+  return escaped ? { pattern: escaped, reason: "Seller-added browser rule" } : null;
 }
 
 function previewTurns(turns: Turn[]): string {
@@ -108,7 +108,7 @@ function previewTurns(turns: Turn[]): string {
 
 export default function BrowserCheck() {
   const [raw, setRaw] = useState("");
-  const [sourceName, setSourceName] = useState("Pasted transcript");
+  const [sourceName, setSourceName] = useState("Pasted chat");
   const [source, setSource] = useState<Source>("claude-code");
   const [synthetic, setSynthetic] = useState(false);
   const [manualTerms, setManualTerms] = useState("");
@@ -124,7 +124,7 @@ export default function BrowserCheck() {
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState<Notice>({
     kind: "info",
-    text: "Choose a local transcript or try the labeled synthetic sample.",
+    text: "Choose a local chat or try the labeled synthetic sample.",
   });
 
   const manualRedactions = useMemo(
@@ -174,7 +174,7 @@ export default function BrowserCheck() {
 
   function parseLocally() {
     if (!raw.trim()) {
-      setNotice({ kind: "error", text: "Choose a JSONL file or paste transcript text first." });
+      setNotice({ kind: "error", text: "Choose a JSONL file or paste chat text first." });
       return;
     }
     try {
@@ -184,7 +184,7 @@ export default function BrowserCheck() {
       const result = parseChatTextWithMeta(raw, { source, synthetic: markedSynthetic });
       if (!result.sessionId) throw new Error("This file has no session id inside it.");
       if (result.turns.length === 0) {
-        throw new Error("No transcript turns were recognized. Check the selected source format.");
+        throw new Error("No chat turns were recognized. Check the selected source format.");
       }
       const next: ParsedChat = {
         meta: {
@@ -204,13 +204,13 @@ export default function BrowserCheck() {
       setActiveDraft(null);
       setNotice({ kind: "success", text: "Parsed " + result.turns.length + " turns locally. No network request was made." });
     } catch (error) {
-      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Transcript parsing failed." });
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Chat parsing failed." });
     }
   }
 
   function redactLocally() {
     if (!parsed) {
-      setNotice({ kind: "error", text: "Parse the transcript before running redaction." });
+      setNotice({ kind: "error", text: "Parse the chat before running redaction." });
       return;
     }
     try {
@@ -232,7 +232,7 @@ export default function BrowserCheck() {
         kind: leaks.length ? "error" : "success",
         text: leaks.length
           ? "Local rules ran, but the leak scanner still found " + leaks.length + " possible issue(s). Review before sending anything."
-          : "Local rules redacted " + result.spans.length + " item(s). The raw transcript is still only in this browser.",
+          : "Local rules redacted " + result.spans.length + " item(s). The raw chat is still only in this browser.",
       });
     } catch (error) {
       setNotice({ kind: "error", text: error instanceof Error ? error.message : "Local redaction failed." });
@@ -246,7 +246,7 @@ export default function BrowserCheck() {
   }
 
   function modelCaller(activeDevice: BrowserDevice) {
-    if (!owner.trim()) throw new Error("Enter the creator ENS name whose device is approved for model calls.");
+    if (!owner.trim()) throw new Error("Enter your ENS name, whose device is approved for model calls.");
     return createBrowserModelCaller({
       apiUrl: "",
       owner: owner.trim(),
@@ -256,7 +256,7 @@ export default function BrowserCheck() {
 
   async function reviewWithModel() {
     if (!parsed) {
-      setNotice({ kind: "error", text: "Parse a transcript before asking for the signed privacy review." });
+      setNotice({ kind: "error", text: "Parse a chat before asking for the signed privacy review." });
       return;
     }
     setBusy("review");
@@ -370,7 +370,7 @@ export default function BrowserCheck() {
           <h1>See the pipeline<br /><em>run on this device.</em></h1>
           <p className={styles.lede}>Parse a session, inspect its redactions, then sign a model call and keep the proposed graph in this browser.</p>
           <div className={styles.pills}>
-            <span><i /> Raw transcript stays local</span>
+            <span><i /> Raw chat stays local</span>
             <span><i /> Shared vault core</span>
             {synthetic ? <span className={styles.synthetic}>SYNTHETIC SAMPLE</span> : null}
           </div>
@@ -392,22 +392,22 @@ export default function BrowserCheck() {
       </section>
 
       <div className={styles.content}>
-        <section className={styles.mainColumn} aria-label="Transcript pipeline">
+        <section className={styles.mainColumn} aria-label="Chat pipeline">
           <article className={styles.panel}>
             <div className={styles.panelHead}>
               <div><p className={styles.kicker}>01 / INPUT</p><h2>Bring a session in</h2></div>
               {synthetic ? <span className={styles.synthetic}>SYNTHETIC</span> : null}
             </div>
-            <p className={styles.panelIntro}>Pick a JSONL file from your device, or paste transcript text. Reading and parsing happen in this tab.</p>
+            <p className={styles.panelIntro}>Pick a JSONL file from your device, or paste chat text. Reading and parsing happen in this tab.</p>
             <label className={styles.dropZone}>
               <input type="file" accept=".jsonl,application/jsonl,application/x-ndjson" onChange={(event) => void chooseFile(event.target.files?.[0])} />
               <span className={styles.uploadMark}>＋</span>
-              <span><b>Choose a transcript</b><small>JSONL · read locally in this browser</small></span>
+              <span><b>Import a chat</b><small>JSONL · read locally in this browser</small></span>
               <span className={styles.fileAction}>Browse files</span>
             </label>
             
             <div className={styles.orRow}><span /> OR PASTE JSONL <span /></div>
-            <label className={styles.fieldLabel} htmlFor="transcript">Transcript text</label>
+            <label className={styles.fieldLabel} htmlFor="transcript">Chat text</label>
             <textarea
               id="transcript"
               className={styles.codeInput}
@@ -416,13 +416,13 @@ export default function BrowserCheck() {
               placeholder="Paste Claude Code or BuyMyChat local-agent JSONL here…"
               onChange={(event) => {
                 setRaw(event.target.value);
-                setSourceName("Pasted transcript");
+                setSourceName("Pasted chat");
                 clearPipeline();
               }}
             />
             <div className={styles.formGrid}>
               <label className={styles.field}>
-                <span>Transcript format</span>
+                <span>Chat format</span>
                 <select value={source} onChange={(event) => { setSource(event.target.value as Source); clearPipeline(); }}>
                   <option value="claude-code">Claude Code</option>
                   <option value="local-agent">BuyMyChat local-agent</option>
@@ -533,10 +533,10 @@ export default function BrowserCheck() {
               {busy === "device" ? "Opening IndexedDB…" : device ? "Reload browser device" : "Create browser device"}
             </button>
             <label className={styles.field}>
-              <span>Creator ENS name</span>
+              <span>Your ENS name</span>
               <input value={owner} onChange={(event) => setOwner(event.target.value)} placeholder="you.buymychat.eth" autoComplete="off" />
             </label>
-            <p className={styles.tinyNote}>The device must be approved for this creator before hosted model calls succeed. A new local key alone does not grant access.</p>
+            <p className={styles.tinyNote}>The device must be approved for this seller before hosted model calls succeed. A new local key alone does not grant access.</p>
           </article>
 
           <article className={styles.sidePanel}>
