@@ -157,12 +157,51 @@ export async function getModelUsage(sql: Sql, owner: string, day: string): Promi
   return { inputTokens: Number(row?.input_tokens ?? 0), outputTokens: Number(row?.output_tokens ?? 0) };
 }
 
-export async function addModelUsage(sql: Sql, owner: string, day: string, inputTokens: number, outputTokens: number): Promise<void> {
-  await sql.query(
-    `INSERT INTO model_usage (owner, day, input_tokens, output_tokens) VALUES ($1, $2, $3, $4)
+export type Tokens = { inputTokens: number; outputTokens: number };
+
+/** The row that counts every creator together. Real owners are normalized ENS names, so they never equal it. */
+export const ALL_CREATORS = "*";
+
+// One statement: the row only grows while it stays within the cap, so parallel requests can't all pass.
+async function reserveRow(sql: Sql, owner: string, day: string, tokens: Tokens, cap: Tokens): Promise<boolean> {
+  const rows = await sql.query(
+    `INSERT INTO model_usage (owner, day, input_tokens, output_tokens)
+     SELECT $1, $2::date, $3::bigint, $4::bigint WHERE $3::bigint <= $5::bigint AND $4::bigint <= $6::bigint
      ON CONFLICT (owner, day) DO UPDATE SET
        input_tokens = model_usage.input_tokens + excluded.input_tokens,
-       output_tokens = model_usage.output_tokens + excluded.output_tokens`,
-    [owner, day, inputTokens, outputTokens],
+       output_tokens = model_usage.output_tokens + excluded.output_tokens
+     WHERE model_usage.input_tokens + excluded.input_tokens <= $5::bigint
+       AND model_usage.output_tokens + excluded.output_tokens <= $6::bigint
+     RETURNING 1`,
+    [owner, day, tokens.inputTokens, tokens.outputTokens, cap.inputTokens, cap.outputTokens],
   );
+  return rows.length > 0;
+}
+
+/** Adds tokens to these owners' rows for the day; negative counts give a reservation back. */
+export async function adjustModelUsage(sql: Sql, owners: string[], day: string, delta: Tokens): Promise<void> {
+  await sql.query(
+    `UPDATE model_usage SET input_tokens = input_tokens + $3::bigint, output_tokens = output_tokens + $4::bigint
+     WHERE owner = ANY($1::text[]) AND day = $2::date`,
+    [owners, day, delta.inputTokens, delta.outputTokens],
+  );
+}
+
+/**
+ * Reserves a call's tokens against the creator's daily cap and the all-creators cap, before the call is made.
+ * Returns which cap would be passed, or "ok".
+ */
+export async function reserveModelTokens(
+  sql: Sql,
+  owner: string,
+  day: string,
+  tokens: Tokens,
+  caps: { owner: Tokens; all: Tokens },
+): Promise<"ok" | "owner" | "all"> {
+  if (!(await reserveRow(sql, owner, day, tokens, caps.owner))) return "owner";
+  if (!(await reserveRow(sql, ALL_CREATORS, day, tokens, caps.all))) {
+    await adjustModelUsage(sql, [owner], day, { inputTokens: -tokens.inputTokens, outputTokens: -tokens.outputTokens });
+    return "all";
+  }
+  return "ok";
 }
