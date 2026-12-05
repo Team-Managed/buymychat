@@ -11,10 +11,15 @@ export default function ListingBuy({ listing, synthetic, prices, maxSpendUsd }: 
   }
   return (
     <div>
-      {prices.ask || prices.pack ? (
-        <BrowserPurchaseActions listing={listing} synthetic={synthetic} maxSpendUsd={maxSpendUsd} askPrice={usdLabel(prices.ask)} packPrice={usdLabel(prices.pack)} />
-      ) : null}
-      {prices.chats ? <EmptyState title="Buy the Chats" description="From the CLI, the MCP or any x402 agent: see “Use it from anywhere” below." /> : null}
+      <BrowserPurchaseActions
+        listing={listing}
+        synthetic={synthetic}
+        maxSpendUsd={maxSpendUsd}
+        askPrice={usdLabel(prices.ask)}
+        packPrice={usdLabel(prices.pack)}
+        chatsPrice={usdLabel(prices.chats)}
+        title={prices.chats ? "Ask, or buy the Pack or the Chats" : undefined}
+      />
     </div>
   );
 }
