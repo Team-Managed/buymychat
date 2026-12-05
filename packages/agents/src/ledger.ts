@@ -56,6 +56,7 @@ const toEntry = (r: Row): LedgerEntry => ({
  * sequence number (BMC-20). One statement claims the rows, so two calls never send the same entry. A claim that
  * failed is retried by a later call after 5 minutes, well past a broker call's 120 s. At most 10 go per call, so a
  * backlog can't outlast the function; the rest go with later calls. Returns how many were submitted.
+ * shortcut: only the next paid call retries a failed submit; add a flush (script or cron) if an entry is ever left behind.
  */
 export async function submitPending(sql: Sql, submit: (message: string) => Promise<string>): Promise<number> {
   const rows = await sql.query(
