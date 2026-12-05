@@ -13,7 +13,7 @@ import { creatorCredentials, postToApi } from "./api.ts";
 import { ingestSessionToDb } from "./extract.ts";
 import { parseSessionWithMeta } from "./parse.ts";
 import { buildPublishBody, defaultProjectName } from "./publish.ts";
-import { approveAll, listFeatureReviews, proposedNodes, setReviewStatus, type ReviewItem } from "./review.ts";
+import { approveAll, listFeatureReviews, proposedNodes, ReviewRefused, setReviewStatus, type ReviewItem } from "./review.ts";
 import { signPublish } from "./sign.ts";
 import {
   loadKeepList,
@@ -258,12 +258,15 @@ async function prepareRedactedSession(
   return { redacted, leakFindings: scanForLeaks(redacted.turns) };
 }
 
-function renderReviewItem({ node, quotes }: ReviewItem, index: number, total: number): string {
+function renderReviewItem({ node, quotes, leaks }: ReviewItem, index: number, total: number): string {
   const lines = [``, `[${index + 1}/${total}] ${node.type}  ${node.id}${node.synthetic ? "  (synthetic)" : ""}`, `Title: ${node.title}`];
   if (node.body) lines.push("", node.body);
   // The quotes are published with the node, so the reviewer sees each one exactly as it will go out.
   for (const quote of quotes) {
     lines.push("", `Quote from session ${quote.sessionHash}${quote.marks.length ? ` (redacted: ${quote.marks.join(", ")})` : ""}:`, `  > ${quote.quote ?? "(no quote)"}`);
+  }
+  if (leaks.length > 0) {
+    lines.push("", `The leak scanner still finds: ${leaks.join("; ")}. This node can only be rejected or skipped.`);
   }
   return lines.join("\n");
 }
@@ -283,7 +286,13 @@ async function reviewInteractively(db: DatabaseSync, featureId: string): Promise
         const key = (await rl.question("[a]pprove, [r]eject, [s]kip, [q]uit? ").catch(() => "q")).trim().toLowerCase();
         if (key === "a" || key === "r") {
           const status = key === "a" ? "approved" : "rejected";
-          setReviewStatus(db, featureId, item.node.id, status);
+          try {
+            setReviewStatus(db, featureId, item.node.id, status);
+          } catch (error) {
+            if (!(error instanceof ReviewRefused)) throw error;
+            console.log(error.message);
+            continue;
+          }
           tally[status]++;
           break;
         }
@@ -331,15 +340,16 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
         const featureId = opts.featureId;
         // Rejections go first, so "--reject a --approve-all" approves everything except a.
         for (const nodeId of opts.reject) setReviewStatus(db, featureId, nodeId, "rejected");
-        const approved = opts.approveAll ? approveAll(db, featureId) : [];
+        const { approved, refused } = opts.approveAll ? approveAll(db, featureId) : { approved: [], refused: [] };
         console.log(
           JSON.stringify(
-            { command: "review", featureId, rejected: opts.reject, approved, next: `vault publish ${featureId} --listing <name.your-ens.eth>` },
+            { command: "review", featureId, rejected: opts.reject, approved, refused, next: `vault publish ${featureId} --listing <name.your-ens.eth>` },
             null,
             2,
           ),
         );
-        return 0;
+        // Refused nodes stay proposed; a non-zero exit tells scripts that not everything was approved.
+        return refused.length > 0 ? 1 : 0;
       }
       await reviewInteractively(db, opts.featureId);
     } finally {
