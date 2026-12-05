@@ -12,7 +12,7 @@ import { getEthereumProvider } from "@/lib/browser-wallet";
 import { parseGithub } from "@/lib/github";
 import { publicApiBase, publicApiUrl } from "@/lib/public-api";
 import { READY, publishProject, uploadChat } from "@/lib/sell-deps";
-import type { DraftChat, ListingDraft, PublishSettings } from "@/lib/sell-drafts";
+import { publishBody, type DraftChat, type ListingDraft, type PublishSettings } from "@/lib/sell-drafts";
 import { checkListingRecords, listingRecordValues, writeListingEnsRecords, type ListingRecordInput } from "@/lib/sell-ens";
 import { LinkCard, RepoCard } from "./rich-links";
 import type { Notice } from "./sell-workbench";
@@ -20,25 +20,6 @@ import styles from "./sell.module.css";
 
 const ensClient = createPublicClient({ chain: sepolia, transport: http() });
 const MAX_PUBLISH_BYTES = 512 * 1024;
-
-/** What `POST /api/publish` receives: approved nodes, links between them and their quotes, nothing else. */
-export function publishBody(draft: ListingDraft, seller: string, listing: string) {
-  const nodes = draft.nodes
-    .filter((node) => node.status === "approved")
-    .map(({ status: _status, synthetic: _synthetic, ...node }) => node);
-  const ids = new Set(nodes.map((node) => node.id));
-  return {
-    // Wire names until BMC-79 changes the signed Publish message: owner is the seller, featureId the label, sessionHash the chat id.
-    owner: seller,
-    featureId: draft.rootId,
-    project: publishProject(draft.settings.project, seller),
-    listing,
-    synthetic: draft.nodes.some((node) => node.synthetic),
-    nodes,
-    edges: draft.edges.filter((edge) => ids.has(edge.src) && ids.has(edge.dst)),
-    provenance: draft.provenance.filter((row) => ids.has(row.nodeId)).map(({ chatHash, ...row }) => ({ ...row, sessionHash: chatHash })),
-  };
-}
 
 /** The MetaMask account, asking for access only if this site has none (no chain switch: the ENS writer moves to Sepolia). */
 async function walletAccount(): Promise<Address> {
@@ -102,7 +83,7 @@ export default function PublishStep({ draft, chats, seller, device, onSettings, 
     github: github ?? "",
     links: settings.links.filter((link) => link.label.trim() || link.url.trim()),
   };
-  const body = useMemo(() => publishBody(draft, seller, listing), [draft, seller, listing]);
+  const body = useMemo(() => publishBody(draft, seller, listing, publishProject(draft.settings.project, seller)), [draft, seller, listing]);
   const bodyBytes = new TextEncoder().encode(JSON.stringify(body)).length;
   const root = draft.nodes.find((node) => node.id === draft.rootId);
   const approvedKnowledge = draft.nodes.filter((node) => node.status === "approved" && node.id !== draft.rootId && node.type !== "chat").length;

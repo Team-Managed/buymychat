@@ -151,3 +151,25 @@ export function isListingLabel(label: string): boolean {
 export function labelFromTitle(title: string): string {
   return title.toLowerCase().trim().replace(/[^a-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 63).replace(/-$/, "");
 }
+
+/**
+ * What `POST /api/publish` receives, and nothing else: approved nodes, the links between two approved nodes, and the
+ * approved nodes' quotes. Everything else in the draft stays in this browser.
+ */
+export function publishBody(draft: ListingDraft, seller: string, listing: string, project: string) {
+  const nodes = draft.nodes
+    .filter((node) => node.status === "approved")
+    .map(({ status: _status, synthetic: _synthetic, ...node }) => node);
+  const ids = new Set(nodes.map((node) => node.id));
+  return {
+    // Wire names until BMC-79 changes the signed Publish message: owner is the seller, featureId the label, sessionHash the chat id.
+    owner: seller,
+    featureId: draft.rootId,
+    project,
+    listing,
+    synthetic: draft.nodes.some((node) => node.synthetic),
+    nodes,
+    edges: draft.edges.filter((edge) => ids.has(edge.src) && ids.has(edge.dst)),
+    provenance: draft.provenance.filter((row) => ids.has(row.nodeId)).map(({ chatHash, ...row }) => ({ ...row, sessionHash: chatHash })),
+  };
+}
