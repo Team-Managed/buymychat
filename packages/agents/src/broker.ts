@@ -1,14 +1,17 @@
 import "server-only";
 import { callOpenAiJson } from "@buymychat/vault";
 import type { DeviceFile } from "@buymychat/wallet/device";
+import { deviceClient } from "@buymychat/wallet/pocket";
 import { createPayment, HBAR_ASSET, refundPayment, X402_NETWORK } from "@buymychat/wallet/x402";
+import { TopicMessageSubmitTransaction } from "@hiero-ledger/sdk";
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import type { PaymentRequirements, ResourceInfo } from "@x402/core/types";
 import type { Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { HttpError } from "./auth.ts";
+import type { Sql } from "./db.ts";
 import { ANSWER_MODEL, ANSWER_SCHEMA, MAX_QUESTION_CHARS } from "./knowledge.ts";
-import { hbar, recordEntries, type LedgerEntry } from "./ledger.ts";
+import { hbar, recordEntries, REFUND_NOTE, submitPending, type LedgerEntry } from "./ledger.ts";
 import { LISTING_KEYS, offerFor, sell, usdToTinybars, type Offer, type Paid, type PaidDeps } from "./paid.ts";
 import { respond } from "./publish.ts";
 import { rankListings } from "./store.ts";
@@ -54,6 +57,24 @@ export function brokerPayer(env: NodeJS.ProcessEnv = process.env): DeviceFile | 
   if (!pocket || !key) return null;
   const privateKey = (key.startsWith("0x") ? key : `0x${key}`) as Hex;
   return { privateKey, address: privateKeyToAccount(privateKey).address, createdAt: "", pocket };
+}
+
+/**
+ * Submits the books' new entries to the HCS ledger topic (HCS_LEDGER_TOPIC_ID), paid and signed by the broker (BMC-20).
+ * The route runs it in after(), so the buyer never waits on Hedera. Neon stays the index; each row gets its sequence number.
+ */
+export async function publishLedger(sql: Sql, payer: DeviceFile, topicId: string): Promise<void> {
+  const client = deviceClient(payer);
+  try {
+    await submitPending(sql, async (message) => {
+      const response = await new TopicMessageSubmitTransaction().setTopicId(topicId).setMessage(message).execute(client);
+      return String((await response.getReceipt(client)).topicSequenceNumber);
+    });
+  } catch (error) {
+    console.error("broker HCS publish failed:", error instanceof Error ? error.message : "unknown error");
+  } finally {
+    client.close();
+  }
 }
 
 type Slice = {
@@ -254,7 +275,7 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
   if (sale.paid) {
     const buyer = sale.paid.payer ?? "";
     entries.push({ v: 1, kind: "earn", amount: hbar(price), token: "HBAR", counterparty: buyer, txId: sale.paid.transaction, listing: BROKER_ENS, note: "", ts });
-    if (sale.refund) entries.push({ v: 1, kind: "spend", amount: hbar(price), token: "HBAR", counterparty: buyer, txId: sale.refund, listing: BROKER_ENS, note: "refund: no listing could sell an answer", ts });
+    if (sale.refund) entries.push({ v: 1, kind: "spend", amount: hbar(price), token: "HBAR", counterparty: buyer, txId: sale.refund, listing: BROKER_ENS, note: REFUND_NOTE, ts });
   }
   // The buyer has the reply either way; a lost entry is still on HashScan.
   await recordEntries(deps.sql, entries).catch((error) => console.error("broker ledger write failed:", error instanceof Error ? error.message : "unknown error"));
