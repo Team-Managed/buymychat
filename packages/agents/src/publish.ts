@@ -7,7 +7,7 @@ export type PublishLimits = { maxBytes: number; maxListingsPerSeller: number; ma
 
 // Any ENS name can publish, and test-network names are free, so the store needs ceilings.
 // shortcut: counts are read before the write, so two parallel publishes of new listings can pass a limit by one each.
-export const PUBLISH_LIMITS: PublishLimits = { maxBytes: 512_000, maxListingsPerSeller: 20, maxListingsTotal: 500 };
+export const PUBLISH_LIMITS: PublishLimits = { maxBytes: 512_000, maxListingsPerSeller: 100, maxListingsTotal: 2_000 };
 
 export type HandlerResult = { status: number; body: Record<string, unknown> };
 
