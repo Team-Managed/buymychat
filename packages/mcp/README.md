@@ -64,7 +64,7 @@ Every sale pays your own `<label>.buymychat.eth` name, so no tool asks for a pay
 | `ask({ question, listing? })` | One paid answer, with citations, from a listing, or from the Broker across all listings when no listing is given |
 | `buy({ listing, product })` | Buys a Pack (`pack`) or the redacted full chats (`chats`) and saves it under `.buymychat/` in your project |
 | `balance()` | The pocket's balance, its refill budget, what this session spent, and how to top up |
-| `download`, `purchases` | Download again for free from any device of the same wallet. Not available yet |
+| `download({ listing, product })`, `purchases()` | Download a Pack or Chats again for free, at its current version, from any device of the wallet that bought it; and that wallet's purchases. `buy` does the same when the wallet already bought it, so nobody pays twice |
 | `import({ listing, title?, chats?, folder? })` | Seller: imports the picked chats into a listing. Without `chats` it lists this project's chats and imports nothing |
 | `review_list({ listing? })`, `review_set({ listing, nodeIds, status })` | Seller: the proposed nodes with their quotes; approve or reject them |
 | `publish({ listing, project?, askPrice?, packPrice?, chatsPrice?, tags?, github?, links?, replace? })` | Seller: publishes the approved nodes, then the ENS records step. A missing price means that product isn't for sale |
