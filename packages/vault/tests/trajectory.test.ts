@@ -1,11 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   capToolOutput,
   dropThirdPartyOutput,
   DROPPED_THIRD_PARTY,
+  approveTrajectory,
+  checkTrajectoryApproval,
   exportTrajectory,
   TrajectoryRefused,
+  writeTrajectoryExport,
 } from "../src/trajectory.ts";
 import type { ParsedSession, Turn } from "../src/types.ts";
 
@@ -124,4 +130,32 @@ test("exportTrajectory refuses instead of falling back when the model can't revi
     (error: unknown) => error instanceof TrajectoryRefused && /not reviewed by the model/.test(error.message),
   );
   await assert.rejects(() => exportTrajectory(session(), { apiKey: "" }), TrajectoryRefused);
+});
+
+test("the creator's sign-off is bound to the exact file: editing it voids the approval", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-trajectory-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const approvalsPath = path.join(dir, "approvals.json");
+  const options = { dir, approvalsPath };
+
+  const exported = await exportTrajectory(session(), { apiKey: "test-key", fetchFn: stubModel() });
+  const written = writeTrajectoryExport(exported, dir);
+  assert.equal(written.sessionHash, "abcd1234abcd1234");
+  const review = fs.readFileSync(written.markdownPath, "utf8");
+  assert.match(review, /# Training data review: Fix tests/);
+  assert.match(review, /\[DROPPED:third_party\]/);
+  assert.match(review, /vault trajectory approve abcd1234abcd1234/);
+
+  assert.deepEqual(checkTrajectoryApproval("abcd1234abcd1234", options), { approved: false, reason: "not approved" });
+  assert.throws(() => approveTrajectory("abcd1234abcd1234", [" "], options), /Name everyone/);
+
+  const approval = approveTrajectory("abcd1234abcd1234", ["Kunal", "Tyra"], options);
+  assert.equal(approval.sha256, written.sha256);
+  assert.equal(checkTrajectoryApproval("abcd1234abcd1234", options).approved, true);
+
+  fs.appendFileSync(written.jsonlPath, "{\"sneaky\":\"edit\"}\n");
+  assert.deepEqual(checkTrajectoryApproval("abcd1234abcd1234", options), {
+    approved: false,
+    reason: "the file changed after it was approved",
+  });
 });

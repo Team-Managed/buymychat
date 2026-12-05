@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { redactSession, scanForLeaks, type ContextualPiiOptions, type RedactOptions } from "./redact.ts";
 import type { ParsedSession, RedactionSpan, Turn } from "./types.ts";
 
@@ -213,4 +216,134 @@ export async function exportTrajectory(
   }
   const records = buildTrajectoryRecords(capped.turns, redacted.meta, [...stripped.spans, ...redacted.spans]);
   return { records, jsonl: records.map((record) => JSON.stringify(record)).join("\n") + "\n" };
+}
+
+const FENCE = "~~~~";
+
+function quoteBlock(text: string, lang = "text"): string {
+  return `${FENCE}${lang}\n${text}\n${FENCE}`;
+}
+
+/** A readable copy for the creator to check before signing off. Redactions, drops and trims stay visible. */
+export function renderReviewMarkdown(records: TrajectoryRecord[]): string {
+  const main = records.find((record) => !record.sidechain) ?? records[0];
+  const lines = [
+    `# Training data review: ${main?.title ?? main?.id ?? "session"}`,
+    "",
+    `Session \`${main?.id ?? ""}\` · ${TRAJECTORY_FORMAT} · licence \`${DATASET_LICENCE}\`${main?.synthetic ? " · SYNTHETIC" : ""}`,
+    "",
+    "Read every message below before you approve. Redactions show as `[REDACTED:*]`, dropped third-party output as `[DROPPED:third_party]`, and trimmed output as `[TRUNCATED n chars]`. Approve only when nothing private is left:",
+    "",
+    `    vault trajectory approve ${main?.id ?? "<sessionHash>"} --consent "Name One,Name Two"`,
+  ];
+  for (const [index, record] of records.entries()) {
+    const s = record.stats;
+    lines.push(
+      "",
+      `## Record ${index + 1}: ${record.sidechain ? "subagent chat" : "main conversation"} (\`${record.id}\`)`,
+      "",
+      `${s.turns} turns, ${s.toolCalls} tool calls, ${s.droppedThirdParty} third-party outputs dropped, ${s.truncated} outputs trimmed, ${record.redaction.spans} redactions, ${s.chars} characters.`,
+    );
+    for (const [n, message] of record.messages.entries()) {
+      if (message.role === "user") {
+        lines.push("", `### ${n + 1}. User`, "", quoteBlock(message.content));
+      } else if (message.role === "tool") {
+        lines.push("", `### ${n + 1}. Tool result (call \`${message.tool_call_id}\`)`, "", quoteBlock(message.content));
+      } else {
+        lines.push("", `### ${n + 1}. Assistant`);
+        if (message.content) lines.push("", quoteBlock(message.content));
+        for (const call of message.tool_calls ?? []) {
+          lines.push("", `Tool call \`${call.function.name}\` (\`${call.id}\`):`, "", quoteBlock(call.function.arguments, "json"));
+        }
+      }
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+export const DEFAULT_TRAJECTORY_DIR = path.join("data", "trajectories");
+export const DEFAULT_APPROVALS_FILE = path.join("data", "trajectory-approvals.json");
+
+export type TrajectoryApproval = {
+  sessionHash: string;
+  sha256: string;
+  approvedAt: string;
+  consent: string[];
+};
+
+export function sha256File(filePath: string): string {
+  return createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
+}
+
+/** Writes `<hash>.jsonl` and its review copy `<hash>.md`. Returns their paths and the file's sha256. */
+export function writeTrajectoryExport(
+  exported: TrajectoryExport,
+  dir: string = DEFAULT_TRAJECTORY_DIR,
+): { sessionHash: string; jsonlPath: string; markdownPath: string; sha256: string } {
+  const sessionHash = exported.records.find((record) => !record.sidechain)?.id ?? exported.records[0]?.id;
+  if (!sessionHash) {
+    throw new TrajectoryRefused("The session has no messages to export.");
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  const jsonlPath = path.join(dir, `${sessionHash}.jsonl`);
+  const markdownPath = path.join(dir, `${sessionHash}.md`);
+  fs.writeFileSync(jsonlPath, exported.jsonl, "utf8");
+  fs.writeFileSync(markdownPath, renderReviewMarkdown(exported.records), "utf8");
+  return { sessionHash, jsonlPath, markdownPath, sha256: sha256File(jsonlPath) };
+}
+
+function readApprovals(approvalsPath: string): TrajectoryApproval[] {
+  if (!fs.existsSync(approvalsPath)) return [];
+  const parsed: unknown = JSON.parse(fs.readFileSync(approvalsPath, "utf8"));
+  if (!Array.isArray(parsed)) {
+    throw new Error(`Invalid approvals file at ${approvalsPath}: expected a JSON array`);
+  }
+  return parsed as TrajectoryApproval[];
+}
+
+/**
+ * Records the creator's sign-off on the exact exported file. `consent` names everyone in the chat who agreed
+ * to the sale. A later change to the file voids the approval (see checkTrajectoryApproval).
+ */
+export function approveTrajectory(
+  sessionHash: string,
+  consent: string[],
+  options: { dir?: string; approvalsPath?: string; now?: Date } = {},
+): TrajectoryApproval {
+  const names = consent.map((name) => name.trim()).filter(Boolean);
+  if (names.length === 0) {
+    throw new Error("Name everyone in the chat who agreed to the sale, for example --consent \"Kunal,Tyra\".");
+  }
+  const jsonlPath = path.join(options.dir ?? DEFAULT_TRAJECTORY_DIR, `${sessionHash}.jsonl`);
+  if (!fs.existsSync(jsonlPath)) {
+    throw new Error(`No export at ${jsonlPath}. Run vault trajectory export first.`);
+  }
+  const approvalsPath = options.approvalsPath ?? DEFAULT_APPROVALS_FILE;
+  const approval: TrajectoryApproval = {
+    sessionHash,
+    sha256: sha256File(jsonlPath),
+    approvedAt: (options.now ?? new Date()).toISOString(),
+    consent: names,
+  };
+  const others = readApprovals(approvalsPath).filter((entry) => entry.sessionHash !== sessionHash);
+  fs.mkdirSync(path.dirname(approvalsPath), { recursive: true });
+  fs.writeFileSync(approvalsPath, `${JSON.stringify([...others, approval], null, 2)}\n`, "utf8");
+  return approval;
+}
+
+/** True only if the session was approved and its file still has exactly the approved content. */
+export function checkTrajectoryApproval(
+  sessionHash: string,
+  options: { dir?: string; approvalsPath?: string } = {},
+): { approved: true; approval: TrajectoryApproval } | { approved: false; reason: string } {
+  const approval = readApprovals(options.approvalsPath ?? DEFAULT_APPROVALS_FILE).find(
+    (entry) => entry.sessionHash === sessionHash,
+  );
+  if (!approval) return { approved: false, reason: "not approved" };
+  const jsonlPath = path.join(options.dir ?? DEFAULT_TRAJECTORY_DIR, `${sessionHash}.jsonl`);
+  if (!fs.existsSync(jsonlPath)) return { approved: false, reason: "export file is missing" };
+  if (sha256File(jsonlPath) !== approval.sha256) {
+    return { approved: false, reason: "the file changed after it was approved" };
+  }
+  return { approved: true, approval };
 }
