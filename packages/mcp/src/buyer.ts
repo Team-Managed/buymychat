@@ -1,5 +1,5 @@
 import { accountOf, createPayment, pocketStatus, HASHSCAN_URL, HBAR_ASSET, login, MIRROR_URL, readDevice, X402_NETWORK, type DeviceFile } from "@buymychat/wallet";
-import { installPack, signDownload, type CodingAgent } from "@buymychat/vault";
+import { chatsJsonl, installPack, signDownload, type ChatsRecord, type CodingAgent } from "@buymychat/vault";
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import type { PaymentRequirements } from "@x402/core/types";
 import fs from "node:fs";
@@ -434,8 +434,8 @@ export function createBuyer(deps: Deps) {
     }
     // { listing, licence, licenceText, count, records, synthetic }: one record per JSONL line (Agent context §7.14).
     const chats = (await response.json()) as Row;
-    const records = Array.isArray(chats.records) ? chats.records : [];
-    const saved = save("chats", name, "jsonl", records.map((record) => JSON.stringify(record)).join("\n") + "\n");
+    const records = Array.isArray(chats.records) ? (chats.records as ChatsRecord[]) : [];
+    const saved = save("chats", name, "jsonl", chatsJsonl(records));
     const licence = save("chats", name, "licence.txt", `${String(chats.licence ?? "")}\n\n${String(chats.licenceText ?? "")}\n`);
     const datasheet = (await urlRecord(name).then((u) => getJson(u)).catch(() => ({}) as Row)).chats ?? null;
     return {
