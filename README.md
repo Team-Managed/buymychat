@@ -53,7 +53,7 @@ flowchart LR
 - **Broker agent** takes a buyer's question, buys only the Asks it needs from listings, and returns one cited answer. It has its own Hedera account and books every earning and spend to an HCS topic. It runs in the same hosted app.
 - **ENS**: every user, buyer or seller, claims a free `<label>.buymychat.eth` (BMC-59). Its ETH address is set to their wallet and locked, and every sale goes there. Each listing is a subname of its seller's name, `<label>.<seller>`, with its endpoint and prices in text records. A project is an ENS name too, with its members in `eth.buymychat.members`.
 - **Three clients, one API**: the web app, the CLI and the MCP each do onboarding, selling (Chats included) and buying end to end. This is being built for Sunday (BMC-43, BMC-57 to BMC-67). In the web app, chat files are read and rule-redacted inside the browser. Buyers and sellers onboard the same way: connect MetaMask, claim a `<label>.buymychat.eth` name, connect this device, then top up. Every client is a device with its own small Hedera account, its pocket. Any other agent that speaks x402 can call the API directly, without a name, and pays per download.
-- **MCP** (BMC-23, BMC-65): one config line will give any agent tools to buy (`search`, `ask`, `buy({ listing, product: "pack" | "chats" })`, with a spend cap, plus `run_panel` if the Review Panel ships) and to sell (`connect`, `import`, `review_list`, `review_set`, `publish`, `withdraw`).
+- **MCP** (BMC-23, BMC-65): one line, `claude mcp add buymychat -- npx -y buymychat-mcp`, with no keys in it, gives any agent the buyer tools: `connect`, `search`, `preview`, `ask`, `buy({ listing, product: "pack" | "chats" })` and `balance`, with a hard spend cap per run (`BUYMYCHAT_MAX_SPEND`, in USD). Try it with: "Search BuyMyChat for x402 payments on Hedera, then ask the best listing why a new pocket's first payment fails." The seller tools (`import`, `review_list`, `review_set`, `publish`, `withdraw`) are BMC-65. See [`packages/mcp`](packages/mcp/README.md).
 
 ## Repo layout
 
@@ -63,7 +63,7 @@ flowchart LR
 | `packages/agents` | Paid listing routes, broker agent, x402, HCS ledgers, the server-only Neon store, hosted model calls |
 | `packages/wallet` | Device keys, pockets and x402 payments for the CLI, the MCP and the browser (`@buymychat/wallet/browser`, BMC-58) |
 | `packages/governed` | ParticleCS demo: a Bloxchain account governs a name's ENS records (scripts only, BMC-55) |
-| `packages/mcp` | MCP server: buyer, setup and seller tools (BMC-23, BMC-65; not built yet) |
+| `packages/mcp` | The `buymychat-mcp` server: buyer tools and `connect` (BMC-23); seller tools (BMC-65) |
 | `apps/web` | Next.js on Vercel: the public API under `/api` (live), plus three pages: landing, listings (with each listing's own page) and sell, where sellers import, review and publish chats; wallet setup is a panel (BMC-22, BMC-39, BMC-43, BMC-63) |
 | `docs/PLAN.md` | Design, prize strategy and risks |
 
