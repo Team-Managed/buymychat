@@ -2314,12 +2314,12 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
       label: "minal",
       parentName,
       description:
-        "Knowledge agent serving Minal's approved engineering sessions and feature packs",
+        "[SYNTHETIC] Demo knowledge agent seeded from synthetic hackathon fixtures",
       url: minalUrl,
       agentContext:
         cleanText(options.minalAgentContext) ??
         `${minalUrl.replace(/\/+$/, "")}/agent-context.json`,
-      synthetic: false,
+      synthetic: true,
       dedicatedResolver: true,
       createSubregistry: true,
       hederaAccountId: minalHederaAccountId,

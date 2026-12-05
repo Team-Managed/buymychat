@@ -357,7 +357,7 @@ test("buildSeedTreePlan builds broker, tyra, kunal, minal, and reviewer agents, 
   assert.equal(byEns.get("tyra.buymychat.eth")?.texts[ENS_TEXT_KEYS.synthetic], "false");
   assert.equal(byEns.get("minal.buymychat.eth")?.dedicatedResolver, true);
   assert.equal(byEns.get("minal.buymychat.eth")?.createSubregistry, true);
-  assert.equal(byEns.get("minal.buymychat.eth")?.texts[ENS_TEXT_KEYS.synthetic], "false");
+  assert.equal(byEns.get("minal.buymychat.eth")?.texts[ENS_TEXT_KEYS.synthetic], "true");
   assert.equal(byEns.get("reviewer.buymychat.eth")?.texts[ENS_TEXT_KEYS.synthetic], "true");
 
   assert.equal(plan.listings.length, 1);
