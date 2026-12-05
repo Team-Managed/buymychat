@@ -5,7 +5,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { signPublish, type PublishBody } from "@buymychat/vault";
 import { DEVICE_DOMAIN, DEVICE_TYPES } from "@buymychat/wallet/approval";
 import { HttpError, verifyPublish, type ControllerCheck } from "../src/auth.ts";
-import { approvedOwner, handleRegisterDevice, registerDevice, withDevices } from "../src/devices.ts";
+import { approvedOwner, handleRegisterDevice, handleRevokeDevice, registerDevice, revokeDevice, withDevices } from "../src/devices.ts";
 import { testSql } from "./helpers.ts";
 
 // Throwaway test keys (Hardhat accounts 0, 1 and 2). Never fund them.
@@ -88,5 +88,27 @@ test("an expired approval stops working, and an older approval can't shorten a n
   await registerDevice(sql, later);
   const stored = await registerDevice(sql, await approve(OWNER, OWNER.address, inDays(30)));
   assert.equal(stored.expiresAt, new Date(later.expiresAt * 1000).toISOString());
+  await sql.close();
+});
+
+async function revocation(signer = DEVICE, owner = OWNER.address, signedAt = Math.floor(Date.now() / 1000)) {
+  const message = { owner, device: DEVICE.address, signedAt: BigInt(signedAt) };
+  const signature = await signer.signTypedData({ domain: DEVICE_DOMAIN, types: DEVICE_TYPES, primaryType: "RevokeDevice", message });
+  return { owner, device: DEVICE.address, signedAt, signature };
+}
+
+test("a removed device gets 403 and can't come back; nobody else can remove it", async () => {
+  const sql = await testSql();
+  const isController = withDevices(ens, () => sql);
+  await registerDevice(sql, await approve());
+  await assert.rejects(revokeDevice(sql, await revocation(STRANGER)), status(403)); // signed by neither device nor owner
+  await assert.rejects(revokeDevice(sql, await revocation(STRANGER, STRANGER.address)), status(404)); // not their device
+  await assert.rejects(revokeDevice(sql, await revocation(DEVICE, OWNER.address, Math.floor(Date.now() / 1000) - 400)), status(403));
+  assert.equal(await approvedOwner(sql, DEVICE.address), OWNER.address);
+
+  assert.equal((await handleRevokeDevice(await revocation(DEVICE), { sql })).status, 200); // vault logout
+  await assert.rejects(verifyPublish(await signPublish(body, DEVICE_KEY), { isController }), status(403));
+  await assert.rejects(registerDevice(sql, await approve(OWNER, OWNER.address, inDays(60))), status(403));
+  assert.equal((await revokeDevice(sql, await revocation(OWNER))).device, DEVICE.address); // the owner may remove it too
   await sql.close();
 });

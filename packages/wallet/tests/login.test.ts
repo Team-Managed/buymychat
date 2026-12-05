@@ -4,9 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { privateKeyToAccount } from "viem/accounts";
-import { DEVICE_DOMAIN, DEVICE_TYPES } from "../src/approval.ts";
-import { readDevice } from "../src/device.ts";
-import { login } from "../src/login.ts";
+import { DEVICE_DOMAIN, DEVICE_TYPES, revocationSigner } from "../src/approval.ts";
+import { loadOrCreateDevice, readDevice } from "../src/device.ts";
+import { login, revokeThisDevice } from "../src/login.ts";
 import type { FetchFn } from "../src/pocket.ts";
 import { stubMirror } from "./helpers.ts";
 
@@ -69,4 +69,22 @@ test("login: the owner approves in the page, the API gets the approval, and the 
   assert.equal((await post("done")).status, 200);
   assert.deepEqual(await done, { name: "kunal.buymychat.eth", device, owner: OWNER.address, pocket: "0.0.200", recoveryTx: null });
   assert.equal(readDevice({ dir })?.name, "kunal.buymychat.eth");
+});
+
+test("vault logout's revocation is signed by the device key and names its owner", async () => {
+  const device = loadOrCreateDevice({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "bmc-logout-")) });
+  const approved = { ...device, approval: { owner: OWNER.address, device: device.address, expiresAt: 2_000_000_000, signature: "0x00" as const } };
+  let sent: { url: string; body: Parameters<typeof revocationSigner>[0] } | undefined;
+  const ok = (async (url: string, init?: RequestInit) => {
+    sent = { url, body: JSON.parse(String(init?.body)) };
+    return Response.json({ device: device.address, revokedAt: "2026-12-05T10:00:00.000Z" });
+  }) as FetchFn;
+  await revokeThisDevice(approved, API, ok);
+  assert.equal(sent?.url, `${API}/api/devices/revoke`);
+  assert.equal(sent?.body.owner, OWNER.address);
+  assert.equal(await revocationSigner(sent!.body), device.address);
+
+  const refused = (async () => Response.json({ error: "No device" }, { status: 404 })) as unknown as FetchFn;
+  await assert.rejects(revokeThisDevice(approved, API, refused), /refused to remove the device: No device/);
+  await assert.rejects(revokeThisDevice(device, API, ok), /never approved/);
 });

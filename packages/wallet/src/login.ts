@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import http from "node:http";
 import { createPublicClient, getAddress, http as rpc, isAddress, isAddressEqual, isHex, type Address } from "viem";
 import { sepolia } from "viem/chains";
+import { privateKeyToAccount } from "viem/accounts";
 import { normalize } from "viem/ens";
 import { approvalSigner, DEVICE_DOMAIN, DEVICE_TYPES, type DeviceApproval } from "./approval.ts";
 import { loadOrCreateDevice, saveDevice, type DeviceFile } from "./device.ts";
@@ -51,6 +52,26 @@ async function readBody(request: http.IncomingMessage): Promise<Record<string, u
   return body ? (JSON.parse(body) as Record<string, unknown>) : {};
 }
 
+async function postJson<T>(fetchFn: FetchFn, url: string, body: unknown, refusal: string): Promise<T> {
+  const response = await fetchFn(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const reply = (await response.json().catch(() => ({}))) as T & { error?: string };
+  if (!response.ok) throw new Error(`${refusal}: ${reply.error ?? `HTTP ${response.status}`}`);
+  return reply;
+}
+
+/** The device removes itself (vault logout): it signs RevokeDevice, and our API refuses its key from then on. */
+export async function revokeThisDevice(device: DeviceFile, apiUrl: string, fetchFn: FetchFn = fetch) {
+  if (!device.approval) throw new Error("This device was never approved.");
+  const revocation = { owner: device.approval.owner, device: device.address, signedAt: Math.floor(Date.now() / 1000) };
+  const signature = await privateKeyToAccount(device.privateKey).signTypedData({
+    domain: DEVICE_DOMAIN,
+    types: DEVICE_TYPES,
+    primaryType: "RevokeDevice",
+    message: { ...revocation, signedAt: BigInt(revocation.signedAt) },
+  });
+  return postJson<{ device: Address; revokedAt: string }>(fetchFn, `${apiUrl}/api/devices/revoke`, { ...revocation, signature }, "The API refused to remove the device");
+}
+
 export function login(options: LoginOptions): Promise<LoginResult> {
   const log = options.log ?? console.log;
   const resolveName = options.resolveName ?? ensResolver();
@@ -62,7 +83,7 @@ export function login(options: LoginOptions): Promise<LoginResult> {
   const expiresAt = Math.floor(Date.now() / 1000) + APPROVAL_DAYS * 86400;
   const typedData = {
     domain: DEVICE_DOMAIN,
-    types: { EIP712Domain: [{ name: "name", type: "string" }, { name: "version", type: "string" }], ...DEVICE_TYPES },
+    types: { EIP712Domain: [{ name: "name", type: "string" }, { name: "version", type: "string" }], AuthorizeDevice: DEVICE_TYPES.AuthorizeDevice },
     primaryType: "AuthorizeDevice",
     message: { owner: null, device: device.address, expiresAt: String(expiresAt) },
   };
@@ -78,13 +99,7 @@ export function login(options: LoginOptions): Promise<LoginResult> {
       if (!ensAddress || !isAddressEqual(ensAddress, approval.owner)) {
         throw new Error(`${options.name}'s ETH address is ${ensAddress ?? "not set"}, but you approved as ${approval.owner}. Switch to that account in MetaMask, or log in with a name you control.`);
       }
-      const response = await fetchFn(`${options.apiUrl}/api/devices`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(approval),
-      });
-      const reply = (await response.json().catch(() => ({}))) as { error?: string };
-      if (!response.ok) throw new Error(`The API refused the approval: ${reply.error ?? `HTTP ${response.status}`}`);
+      await postJson(fetchFn, `${options.apiUrl}/api/devices`, approval, "The API refused the approval");
       device = { ...device, name: options.name, approval };
       saveDevice(device, options);
       log(`Approved by ${approval.owner} for ${options.name}, until ${new Date(expiresAt * 1000).toISOString()}.`);
