@@ -19,7 +19,6 @@ export const revalidate = 30;
 type LiveListing = { listing: string; title: string | null; synthetic: boolean; nodeCount: number };
 type LiveSale = { listing: string; kind: string; txId: string; createdAt: string };
 
-// `dataset` is the pre-BMC-49 name of `chats`.
 const BUILT_ON: Array<{ name: PartnerName; label: string }> = [
   { name: "hedera", label: "Hedera" },
   { name: "x402", label: "x402" },
@@ -35,6 +34,7 @@ const CHATS_FROM: Array<{ name: PartnerName; label: string }> = [
   { name: "antigravity", label: "Antigravity" },
 ];
 
+// `dataset` is the pre-BMC-49 name of `chats`.
 const SALE_KINDS: Record<string, string> = { ask: "Ask", pack: "Pack", chats: "Chats", dataset: "Chats", broker: "Broker Ask" };
 
 // Each source fails on its own: a down store or a missing env var shows that tile's empty state, never an error page.
@@ -59,7 +59,8 @@ async function liveData() {
   ]);
   return {
     listings: listings?.listings ?? null,
-    latestSale: sales?.sales[0] ?? null,
+    // undefined: the sales read failed; null: no sale yet.
+    latestSale: sales ? sales.sales[0] ?? null : undefined,
     salesCount,
     ledgerTopic: process.env.HCS_LEDGER_TOPIC_ID?.trim() || null,
   };
@@ -136,7 +137,7 @@ export default async function HomePage() {
               <span><TxLink txId={sale.txId} /> · {new Date(sale.createdAt).toISOString().slice(0, 16).replace("T", " ")} UTC</span>
             </div>
           ) : (
-            <EmptyState title="Latest sale" description="No sale to show yet." />
+            <EmptyState title="Latest sale" description={sale === null ? "No sale has settled yet." : "The latest sale is unavailable right now."} />
           )}
           {live.ledgerTopic ? (
             <StatTile
@@ -150,7 +151,6 @@ export default async function HomePage() {
         </div>
         <p className="wrap stats-note">Every sale settles with x402 on Hedera testnet. The counts include our own test buys.</p>
       </section>
-
 
       <section className="section listings-section" aria-labelledby="names-title">
         <div className="wrap">
