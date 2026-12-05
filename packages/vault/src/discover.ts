@@ -73,7 +73,7 @@ export function claudeCodeProjectDir(repoRoot: string = process.cwd()): string {
 }
 
 /** The repo's own folder plus every git worktree of it, which can live outside the repo folder. */
-export function repoWorktrees(repoRoot: string): string[] {
+function repoWorktrees(repoRoot: string): string[] {
   const roots = new Set([path.resolve(repoRoot)]);
   try {
     const list = execFileSync("git", ["-C", repoRoot, "worktree", "list", "--porcelain"], {

@@ -243,7 +243,7 @@ function git(cwd: string, ...args: string[]): void {
 test("discoverClaudeCodeChats lists this repo's chats and skips anything outside its folders", (t) => {
   const tmp = makeTempDir(t);
   const projectsDir = path.join(tmp, "projects");
-  const repoRoot = path.join(tmp, "buymychat");
+  const repoRoot = path.join(tmp, "büymychat");
   writeClaudeChat(projectsDir, repoRoot, "s2");
   const s1 = writeClaudeChat(projectsDir, repoRoot, "s1");
   const projectDir = path.dirname(s1);
@@ -254,13 +254,18 @@ test("discoverClaudeCodeChats lists this repo's chats and skips anything outside
   fs.writeFileSync(path.join(projectDir, "s3.jsonl"), `${JSON.stringify({ type: "user", cwd: repoRoot })}\n`, "utf8");
   // No start folder inside: skipped before its id is read.
   fs.writeFileSync(path.join(projectDir, "s4.jsonl"), '{"type":"mode","sessionId":"inner-s4"}\n', "utf8");
+  // A start folder that crosses the reader's 64 KB chunk edge, with the repo's "ü" split between the chunks.
+  const head = '{"type":"user","sessionId":"inner-edge","pad":"';
+  const tail = `","cwd":${JSON.stringify(repoRoot)}}`;
+  const pad = "a".repeat(64 * 1024 - 1 - head.length - Buffer.byteLength(tail.slice(0, tail.indexOf("ü"))));
+  fs.writeFileSync(path.join(projectDir, "edge.jsonl"), `${head}${pad}${tail}\n`, "utf8");
   const foreign = writeClaudeChat(projectsDir, path.join(tmp, "other-client"), "x");
 
   const all = discoverClaudeCodeChats({ repoRoot, projectsDir });
   assert.equal(all.source, "claude-code");
-  assert.deepEqual(all.chats.map((s) => s.sessionId), ["inner-s1", "inner-s2"]);
-  assert.equal(all.chats[0]?.chatHash, chatHash("claude-code", "inner-s1"));
-  assert.equal(all.chats[0]?.transcriptPath, s1);
+  assert.deepEqual(all.chats.map((s) => s.sessionId), ["inner-edge", "inner-s1", "inner-s2"]);
+  assert.equal(all.chats[1]?.chatHash, chatHash("claude-code", "inner-s1"));
+  assert.equal(all.chats[1]?.transcriptPath, s1);
   assert.deepEqual(all.skipped.map((s) => s.id), ["s3", "s4"]);
   assert.match(all.skipped[0]!.reason, /no session id/);
   assert.match(all.skipped[1]!.reason, /Not started in this repo/);
