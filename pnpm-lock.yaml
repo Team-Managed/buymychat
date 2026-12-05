@@ -116,6 +116,9 @@ importers:
       buymychat-mcp:
         specifier: workspace:*
         version: link:../mcp
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
 
   packages/governed:
     dependencies:
