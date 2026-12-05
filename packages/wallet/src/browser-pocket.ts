@@ -17,7 +17,7 @@ export type BrowserPocketStatus = {
   recoveryHbar?: number;
 };
 
-type BrowserPocketOptions = MirrorOptions & { tries?: number; delayMs?: number; settleMs?: number };
+type BrowserPocketOptions = MirrorOptions & { tries?: number; delayMs?: number; settleMs?: number; owner?: Address };
 
 async function waitForAccount(idOrAddress: string, options: BrowserPocketOptions): Promise<string> {
   const fetchFn = options.fetchFn ?? fetch;
@@ -63,15 +63,16 @@ export async function pocketStatusForDevice(
 }
 
 export function browserPocketStatus(device: BrowserDevice, options: MirrorOptions = {}): Promise<BrowserPocketStatus> {
+  const owner = device.approval?.owner ?? device.pocketOwner;
   if (!device.pocket) {
     return Promise.resolve({
       device: device.address,
       pocket: null,
       balanceHbar: 0,
-      ...(device.approval?.owner ? { owner: device.approval.owner } : {}),
+      ...(owner ? { owner } : {}),
     });
   }
-  return pocketStatusForDevice(device.address, device.approval?.owner, options);
+  return pocketStatusForDevice(device.address, owner, options);
 }
 
 /**
@@ -82,11 +83,14 @@ export async function initializeBrowserPocket(
   device: BrowserDevice,
   options: BrowserPocketOptions = {},
 ): Promise<{ device: BrowserDevice; pocket: string; ownerAccount: string; recoveryTx: string | null }> {
-  const owner = device.approval?.owner;
-  if (!owner) throw new Error("Approve this browser device before funding its pocket.");
+  const owner = device.approval?.owner ?? options.owner;
+  if (!owner) throw new Error("Connect the MetaMask account that should recover this pocket.");
+  if (device.pocketOwner && device.pocketOwner.toLowerCase() !== owner.toLowerCase()) {
+    throw new Error("This browser pocket was created for another MetaMask account. Reconnect that account before continuing.");
+  }
   const pocket = await waitForAccount(device.address, options);
   const ownerAccount = await waitForAccount(owner, options);
-  const saved = { ...device, pocket };
+  const saved: BrowserDevice = { ...device, pocket, pocketOwner: owner };
   await saveBrowserDevice(saved);
 
   if ((await allowanceHbar(pocket, ownerAccount, options)) > 0) {

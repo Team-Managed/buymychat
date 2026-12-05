@@ -10,6 +10,8 @@ export type BrowserDevice = {
   name?: string;
   approval?: DeviceApproval;
   pocket?: string;
+  /** MetaMask account that funded this browser pocket; buyers may use a pocket without an ENS device registration. */
+  pocketOwner?: Address;
 };
 
 type StoredDevice = Omit<BrowserDevice, "privateKey"> & { privateKeyBytes: Uint8Array };
