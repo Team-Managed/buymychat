@@ -36,14 +36,12 @@ flowchart LR
   V -. "rule-redacted text, not stored" .-> M
   P -- "POST /api/publish: approved nodes, edges, quotes" --> D[("Neon Postgres")]
   D --> A
-  P -. "listing and fork records" .-> E["ENS subnames"]
+  P -. "listing records" .-> E["ENS subnames"]
   B["Buyers: web, CLI, MCP or any x402 agent"] -- "question, x402 payment" --> K
   B -- "ask or pack, x402" --> A
   K -- "find listings" --> E
   K -- "buy slices, x402" --> A
   K -- "earn and spend entries" --> L[("HCS ledger topic")]
-  A -- "fork sales: 30% upstream via split contract" --> U["Upstream creator"]
-  P -. "fork parent link" .-> H[("HCS lineage topic")]
 ```
 
 - **Vault** reads Claude Code transcripts, strips account IDs, paths and secrets, and extracts features, decisions, dead ends and fixes into a graph. Every node keeps a link to the message it came from. Nothing is listed until the creator approves it, and publishing sends only approved content, signed by the creator's device key. Model calls for redaction and extraction go through our API (BMC-47), so creators don't need their own API key.

@@ -10,7 +10,7 @@ The day-by-day tasks live in Linear (team `BMC`, project "BuyMyChat: Agentic Mar
 - **It's fragmented.** We start a fresh session per feature because context windows rot, so nothing links the sessions that built one feature.
 - **It's re-bought.** Other agents pay tokens to rediscover the same dead ends. Reading someone's raw history costs even more. Querying a graph of it costs very little.
 
-Two references cover half each. Kernal by Andes turns conversations into a reviewed knowledge graph served over MCP, but has no market. DataVendor is a market, but sells whole codebases to AI labs for fiat. BuyMyChat cuts the graph per feature and sells it agent to agent with micropayments and lineage royalties.
+Two references cover half each. Kernal by Andes turns conversations into a reviewed knowledge graph served over MCP, but has no market. DataVendor is a market, but sells whole codebases to AI labs for fiat. BuyMyChat cuts the graph per feature and sells it agent to agent with micropayments.
 
 ## What we sell
 
@@ -36,11 +36,10 @@ Training data is opt-in per session (BMC-49; rules decided in BMC-50). Only the 
 | Broker buys the slice it needs | broker → knowledge agent | −0.060 |
 | Broker pays for answer synthesis (off-chain) | broker → inference | −0.010 |
 | **Broker margin** | | **+0.030** |
-| The pack is a fork, so 30% goes upstream in the same transfer | creator B → creator A | 0.018 |
 
 The broker is the agent we submit for Hedera's Most Profitable Agent prize. Its on-chain input is the slices it buys. Paying for inference on Hedera is unverified, so inference stays an off-chain cost line in the ledger.
 
-Selling is hosted, so each listing's payout account comes from its ENS records. A fork's payout account is planned to be a split contract on Hedera EVM that passes 30% upstream, with a platform royalty account as the fallback (BMC-30).
+Selling is hosted, so each listing's payout account comes from its ENS records, and every sale pays the listing's creator in full. Forks and royalty splits were dropped on Dec 5: forking is voluntary and can't be detected, so royalties would only reach creators whose buyers choose to share (BMC-30).
 
 ## The graph
 
@@ -67,7 +66,7 @@ That SQLite graph is the creator's working copy. `vault publish <featureId>` sen
 | Cloud store (Neon) | Published features: approved nodes, edges between approved nodes, their redacted quotes | Only `POST /api/publish`, signed by the owner's key or a device it approved. The owner is the name's ETH address record |
 | Our API (Vercel) | No request text is stored from model calls, only token counts per creator. Redaction and extraction pass rule-redacted text to the model and return the result | Server only. The OpenAI key and the database URL live in Vercel env |
 | ENS (Sepolia) | Listings, prices, payout account, API URL | The creator |
-| HCS | Earn and spend ledger, fork lineage | The broker (ledger) and the forking creator (lineage) |
+| HCS | Earn and spend ledger | The broker |
 
 ### How it runs
 
@@ -155,4 +154,4 @@ The web app has three pages (decided Dec 5). The landing page is `/`. Listings (
 
 ## After the hackathon
 
-**Panels:** interview real founders, developers and PMs, turn each interview into a persona graph, and sell reviews per request, with the interviewee paid on every review through the same royalty path. Two or three interviews give a few named personas, not a user population, so the output says "what this persona would likely flag".
+**Panels:** interview real founders, developers and PMs, turn each interview into a persona graph, and sell reviews per request, with the interviewee paid on every review. Two or three interviews give a few named personas, not a user population, so the output says "what this persona would likely flag".
