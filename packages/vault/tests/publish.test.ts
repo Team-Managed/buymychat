@@ -7,7 +7,7 @@ import { openGraphDb, upsertEdge, upsertNode, upsertProvenance } from "../src/db
 import { recoverTypedDataAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { runCli } from "../src/cli.ts";
-import { buildPublishBody, datasetListingName, defaultProjectName } from "../src/publish.ts";
+import { buildPublishBody, defaultProjectName } from "../src/publish.ts";
 import { SIGNED_TYPES, SIGNING_DOMAIN, type SignedPublish } from "../src/sign.ts";
 import type { NodeStatus, NodeType } from "../src/types.ts";
 
@@ -64,12 +64,9 @@ test("a quote cut at 240 characters never ends in half an emoji", (t) => {
   assert.ok(quote.length <= 240);
 });
 
-test("project and dataset names are ENS names under the creator, whatever the package is called", () => {
+test("project names are ENS names under the creator, whatever the package is called", () => {
   assert.equal(defaultProjectName("buymychat", "kunal.buymychat.eth"), "buymychat.kunal.buymychat.eth");
   assert.equal(defaultProjectName("@Acme/Web App", "alice.eth"), "acme-web-app.alice.eth");
-  assert.equal(datasetListingName("buymychat.kunal.buymychat.eth", "kunal.buymychat.eth"), "buymychat-data.kunal.buymychat.eth");
-  // A team member's dataset for someone else's project still sits under their own name.
-  assert.equal(datasetListingName("buymychat.kunal.buymychat.eth", "tyra.buymychat.eth"), "buymychat-data.tyra.buymychat.eth");
 });
 
 test("vault publish signs the approved feature with the creator's key and posts it to the API", async (t) => {

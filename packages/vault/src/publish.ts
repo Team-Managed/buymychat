@@ -37,11 +37,6 @@ export function defaultProjectName(packageName: string, owner: string): string {
   return `${label}.${owner}`;
 }
 
-/** Each creator sells one dataset per project: <project label>-data.<owner>. */
-export function datasetListingName(project: string, owner: string): string {
-  return `${project.split(".")[0]}-data.${owner}`;
-}
-
 /** A listing is a subname of its creator, so a creator can only publish under their own name. */
 export function isListingOf(listing: string, owner: string): boolean {
   return listing.length > owner.length + 1 && listing.endsWith(`.${owner}`);

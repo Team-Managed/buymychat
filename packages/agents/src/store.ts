@@ -115,7 +115,11 @@ export async function getPreview(
   };
 }
 
-/** Free: full-text search over published nodes, returning titles and rank only. */
+/**
+ * Full-text search over published nodes, returning titles and rank only.
+ * It matches body text too, so on a free route a query reveals which paid bodies contain a word.
+ * Before exposing it free (BMC-48), search titles only or put it behind payment.
+ */
 export async function searchNodes(
   sql: Sql,
   query: string,
