@@ -60,7 +60,7 @@ We use one word for each thing, the same in the UI, CLI, MCP, API, ENS, database
 | `packages/agents` | Paid listing routes, broker, x402, Hedera, HCS ledgers, ENS helpers, the server-only Neon store (`import "server-only"`), hosted model calls |
 | `packages/wallet` | Device keys, pockets, x402 payments and the local page `vault login` serves (`buymychat connect` from BMC-64); `@buymychat/wallet/browser` is the web app's entry (BMC-58) |
 | `packages/governed` | ParticleCS demo: a Bloxchain account governs a name's ENS records (scripts only, BMC-55) |
-| `packages/mcp` | MCP server: buyer, setup and seller tools (BMC-23, BMC-65; not built yet) |
+| `packages/mcp` | The `buymychat-mcp` server (npm): buyer tools and `connect` (BMC-23); seller tools (BMC-65) |
 | `apps/web` | Next.js on Vercel: three pages (landing `/`, listings `/listings` with each listing's page `/l/<name>`, and sell `/sell`) and a wallet panel (BMC-22, BMC-39, BMC-43, BMC-63), plus the public API under `/api`. Selling runs in the seller's browser. Only `/kit` and `/kit/browser-check` are local |
 
 The published copy of each listing lives in Neon Postgres, and only `POST /api/publish` writes it. No database credentials ever go on a seller's laptop. Since BMC-47, sellers don't need an OpenAI key either; team members may still set one locally for development.

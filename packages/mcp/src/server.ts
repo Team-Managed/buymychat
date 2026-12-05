@@ -1,0 +1,103 @@
+#!/usr/bin/env node
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
+import { createBuyer, sepoliaEns } from "./buyer.ts";
+
+// The buyer MCP (BMC-23, Agent context §7.6): find, preview, ask and buy BuyMyChat listings from any MCP client.
+// It is a device (§7.15): its own key in ~/.config/buymychat/mcp.json and its own pocket on Hedera testnet.
+// stdout carries the MCP protocol, so nothing in this process may print to it: log to stderr only.
+
+const server = new McpServer({ name: "buymychat", version: "0.1.0" });
+const buyer = createBuyer({ ens: sepoliaEns(), fetchFn: fetch, env: process.env });
+
+/** A tool's reply: JSON for data, plain text for messages, and the error's own words when it fails. */
+async function reply(run: () => Promise<unknown>) {
+  try {
+    const result = await run();
+    return { content: [{ type: "text" as const, text: typeof result === "string" ? result : JSON.stringify(result, null, 2) }] };
+  } catch (error) {
+    return { isError: true, content: [{ type: "text" as const, text: error instanceof Error ? error.message : String(error) }] };
+  }
+}
+
+const listing = z.string().describe("The listing's ENS name, like x402-hedera-blocky402.kunal.buymychat.eth");
+
+server.registerTool(
+  "search",
+  {
+    description: "Find BuyMyChat listings: knowledge from other developers' coding-agent chats, matched by node titles. Free. Each result shows its seller, its project when it has one, and the USD price of each product on sale (ask, pack, chats).",
+    inputSchema: {
+      query: z.string().max(200).describe("What you're working on, in a few words. Empty lists every listing."),
+      project: z.string().optional().describe("Only listings in this project, by its ENS name"),
+    },
+  },
+  ({ query, project }) => reply(() => buyer.search(query, project)),
+);
+
+server.registerTool(
+  "preview",
+  {
+    description: "A listing's free preview: every node's title and type (decisions, dead ends, fixes, files…), how they connect, the prices on sale, and the free Chats datasheet when Chats is on sale. Never node bodies.",
+    inputSchema: { listing },
+  },
+  ({ listing }) => reply(() => buyer.preview(listing)),
+);
+
+server.registerTool(
+  "connect",
+  {
+    description: "Onboard this MCP so it can buy: get a <label>.buymychat.eth name (claim a free one, or use the one you have), connect this device and top up its pocket, all in MetaMask on a local page. Pass name or claimLabel; with neither it says what to ask the user.",
+    inputSchema: {
+      name: z.string().optional().describe("Your existing <label>.buymychat.eth name (a returning user on a new device)"),
+      claimLabel: z.string().optional().describe("Claim <claimLabel>.buymychat.eth for free first"),
+    },
+  },
+  ({ name, claimLabel }) => reply(() => buyer.connect(name, claimLabel)),
+);
+
+server.registerTool(
+  "ask",
+  {
+    description: "Ask one question, paid from this device's pocket. With a listing, that listing answers from its nodes with citations; without one, the Broker asks the best listings and merges their answers. The price comes from ENS and is checked before paying.",
+    inputSchema: {
+      question: z.string().describe("At most 2,000 characters"),
+      listing: listing.optional(),
+    },
+  },
+  ({ question, listing }) => reply(() => buyer.ask(question, listing)),
+);
+
+const product = z.enum(["pack", "chats"]).describe("pack: all of the listing's nodes as Markdown and JSON. chats: the redacted full chats behind it, as JSONL.");
+
+server.registerTool(
+  "buy",
+  {
+    description: "Buy a listing's Pack or Chats from this device's pocket and save it to .buymychat/ in this project. Returns the saved path, not the content. The price comes from ENS, is checked before paying, and counts against this session's spend cap.",
+    inputSchema: { listing, product },
+  },
+  ({ listing, product }) => reply(() => buyer.buy(listing, product)),
+);
+
+server.registerTool(
+  "download",
+  {
+    description: "Download a Pack or Chats again, free, from any device of the wallet that bought it.",
+    inputSchema: { listing, product },
+  },
+  ({ listing, product }) => reply(() => buyer.download(listing, product)),
+);
+
+server.registerTool(
+  "purchases",
+  { description: "Everything this wallet bought, from any of its devices. Each Pack and Chats can be downloaded again for free; Asks can't." },
+  () => reply(() => buyer.purchases()),
+);
+
+server.registerTool(
+  "balance",
+  { description: "This device's pocket on Hedera testnet: its HBAR balance, its refill budget, and how to top it up." },
+  () => reply(() => buyer.balance()),
+);
+
+await server.connect(new StdioServerTransport());
