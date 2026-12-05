@@ -477,7 +477,12 @@ function slugifyPackName(title: string): string {
 // Where our hosted app lives. Every URL the seed or publishListing writes points at a route here that exists
 // (/api/l/<name>, /api/broker, /api/listings?owner=<name>), never at a made-up host.
 function hostedAppUrl(): string {
-  return (cleanText(process.env.BUYMYCHAT_API_URL) ?? "https://buymychat.vercel.app").replace(/\/+$/, "");
+  const url = (cleanText(process.env.BUYMYCHAT_API_URL) ?? "https://buymychat.vercel.app").replace(/\/+$/, "");
+  // ENS records are public, so a local test URL such as http://localhost:3000 must never end up in them.
+  if (!url.startsWith("https://")) {
+    throw new Error(`BUYMYCHAT_API_URL must be an https URL to write ENS records, which are public; got "${url}".`);
+  }
+  return url;
 }
 
 function cleanText(value: string | null | undefined): string | null {
