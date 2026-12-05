@@ -1,9 +1,10 @@
-import { createPublicClient, http, isAddressEqual, isHex, recoverTypedDataAddress, type Address, type Hex } from "viem";
+import { createPublicClient, http, isAddressEqual, isHex, recoverTypedDataAddress, type Address, type Hex, type PublicClient } from "viem";
 import { sepolia } from "viem/chains";
 import { normalize } from "viem/ens";
 import {
   contentHash,
   isListingOf,
+  isNormalizedEnsName,
   publishContent,
   SIGNATURE_MAX_AGE_SECONDS,
   SIGNED_TYPES,
@@ -24,18 +25,33 @@ export class HttpError extends Error {
 
 /** Does this signer control the creator's ENS name? */
 export type ControllerCheck = (owner: string, signer: Address) => Promise<boolean>;
+/** May this creator publish into a project they don't own? */
+export type MembershipCheck = (project: string, owner: string) => Promise<boolean>;
+
+export const PROJECT_MEMBERS_KEY = "eth.buymychat.members";
+
+function sepoliaClient(rpcUrl = process.env.SEPOLIA_RPC_URL): PublicClient {
+  return createPublicClient({ chain: sepolia, transport: http(rpcUrl) }) as PublicClient;
+}
 
 // shortcut: checks the name's ETH address record on Sepolia. Swap in BMC-16's verifySubtreePermissions
 // (Enhanced Access Control rights on the subtree) once PR #7 is merged.
-export function ensAddressCheck(rpcUrl = process.env.SEPOLIA_RPC_URL): ControllerCheck {
-  const client = createPublicClient({ chain: sepolia, transport: http(rpcUrl) });
+export function ensAddressCheck(client = sepoliaClient()): ControllerCheck {
   return async (owner, signer) => {
     const address = await client.getEnsAddress({ name: normalize(owner) });
     return Boolean(address) && isAddressEqual(address!, signer);
   };
 }
 
-export type VerifyOptions = { isController: ControllerCheck; now?: Date };
+/** The project's owner lists the other creators who may publish into it, comma-separated, in ENS. */
+export function ensMembersCheck(client = sepoliaClient()): MembershipCheck {
+  return async (project, owner) => {
+    const members = await client.getEnsText({ name: normalize(project), key: PROJECT_MEMBERS_KEY });
+    return (members ?? "").split(",").some((name) => name.trim().toLowerCase() === owner);
+  };
+}
+
+export type VerifyOptions = { isController: ControllerCheck; isMember?: MembershipCheck; now?: Date };
 
 const isString = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
@@ -87,6 +103,7 @@ export async function verifyPublish(request: unknown, options: VerifyOptions): P
   requireFields(r, {
     ...SIGNED_FIELDS,
     featureId: isString,
+    project: (v) => typeof v === "string" && isNormalizedEnsName(v),
     listing: isString,
     synthetic: (v) => typeof v === "boolean",
     nodes: (v) => Array.isArray(v) && v.length > 0,
@@ -108,6 +125,11 @@ export async function verifyPublish(request: unknown, options: VerifyOptions): P
     signed.signedAt,
     options,
   );
+  // A creator's own projects sit under their name; anyone else's project must list them as a member.
+  const ownProject = signed.project === signed.owner || isListingOf(signed.project, signed.owner);
+  if (!ownProject && !(await options.isMember?.(signed.project, signed.owner))) {
+    throw new HttpError(403, `${signed.owner} is not a member of the project ${signed.project}.`);
+  }
   return signed;
 }
 

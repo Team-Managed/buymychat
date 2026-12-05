@@ -7,6 +7,7 @@ import type { Sql } from "./db.ts";
 export type FeatureRows = {
   owner: string;
   featureId: string;
+  project: string;
   listing: string;
   synthetic: boolean;
   contentHash: string;
@@ -19,6 +20,7 @@ export type ListingSummary = {
   listing: string;
   owner: string;
   featureId: string;
+  project: string;
   title: string | null;
   synthetic: boolean;
   nodeCount: number;
@@ -34,8 +36,8 @@ export async function replaceFeature(sql: Sql, rows: FeatureRows, publishedAt = 
     // Nodes, edges and provenance go with it (on delete cascade).
     ["DELETE FROM features WHERE owner = $1 AND feature_id = $2", key],
     [
-      "INSERT INTO features (owner, feature_id, listing, synthetic, content_hash, published_at) VALUES ($1, $2, $3, $4, $5, $6)",
-      [...key, rows.listing, rows.synthetic, rows.contentHash, publishedAt.toISOString()],
+      "INSERT INTO features (owner, feature_id, project, listing, synthetic, content_hash, published_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+      [...key, rows.project, rows.listing, rows.synthetic, rows.contentHash, publishedAt.toISOString()],
     ],
     [
       `INSERT INTO nodes (owner, feature_id, id, type, title, body, synthetic, data, created_at)
@@ -57,7 +59,7 @@ export async function replaceFeature(sql: Sql, rows: FeatureRows, publishedAt = 
   ]);
 }
 
-const SUMMARY_COLUMNS = `f.listing, f.owner, f.feature_id, f.synthetic, f.published_at,
+const SUMMARY_COLUMNS = `f.listing, f.owner, f.feature_id, f.project, f.synthetic, f.published_at,
   (SELECT n.title FROM nodes n WHERE n.owner = f.owner AND n.feature_id = f.feature_id AND n.id = f.feature_id) AS title,
   (SELECT count(*) FROM nodes n WHERE n.owner = f.owner AND n.feature_id = f.feature_id)::int AS node_count`;
 
@@ -66,6 +68,7 @@ function toSummary(row: Record<string, unknown>): ListingSummary {
     listing: String(row.listing),
     owner: String(row.owner),
     featureId: String(row.feature_id),
+    project: String(row.project),
     title: row.title == null ? null : String(row.title),
     synthetic: Boolean(row.synthetic),
     nodeCount: Number(row.node_count),
@@ -73,8 +76,12 @@ function toSummary(row: Record<string, unknown>): ListingSummary {
   };
 }
 
-export async function listListings(sql: Sql): Promise<ListingSummary[]> {
-  const rows = await sql.query(`SELECT ${SUMMARY_COLUMNS} FROM features f ORDER BY f.published_at DESC`);
+/** Free: every published listing, or one project's listings from all its creators. */
+export async function listListings(sql: Sql, options: { project?: string } = {}): Promise<ListingSummary[]> {
+  const rows = await sql.query(
+    `SELECT ${SUMMARY_COLUMNS} FROM features f WHERE ($1::text IS NULL OR f.project = $1) ORDER BY f.published_at DESC, f.listing`,
+    [options.project ?? null],
+  );
   return rows.map(toSummary);
 }
 

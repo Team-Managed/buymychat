@@ -9,7 +9,7 @@ test("the schema applies twice without error and enforces the node and edge type
   await migrate(sql); // idempotent
 
   await sql.query(
-    "INSERT INTO features VALUES ('kunal.buymychat.eth', 'f1', 'x402.kunal.buymychat.eth', false, 'h', now())",
+    "INSERT INTO features VALUES ('kunal.buymychat.eth', 'f1', 'buymychat.kunal.buymychat.eth', 'x402.kunal.buymychat.eth', false, 'h', now())",
   );
   await assert.rejects(
     sql.query("INSERT INTO nodes (owner, feature_id, id, type, title, synthetic, created_at) VALUES ('kunal.buymychat.eth', 'f1', 'n1', 'secret', 't', false, now())"),

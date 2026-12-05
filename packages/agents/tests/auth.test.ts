@@ -17,6 +17,7 @@ const isController: ControllerCheck = async (owner, signer) =>
 const body: PublishBody = {
   owner: "kunal.buymychat.eth",
   featureId: "feat",
+  project: "buymychat.kunal.buymychat.eth",
   listing: "x402.kunal.buymychat.eth",
   synthetic: false,
   nodes: [{ id: "feat", type: "feature", title: "x402", body: "", data: {}, createdAt: "2026-12-05T10:00:00Z" }],
@@ -36,6 +37,15 @@ test("verifyPublish accepts the creator's signature and rejects anything else", 
   const otherListing = await signPublish({ ...body, listing: "x402.tyra.buymychat.eth" }, CREATOR, now);
   await assert.rejects(verifyPublish(otherListing, { isController, now }), status(400));
   await assert.rejects(verifyPublish({ owner: "kunal.buymychat.eth" }, { isController, now }), status(400));
+  await assert.rejects(verifyPublish(await signPublish({ ...body, project: "My App" }, CREATOR, now), { isController, now }), status(400));
+});
+
+test("a creator publishes into someone else's project only when that project lists them as a member", async () => {
+  const team = await signPublish({ ...body, project: "buymychat.tyra.buymychat.eth" }, CREATOR, now);
+  await assert.rejects(verifyPublish(team, { isController, now }), status(403));
+  await assert.rejects(verifyPublish(team, { isController, now, isMember: async () => false }), status(403));
+  const isMember = async (project: string, owner: string) => project === "buymychat.tyra.buymychat.eth" && owner === "kunal.buymychat.eth";
+  assert.equal((await verifyPublish(team, { isController, now, isMember })).project, "buymychat.tyra.buymychat.eth");
 });
 
 test("verifyModelCall needs a creator signature over the exact input", async () => {

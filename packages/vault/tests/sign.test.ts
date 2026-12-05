@@ -11,6 +11,7 @@ const KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
 const body: PublishBody = {
   owner: "kunal.buymychat.eth",
   featureId: "feat",
+  project: "buymychat.kunal.buymychat.eth",
   listing: "x402.kunal.buymychat.eth",
   synthetic: false,
   nodes: [{ id: "feat", type: "feature", title: "x402", body: "", data: { b: 1, a: 2 }, createdAt: "2026-12-05T10:00:00Z" }],

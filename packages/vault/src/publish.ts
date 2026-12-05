@@ -1,22 +1,46 @@
 import type { DatabaseSync } from "node:sqlite";
+import { normalize } from "viem/ens";
 import { getFeatureSubgraph } from "./db.ts";
 import type { EdgeType, NodeType } from "./types.ts";
 
 // What `vault publish` sends to the cloud store (BMC-47, Agent context 7.3), and nothing else:
 // approved nodes, edges whose two ends are approved, those nodes' quotes, the synthetic flag,
-// the feature ID and the listing's ENS name.
+// the feature ID, the listing's ENS name and the project's ENS name.
 
 export const QUOTE_MAX_CHARS = 240;
 
 export type PublishBody = {
   owner: string;
   featureId: string;
+  project: string;
   listing: string;
   synthetic: boolean;
   nodes: Array<{ id: string; type: NodeType; title: string; body: string; data: Record<string, unknown>; createdAt: string }>;
   edges: Array<{ src: string; dst: string; type: EdgeType }>;
   provenance: Array<{ nodeId: string; sessionHash: string; messageId: string; quote: string | null }>;
 };
+
+/** True when the name is already in normalized ENS form (what the server stores and looks up). */
+export function isNormalizedEnsName(name: string): boolean {
+  try {
+    return name.includes(".") && normalize(name) === name;
+  } catch {
+    return false;
+  }
+}
+
+// A project is any repo, named by an ENS name so it is unique across the whole market. By default it sits
+// under its creator: <package-name>.<owner>. Other creators can publish into it only if the project's
+// ENS record eth.buymychat.members lists them (checked by the API), so teams of any size share one project.
+export function defaultProjectName(packageName: string, owner: string): string {
+  const label = packageName.toLowerCase().replace(/^@/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "project";
+  return `${label}.${owner}`;
+}
+
+/** Each creator sells one dataset per project: <project label>-data.<owner>. */
+export function datasetListingName(project: string, owner: string): string {
+  return `${project.split(".")[0]}-data.${owner}`;
+}
 
 /** A listing is a subname of its creator, so a creator can only publish under their own name. */
 export function isListingOf(listing: string, owner: string): boolean {
@@ -26,8 +50,11 @@ export function isListingOf(listing: string, owner: string): boolean {
 export function buildPublishBody(
   db: DatabaseSync,
   featureId: string,
-  target: { owner: string; listing: string },
+  target: { owner: string; listing: string; project: string },
 ): PublishBody {
+  if (!isNormalizedEnsName(target.project)) {
+    throw new Error(`The project "${target.project}" must be a normalized ENS name, like buymychat.${target.owner}`);
+  }
   if (!isListingOf(target.listing, target.owner)) {
     throw new Error(`The listing ${target.listing} must be a subname of ${target.owner}`);
   }
@@ -39,6 +66,7 @@ export function buildPublishBody(
   return {
     owner: target.owner,
     featureId,
+    project: target.project,
     listing: target.listing,
     synthetic: graph.nodes.some((node) => node.synthetic),
     nodes: graph.nodes.map((node) => ({

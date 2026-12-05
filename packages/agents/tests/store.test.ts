@@ -9,6 +9,7 @@ function feature(overrides: Partial<FeatureRows> = {}): FeatureRows {
   return {
     owner: "kunal.buymychat.eth",
     featureId: "f-x402",
+    project: "buymychat.kunal.buymychat.eth",
     listing: "x402.kunal.buymychat.eth",
     synthetic: false,
     contentHash: "0xabc",
@@ -30,7 +31,7 @@ test("free helpers return titles only; bodies and quotes come only from getNodes
 
   const listings = await listListings(sql);
   assert.deepEqual(listings, [
-    { listing: "x402.kunal.buymychat.eth", owner: "kunal.buymychat.eth", featureId: "f-x402", title: "x402 on Hedera", synthetic: false, nodeCount: 3, publishedAt: at },
+    { listing: "x402.kunal.buymychat.eth", owner: "kunal.buymychat.eth", featureId: "f-x402", project: "buymychat.kunal.buymychat.eth", title: "x402 on Hedera", synthetic: false, nodeCount: 3, publishedAt: at },
   ]);
   const preview = await getPreview(sql, "x402.kunal.buymychat.eth");
   assert.deepEqual(preview?.nodes.map((n) => n.id), ["d1", "f-x402", "x1"]);
@@ -62,6 +63,10 @@ test("republishing a feature replaces its rows and leaves other creators untouch
   assert.deepEqual((await getNodes(sql, "x402.kunal.buymychat.eth")).map((n) => n.id), ["d1", "f-x402"]);
   assert.deepEqual((await getNodes(sql, "x402.tyra.buymychat.eth")).map((n) => n.id), ["d1", "f-x402", "x1"]);
   const [kept] = await sql.query("SELECT content_hash FROM features WHERE owner = 'kunal.buymychat.eth'");
+
+  // One project page joins both creators' listings.
+  await replaceFeature(sql, feature({ owner: "tyra.buymychat.eth", featureId: "f-other", project: "other.tyra.buymychat.eth", listing: "a.tyra.buymychat.eth" }));
+  assert.deepEqual((await listListings(sql, { project: "buymychat.kunal.buymychat.eth" })).map((l) => l.listing), ["x402.kunal.buymychat.eth", "x402.tyra.buymychat.eth"]);
   assert.equal(kept?.content_hash, "0xdef");
 
   // A failing insert rolls the whole replace back.

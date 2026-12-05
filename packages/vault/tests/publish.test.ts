@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { openGraphDb, upsertEdge, upsertNode, upsertProvenance } from "../src/db.ts";
-import { buildPublishBody } from "../src/publish.ts";
+import { buildPublishBody, datasetListingName, defaultProjectName } from "../src/publish.ts";
 import type { NodeStatus, NodeType } from "../src/types.ts";
 
 test("the publish body holds approved nodes, edges between them and their quotes, and no other field", (t) => {
@@ -27,7 +27,7 @@ test("the publish body holds approved nodes, edges between them and their quotes
   upsertProvenance(db, { nodeId: "dec", sessionHash: "843d6add9a1164e1", messageId: "m1", quote: "q".repeat(500) });
   upsertProvenance(db, { nodeId: "prop", sessionHash: "843d6add9a1164e1", messageId: "m2", quote: "PROPOSED QUOTE" });
 
-  const body = buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.kunal.buymychat.eth" });
+  const body = buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" });
 
   assert.deepEqual(body.nodes.map((n) => n.id).sort(), ["dec", "feat", "sess"]);
   assert.deepEqual(body.edges.map((e) => `${e.src}>${e.dst}`).sort(), ["dec>feat", "sess>feat"]);
@@ -38,8 +38,17 @@ test("the publish body holds approved nodes, edges between them and their quotes
     assert.equal(json.includes(leaked), false, leaked);
   }
   assert.deepEqual(Object.keys(body.nodes[0]!).sort(), ["body", "createdAt", "data", "id", "title", "type"]);
-  assert.deepEqual(Object.keys(body).sort(), ["edges", "featureId", "listing", "nodes", "owner", "provenance", "synthetic"]);
+  assert.deepEqual(Object.keys(body).sort(), ["edges", "featureId", "listing", "nodes", "owner", "project", "provenance", "synthetic"]);
 
-  assert.throws(() => buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.tyra.buymychat.eth" }), /subname/);
-  assert.throws(() => buildPublishBody(db, "nothing-approved", { owner: "kunal.buymychat.eth", listing: "a.kunal.buymychat.eth" }), /no approved nodes/);
+  assert.throws(() => buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.tyra.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /subname/);
+  assert.throws(() => buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.kunal.buymychat.eth", project: "My App" }), /normalized ENS name/);
+  assert.throws(() => buildPublishBody(db, "nothing-approved", { owner: "kunal.buymychat.eth", listing: "a.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /no approved nodes/);
+});
+
+test("project and dataset names are ENS names under the creator, whatever the package is called", () => {
+  assert.equal(defaultProjectName("buymychat", "kunal.buymychat.eth"), "buymychat.kunal.buymychat.eth");
+  assert.equal(defaultProjectName("@Acme/Web App", "alice.eth"), "acme-web-app.alice.eth");
+  assert.equal(datasetListingName("buymychat.kunal.buymychat.eth", "kunal.buymychat.eth"), "buymychat-data.kunal.buymychat.eth");
+  // A team member's dataset for someone else's project still sits under their own name.
+  assert.equal(datasetListingName("buymychat.kunal.buymychat.eth", "tyra.buymychat.eth"), "buymychat-data.tyra.buymychat.eth");
 });
