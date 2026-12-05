@@ -1,4 +1,5 @@
 import type { GraphNode } from "@buymychat/vault";
+import { limitedFetch } from "./auth.ts";
 import {
   bytesToHex,
   createPublicClient,
@@ -292,7 +293,7 @@ export function createEnsPublicClient(options: EnsClientOptions = {}): PublicCli
   }
   return createPublicClient({
     chain: sepolia,
-    transport: options.transport ?? http(resolveEnsRpcUrl(options.rpcUrl)),
+    transport: options.transport ?? http(resolveEnsRpcUrl(options.rpcUrl), { fetchFn: limitedFetch }),
   });
 }
 
