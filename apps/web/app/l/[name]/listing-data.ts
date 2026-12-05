@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { getSql, handlePreview, liveProject, readRawRecords } from "@buymychat/agents";
 import { isMember } from "@/lib/api";
 import { graphInput, type GraphInput } from "./graph-data";
@@ -82,7 +83,10 @@ export type ListingPage =
       ens: EnsRecords | null;
     };
 
-export async function loadListing(nameParam: string): Promise<ListingPage> {
+/** Cached per request, so the page, its metadata and its Open Graph image read the store and ENS once. */
+export const loadListing = cache(readListing);
+
+async function readListing(nameParam: string): Promise<ListingPage> {
   const name = safeDecode(nameParam).trim().toLowerCase();
   const [preview, ens] = await Promise.all([
     // Neon's HTTP driver drops a request now and then ("fetch failed"), so a 500 gets one more try.

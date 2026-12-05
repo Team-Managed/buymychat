@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { NodeTypeChip, Price, SyntheticBadge } from "@/components/ui/domain";
 import { EnsName } from "@/components/ui/ens-name";
@@ -5,6 +6,7 @@ import { PartnerLogo, type PartnerName } from "@/components/PartnerLogo";
 import { Table } from "@/components/ui/components";
 import { shortenAddress } from "@/lib/format-address";
 import { maxSpendUsd } from "@/lib/api";
+import { usdLabel } from "@/lib/listing-ens";
 import RecentListingSales from "./recent-sales";
 import styles from "./listing-purchase.module.css";
 import "../../home-palette.css";
@@ -26,6 +28,18 @@ const SOURCES: Record<string, [string, PartnerName]> = {
   antigravity: ["Antigravity", "antigravity"],
   "local-agent": ["Antigravity", "antigravity"],
 };
+
+/** A title and description from the listing itself (BMC-42), with the prices of the products on sale. */
+export async function generateMetadata({ params }: { params: Promise<{ name: string }> }): Promise<Metadata> {
+  const listing = await loadListing((await params).name);
+  if (listing.state !== "published") return { title: "Listing · BuyMyChat" };
+  const prices = [["Ask", listing.prices.ask], ["Pack", listing.prices.pack], ["Chats", listing.prices.chats]]
+    .flatMap(([label, usd]) => (usd ? [`${label} $${usdLabel(usd as number)}`] : []));
+  return {
+    title: `${listing.title} · BuyMyChat`,
+    description: [`${listing.name}, sold by ${listing.seller}.`, `${listing.nodeCount} nodes from build chats.`, prices.length ? `${prices.join(", ")}.` : ""].join(" ").trim(),
+  };
+}
 
 export default async function ListingPurchasePage({ params }: { params: Promise<{ name: string }> }) {
   const listing = await loadListing((await params).name);
