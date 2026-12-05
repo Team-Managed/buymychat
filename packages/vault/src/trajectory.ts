@@ -11,17 +11,13 @@ import {
   type TrajectoryExport,
 } from "./trajectory-core.ts";
 import type { ContextualPiiOptions, RedactOptions } from "./redact-core.ts";
+import { normalizeRepoRoot } from "./redact.ts";
 import type { ParsedSession } from "./types.ts";
 
 export * from "./trajectory-core.ts";
 
 export const DEFAULT_TRAJECTORY_DIR = path.join("data", "trajectories");
 export const DEFAULT_APPROVALS_FILE = path.join("data", "trajectory-approvals.json");
-
-function normalizeRepoRoot(repoRoot: string): string {
-  // Keep POSIX absolute roots intact on Windows; imported transcripts can record POSIX paths.
-  return /^[A-Za-z]:[\\/]/.test(repoRoot) || repoRoot.startsWith("/") ? repoRoot : path.resolve(repoRoot);
-}
 
 /** Node wrapper preserves CLI model access and relative repository-root handling. */
 export function exportTrajectory(

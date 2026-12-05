@@ -11,7 +11,8 @@ import type { ParsedSession, Turn } from "./types.ts";
 
 export * from "./redact-core.ts";
 
-function normalizeRepoRoot(repoRoot: string): string {
+/** A relative repo folder as a full path, so the repo-path redaction rule can match it. Shared with trajectory.ts. */
+export function normalizeRepoRoot(repoRoot: string): string {
   // Keep POSIX absolute roots intact on Windows; some imported transcripts record POSIX paths.
   return /^[A-Za-z]:[\\/]/.test(repoRoot) || repoRoot.startsWith("/") ? repoRoot : path.resolve(repoRoot);
 }
