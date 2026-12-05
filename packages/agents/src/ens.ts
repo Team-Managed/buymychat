@@ -8,6 +8,7 @@ import {
   getAddress,
   hexToBytes,
   http,
+  isAddressEqual,
   keccak256,
   parseAbi,
   toBytes,
@@ -110,7 +111,8 @@ export const ENS_TEXT_KEYS = {
   tags: "eth.buymychat.tags",
   synthetic: "eth.buymychat.synthetic",
   parent: "eth.buymychat.parent",
-  listings: "eth.buymychat.listings",
+  project: "eth.buymychat.project",
+  members: "eth.buymychat.members",
   hederaAccount: "eth.buymychat.hedera_account",
   hederaAsset: "eth.buymychat.hedera_asset",
 } as const;
@@ -127,7 +129,8 @@ export const STANDARD_READ_KEYS: readonly string[] = [
   ENS_TEXT_KEYS.tags,
   ENS_TEXT_KEYS.synthetic,
   ENS_TEXT_KEYS.parent,
-  ENS_TEXT_KEYS.listings,
+  ENS_TEXT_KEYS.project,
+  ENS_TEXT_KEYS.members,
   ENS_TEXT_KEYS.hederaAccount,
   ENS_TEXT_KEYS.hederaAsset,
 ];
@@ -141,7 +144,6 @@ const REGISTRY_READ_ABI = parseAbi([
   "function findTokenId(string label) view returns (uint256)",
   "function hasRoles(uint256 anyId, uint256 roleBitmap, address account) view returns (bool)",
   "function hasRootRoles(uint256 roleBitmap, address account) view returns (bool)",
-  "event LabelRegistered(uint256 indexed tokenId, bytes32 indexed labelHash, string label, address owner, uint64 expiry, address indexed sender)",
 ]);
 
 const REGISTRY_WRITE_ABI = parseAbi([
@@ -226,7 +228,6 @@ export type EnsAgentRecord = {
   mcpEndpoint: string | null;
   a2aEndpoint: string | null;
   synthetic: boolean;
-  listings: string[];
   hederaAccountId: string | null;
   hederaAssetId: string | null;
   resolver: Address | null;
@@ -473,9 +474,15 @@ function slugifyPackName(title: string): string {
   return slug || "feature-pack";
 }
 
-// Where our hosted app lives. Every URL the seed or publishListing writes points here, never at a made-up host.
+// Where our hosted app lives. Every URL the seed or publishListing writes points at a route here that exists
+// (/api/l/<name>, /api/broker, /api/listings?owner=<name>), never at a made-up host.
 function hostedAppUrl(): string {
-  return (cleanText(process.env.BUYMYCHAT_API_URL) ?? "https://buymychat.vercel.app").replace(/\/+$/, "");
+  const url = (cleanText(process.env.BUYMYCHAT_API_URL) ?? "https://buymychat.vercel.app").replace(/\/+$/, "");
+  // ENS records are public, so a local test URL such as http://localhost:3000 must never end up in them.
+  if (!url.startsWith("https://")) {
+    throw new Error(`BUYMYCHAT_API_URL must be an https URL to write ENS records, which are public; got "${url}".`);
+  }
+  return url;
 }
 
 function cleanText(value: string | null | undefined): string | null {
@@ -539,7 +546,6 @@ export function parseAgentRecords(name: string, snapshot: EnsRecordSnapshot): En
     mcpEndpoint: cleanText(t[ENS_TEXT_KEYS.mcpEndpoint]),
     a2aEndpoint: cleanText(t[ENS_TEXT_KEYS.a2aEndpoint]),
     synthetic: parseSyntheticFlag(t[ENS_TEXT_KEYS.synthetic]),
-    listings: parseCommaList(t[ENS_TEXT_KEYS.listings]),
     hederaAccountId: cleanText(t[ENS_TEXT_KEYS.hederaAccount]),
     hederaAssetId: cleanText(t[ENS_TEXT_KEYS.hederaAsset]),
     resolver: snapshot.resolver,
@@ -742,107 +748,6 @@ export async function resolveSubregistryAddress(
     registry = subregistry;
   }
   return registry;
-}
-
-const LOG_LOOKBACK_BLOCKS = 4_000n;
-const LOG_CHUNK_SIZE_BLOCKS = 4_000n;
-
-async function readRegisteredLabelsFromRegistry(
-  client: PublicClient<Transport, Chain>,
-  registry: Address,
-  fromBlock?: bigint,
-): Promise<string[]> {
-  const event = REGISTRY_READ_ABI.find(
-    (item): item is Extract<(typeof REGISTRY_READ_ABI)[number], { type: "event"; name: "LabelRegistered" }> =>
-      item.type === "event" && item.name === "LabelRegistered",
-  );
-  if (!event) return [];
-  const latestBlock = await client.getBlockNumber();
-  const safeEndBlock = latestBlock > 2n ? latestBlock - 2n : latestBlock;
-  const startBlock =
-    fromBlock !== undefined
-      ? fromBlock <= safeEndBlock
-        ? fromBlock
-        : safeEndBlock
-      : safeEndBlock > LOG_LOOKBACK_BLOCKS
-        ? safeEndBlock - LOG_LOOKBACK_BLOCKS
-        : 0n;
-
-  const chunks: Array<{ from: bigint; to: bigint | "latest" }> = [];
-  for (let cursor = startBlock; cursor <= safeEndBlock; cursor += LOG_CHUNK_SIZE_BLOCKS) {
-    const nextEnd = cursor + LOG_CHUNK_SIZE_BLOCKS - 1n;
-    const isLast = nextEnd >= safeEndBlock;
-    chunks.push({ from: cursor, to: isLast ? "latest" : nextEnd });
-  }
-
-  const chunkLogs = await Promise.all(
-    chunks.map((chunk) =>
-      client.getLogs({
-        address: registry,
-        event,
-        fromBlock: chunk.from,
-        toBlock: chunk.to,
-      }),
-    ),
-  );
-
-  const labels = new Set<string>();
-  for (const logs of chunkLogs) {
-    for (const log of logs) {
-      const label = log.args.label;
-      if (typeof label === "string" && label.trim().length > 0) {
-        labels.add(label.trim());
-      }
-    }
-  }
-  return [...labels];
-}
-
-export async function discoverSubnames(
-  parentName: string = process.env.ENS_PARENT_NAME?.trim() || DEFAULT_ENS_PARENT_NAME,
-  options: EnsClientOptions & { fromBlock?: bigint; recursive?: boolean } = {},
-): Promise<string[]> {
-  const client = createEnsPublicClient(options);
-  const visited = new Set<string>();
-  const discovered = new Set<string>();
-
-  async function visit(name: string): Promise<void> {
-    const parent = normalizeEnsName(name);
-    if (visited.has(parent)) return;
-    visited.add(parent);
-
-    const resolver = await readResolverAddress(parent, { client });
-    const indexedRaw = resolver
-      ? await readTextRecord(parent, ENS_TEXT_KEYS.listings, { client, cache: false })
-      : null;
-    const indexed = parseCommaList(indexedRaw);
-    for (const candidate of indexed) {
-      const child = normalizeEnsName(candidate);
-      discovered.add(child);
-      if (options.recursive !== false && child !== parent) {
-        await visit(child);
-      }
-    }
-
-    const subregistry = await resolveSubregistryAddress(parent, { client });
-    if (subregistry) {
-      const labels = await readRegisteredLabelsFromRegistry(
-        client,
-        subregistry,
-        options.fromBlock,
-      );
-      for (const label of labels) {
-        const child = normalizeEnsName(`${label}.${parent}`);
-        discovered.add(child);
-        if (options.recursive !== false) {
-          await visit(child);
-        }
-      }
-    }
-  }
-
-  await visit(parentName);
-  return [...discovered].sort();
 }
 
 export type EnsWriteOptions = EnsClientOptions & {
@@ -1470,11 +1375,7 @@ export type SetRecordsBatchResult = {
   txHash: Hex | null;
 };
 
-export type PublishListingOptions = EnsWriteOptions &
-  CreateSubnameOptions & {
-    updateParentIndex?: boolean;
-    parentListingsIndexName?: string;
-  };
+export type PublishListingOptions = EnsWriteOptions & CreateSubnameOptions;
 
 export type PublishListingResult = {
   ens: string;
@@ -1482,9 +1383,17 @@ export type PublishListingResult = {
   subname: CreateSubnameResult;
   preview: ListingRecordsPreview;
   recordsTxHash: Hex | null;
-  parentIndexTxHash: Hex | null;
   txHashes: Hex[];
 };
+
+// A price the paid routes can charge: the same rule as usdToTinybars in paid.ts (positive, at most 9 digits before the
+// point and 8 after). Anything else would publish a listing that answers 503 to every buyer.
+function assertChargeableUsd(raw: string, field: string): string {
+  if (!/^\d{1,9}(?:\.\d{1,8})?$/.test(raw) || !/[1-9]/.test(raw)) {
+    throw new Error(`Invalid ${field}: "${raw}". Use a positive USD amount with at most 8 decimals.`);
+  }
+  return raw;
+}
 
 function ensureValidSubnameLabel(rawLabel: string): string {
   const cleaned = rawLabel
@@ -1590,10 +1499,7 @@ export function listingInputFromFeatureNode(
     );
   }
 
-  const url =
-    cleanText(overrides.url) ??
-    dataStringField(feature.data, "url") ??
-    cleanText(process.env.BUYMYCHAT_AGENT_PUBLIC_URL);
+  const url = cleanText(overrides.url) ?? dataStringField(feature.data, "url");
 
   const agentEns =
     cleanText(overrides.agentEns) ??
@@ -1675,15 +1581,9 @@ export function buildListingRecordsPreview(input: PublishListingInput): ListingR
   const label = ensureValidSubnameLabel(rawLabel);
   const ens = normalizeEnsName(`${label}.${parentAgentEns}`);
 
-  const priceRaw = cleanText(input.priceUsd);
-  if (priceRaw === null || parseUsdDecimalString(priceRaw) === null) {
-    throw new Error(`Invalid USD decimal price: "${input.priceUsd}"`);
-  }
-
+  const priceRaw = assertChargeableUsd(cleanText(input.priceUsd) ?? "", "listing price");
   const packPriceRaw = cleanText(input.packPriceUsd);
-  if (packPriceRaw !== null) {
-    parseUsdDecimalString(packPriceRaw);
-  }
+  if (packPriceRaw !== null) assertChargeableUsd(packPriceRaw, "listing pack price");
 
   const url = validateHttpUrl(cleanText(input.url) ?? `${hostedAppUrl()}/api/l/${ens}`, "listing url");
   const description = cleanText(input.summary) ?? (cleanText(input.title) || featureId);
@@ -1761,18 +1661,6 @@ export function buildListingRecordsPreview(input: PublishListingInput): ListingR
     datas,
     address: resolvedAddress,
   };
-}
-
-export function mergeListingsIndex(
-  existingRaw: string | null | undefined,
-  listingEns: string,
-): string {
-  const seen = new Set<string>();
-  for (const item of parseCommaList(existingRaw)) {
-    seen.add(normalizeEnsName(item));
-  }
-  seen.add(normalizeEnsName(listingEns));
-  return [...seen].join(",");
 }
 
 export function buildRecordsBatchCalls(name: string, batch: RecordBatchInput): Hex[] {
@@ -1996,67 +1884,14 @@ export async function publishListing(
     txHashes.push(batchResult.txHash);
   }
 
-  let parentIndexTxHash: Hex | null = null;
-  if (options.updateParentIndex !== false) {
-    const parentIndexName = normalizeEnsName(
-      options.parentListingsIndexName ?? preview.parentAgentEns,
-    );
-    const existingIndexResolver = await readResolverAddress(parentIndexName, {
-      client: publicClient,
-    });
-    const existingIndex = existingIndexResolver
-      ? await readTextRecord(parentIndexName, ENS_TEXT_KEYS.listings, {
-          client: publicClient,
-          cache: false,
-        })
-      : null;
-    const nextIndex = mergeListingsIndex(existingIndex, preview.ens);
-    if (nextIndex !== (existingIndex?.trim() ?? "")) {
-      const idxResult = await setRecord(
-        parentIndexName,
-        ENS_TEXT_KEYS.listings,
-        nextIndex,
-        {
-          client: publicClient,
-          walletClient,
-        },
-      );
-      parentIndexTxHash = idxResult.txHash;
-      txHashes.push(parentIndexTxHash);
-    }
-  }
-
   return {
     ens: preview.ens,
     parentAgentEns: preview.parentAgentEns,
     subname,
     preview,
     recordsTxHash: batchResult.txHash,
-    parentIndexTxHash,
     txHashes,
   };
-}
-
-export async function listListings(
-  options: EnsClientOptions & { parentName?: string; fromBlock?: bigint; useCache?: boolean } = {},
-): Promise<EnsListingRecord[]> {
-  const client = createEnsPublicClient(options);
-  const parentName =
-    options.parentName?.trim() ||
-    process.env.ENS_PARENT_NAME?.trim() ||
-    DEFAULT_ENS_PARENT_NAME;
-  const candidates = await discoverSubnames(parentName, {
-    client,
-    fromBlock: options.fromBlock,
-    recursive: true,
-  });
-  const records = await Promise.all(
-    candidates.map((name) => readListing(name, { client, useCache: options.useCache })),
-  );
-  return records.filter(
-    (rec): rec is EnsListingRecord =>
-      rec !== null && (rec.featureId !== null || rec.priceUsd !== null || rec.packPriceUsd !== null),
-  );
 }
 
 export type SeedAgentSpec = {
@@ -2104,6 +1939,25 @@ export type SeedTreePlanOptions = {
   listingOverrides?: PublishListingOverrides;
 };
 
+const SEEDED_LABELS = ["broker", "tyra", "kunal", "minal", "reviewer"] as const;
+
+/** Turns `--owner <name>=<address>` pairs into the plan's `<label>Owner` options. Only our seeded names are allowed. */
+export function ownerOptionsFromFlags(
+  pairs: ReadonlyArray<{ ens: string; account: Address }>,
+  parentName: string = cleanText(process.env.ENS_PARENT_NAME) ?? DEFAULT_ENS_PARENT_NAME,
+): Partial<SeedTreePlanOptions> {
+  const parent = normalizeEnsName(parentName);
+  const out: Partial<SeedTreePlanOptions> = {};
+  for (const { ens, account } of pairs) {
+    const label = SEEDED_LABELS.find((l) => normalizeEnsName(ens) === `${l}.${parent}`);
+    if (!label) {
+      throw new Error(`--owner only works for the seeded names (${SEEDED_LABELS.map((l) => `${l}.${parent}`).join(", ")}), got "${ens}".`);
+    }
+    out[`${label}Owner`] = getAddress(account);
+  }
+  return out;
+}
+
 export type SeedEnsTreeOptions = EnsWriteOptions &
   SeedTreePlanOptions & {
     forceRecords?: boolean;
@@ -2116,6 +1970,7 @@ export type SeededAgentOutcome = {
   subregistry: Address | null;
   updatedTexts: string[];
   updatedDatas: string[];
+  updatedAddress: Address | null;
   txHashes: Hex[];
 };
 
@@ -2187,6 +2042,7 @@ function buildSeedAgentSpec(input: {
     texts[ENS_TEXT_KEYS.hederaAsset] = hederaAssetId;
   }
 
+  // Payment data records come only from a Hedera account. The owner's MetaMask address is not a payout account.
   const datas: Record<string, Hex> = {};
   if (hederaAccountId !== null) {
     const payAddr = hederaEntityToEvmAddress(hederaAccountId);
@@ -2194,12 +2050,6 @@ function buildSeedAgentSpec(input: {
       { chainId: input.paymentChainId, address: payAddr },
     ]);
     datas[formatEnsip28AccountKey(input.paymentChainId, 0)] = payAddr.toLowerCase() as Hex;
-  } else if (resolvedAddress) {
-    datas["payment-preference"] = encodeEnsip31PaymentPreference([
-      { chainId: input.paymentChainId, address: resolvedAddress },
-    ]);
-    datas[formatEnsip28AccountKey(input.paymentChainId, 0)] =
-      resolvedAddress.toLowerCase() as Hex;
   }
 
   return {
@@ -2224,24 +2074,12 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
   const paymentChainId = options.paymentChainId ?? HEDERA_TESTNET_EVM_CHAIN_ID;
 
   const app = hostedAppUrl();
-  const brokerUrl =
-    cleanText(options.brokerUrl) ??
-    cleanText(process.env.BUYMYCHAT_BROKER_URL) ??
-    `${app}/api/broker`;
-  const kunalUrl =
-    cleanText(options.kunalUrl) ??
-    cleanText(process.env.BUYMYCHAT_KUNAL_URL) ??
-    `${app}/a/kunal.${parentName}`;
-  const tyraUrl =
-    cleanText(options.tyraUrl) ??
-    cleanText(process.env.BUYMYCHAT_TYRA_URL) ??
-    `${app}/a/tyra.${parentName}`;
-  const minalUrl =
-    cleanText(options.minalUrl) ??
-    cleanText(process.env.BUYMYCHAT_MINAL_URL) ??
-    `${app}/a/minal.${parentName}`;
+  const brokerUrl = cleanText(options.brokerUrl) ?? `${app}/api/broker`;
+  const kunalUrl = cleanText(options.kunalUrl) ?? `${app}/api/listings?owner=kunal.${parentName}`;
+  const tyraUrl = cleanText(options.tyraUrl) ?? `${app}/api/listings?owner=tyra.${parentName}`;
+  const minalUrl = cleanText(options.minalUrl) ?? `${app}/api/listings?owner=minal.${parentName}`;
   const reviewerUrl =
-    cleanText(options.reviewerUrl) ?? `${app}/a/reviewer.${parentName}`;
+    cleanText(options.reviewerUrl) ?? `${app}/api/listings?owner=reviewer.${parentName}`;
 
   const brokerHederaAccountId =
     options.brokerHederaAccountId !== undefined
@@ -2269,7 +2107,7 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
         "BuyMyChat discovery and escrow broker coordinator on Hedera testnet",
       url: brokerUrl,
       agentContext: cleanText(options.brokerAgentContext),
-      mcpEndpoint: cleanText(options.mcpEndpoint) ?? cleanText(process.env.BUYMYCHAT_MCP_ENDPOINT),
+      mcpEndpoint: cleanText(options.mcpEndpoint),
       synthetic: false,
       dedicatedResolver: true,
       createSubregistry: false,
@@ -2436,11 +2274,14 @@ export async function seedBuymychatEnsTree(
     const dirtyDatas = diffDataRecords(existing.datas, agent.datas, options.forceRecords);
     const updatedTexts = Object.keys(dirtyTexts);
     const updatedDatas = Object.keys(dirtyDatas);
+    // The ETH address record is what the API trusts as the name's owner (auth.ts). Set it when --owner gives one.
+    const updatedAddress =
+      agent.owner && !(existing.address && isAddressEqual(existing.address, agent.owner)) ? agent.owner : null;
 
-    if (updatedTexts.length > 0 || updatedDatas.length > 0) {
+    if (updatedTexts.length > 0 || updatedDatas.length > 0 || updatedAddress) {
       const batch = await setRecordsBatch(
         agent.ens,
-        { texts: dirtyTexts, datas: dirtyDatas },
+        { texts: dirtyTexts, datas: dirtyDatas, address: updatedAddress },
         { client: publicClient, walletClient, resolver: sub.resolver },
       );
       if (batch.txHash) {
@@ -2456,6 +2297,7 @@ export async function seedBuymychatEnsTree(
       subregistry: subregistryAddress,
       updatedTexts,
       updatedDatas,
+      updatedAddress,
       txHashes: agentTxHashes,
     });
   }
@@ -2493,28 +2335,6 @@ export async function seedBuymychatEnsTree(
       if (recordsTxHash) listingTxHashes.push(recordsTxHash);
     }
 
-    const existingIndexResolver = await readResolverAddress(listing.parentAgentEns, {
-      client: publicClient,
-    });
-    const existingIndex = existingIndexResolver
-      ? await readTextRecord(listing.parentAgentEns, ENS_TEXT_KEYS.listings, {
-          client: publicClient,
-          cache: false,
-        })
-      : null;
-    const nextIndex = mergeListingsIndex(existingIndex, listing.ens);
-    let parentIndexTxHash: Hex | null = null;
-    if (nextIndex !== (existingIndex?.trim() ?? "")) {
-      const idxResult = await setRecord(
-        listing.parentAgentEns,
-        ENS_TEXT_KEYS.listings,
-        nextIndex,
-        { client: publicClient, walletClient },
-      );
-      parentIndexTxHash = idxResult.txHash;
-      listingTxHashes.push(parentIndexTxHash);
-    }
-
     txHashes.push(...listingTxHashes);
     listingOutcomes.push({
       ens: listing.ens,
@@ -2522,34 +2342,8 @@ export async function seedBuymychatEnsTree(
       subname: sub,
       preview: listing,
       recordsTxHash,
-      parentIndexTxHash,
       txHashes: listingTxHashes,
     });
-  }
-
-  const creatorAgents = plan.agents.filter((a) => a.createSubregistry).map((a) => a.ens);
-  if (creatorAgents.length > 0) {
-    const parentResolver = await readResolverAddress(plan.parentName, { client: publicClient });
-    if (parentResolver) {
-      let nextParentIndex =
-        (await readTextRecord(plan.parentName, ENS_TEXT_KEYS.listings, {
-          client: publicClient,
-          cache: false,
-        })) ?? "";
-      const initialNormalized = nextParentIndex.trim();
-      for (const agentEns of creatorAgents) {
-        nextParentIndex = mergeListingsIndex(nextParentIndex, agentEns);
-      }
-      if (nextParentIndex !== initialNormalized) {
-        const idxRes = await setRecord(
-          plan.parentName,
-          ENS_TEXT_KEYS.listings,
-          nextParentIndex,
-          { client: publicClient, walletClient, resolver: parentResolver },
-        );
-        txHashes.push(idxRes.txHash);
-      }
-    }
   }
 
   return {

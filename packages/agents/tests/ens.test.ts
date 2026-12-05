@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decodeFunctionData, parseAbi } from "viem";
+import { decodeFunctionData, encodeFunctionData, parseAbi } from "viem";
 import {
   DEFAULT_ENS_CACHE_TTL_MS,
   DEFAULT_ENS_PARENT_NAME,
@@ -20,6 +20,7 @@ import {
   buildRecordsBatchCalls,
   buildSeedTreePlan,
   buildTextSetterPayload,
+  STANDARD_READ_KEYS,
   computeResolverCoinTypeResource,
   computeResolverKeyResource,
   createEnsReadCache,
@@ -32,7 +33,7 @@ import {
   formatEnsip28AccountKey,
   hederaEntityToEvmAddress,
   listingInputFromFeatureNode,
-  mergeListingsIndex,
+  ownerOptionsFromFlags,
   normalizeEnsName,
   parseAgentRecords,
   parseEnsOwnerPrivateKey,
@@ -151,7 +152,6 @@ test("parseListingRecords and parseAgentRecords extract typed fields and validat
       "agent-context": "Sells BuildMyChat knowledge slices",
       "agent-endpoint[mcp]": "https://mcp.example",
       "eth.buymychat.synthetic": "false",
-      "eth.buymychat.listings": "x402.kunal.buymychat.eth, ens.kunal.buymychat.eth",
       "eth.buymychat.hedera_account": "0.0.11712677",
       "eth.buymychat.hedera_asset": "0.0.0",
     },
@@ -162,7 +162,6 @@ test("parseListingRecords and parseAgentRecords extract typed fields and validat
   assert.equal(agent.mcpEndpoint, "https://mcp.example");
   assert.equal(agent.hederaAccountId, "0.0.11712677");
   assert.equal(agent.hederaAssetId, "0.0.0");
-  assert.deepEqual(agent.listings, ["x402.kunal.buymychat.eth", "ens.kunal.buymychat.eth"]);
 });
 
 test("createEnsReadCache caches values for 60s TTL and refreshes after expiration", async () => {
@@ -242,7 +241,7 @@ test("ENSv2 role bitmaps, deterministic salts, and VerifiableFactory proxy init 
   assert.deepEqual(decodedRes.args[1], []);
 });
 
-test("buildListingRecordsPreview, listingInputFromFeatureNode, mergeListingsIndex, and batch calls build exact records", () => {
+test("buildListingRecordsPreview, listingInputFromFeatureNode, and batch calls build exact records", () => {
   const input = listingInputFromFeatureNode(
     {
       id: "a5be3ce3ecb5",
@@ -283,13 +282,9 @@ test("buildListingRecordsPreview, listingInputFromFeatureNode, mergeListingsInde
         ...input,
         priceUsd: "-0.5",
       }),
-    /invalid usd/i,
+    /Invalid listing price/,
   );
 
-  assert.equal(
-    mergeListingsIndex("a.kunal.buymychat.eth, B.kunal.buymychat.eth", "b.kunal.buymychat.eth"),
-    "a.kunal.buymychat.eth,b.kunal.buymychat.eth",
-  );
 
   const batchCalls = buildRecordsBatchCalls(preview.ens, {
     texts: preview.texts,
@@ -489,10 +484,50 @@ test("seeded and listing URLs point at the hosted app, with no made-up endpoints
     assert.equal(broker.texts[ENS_TEXT_KEYS.url], "https://app.example/api/broker");
     assert.equal(broker.texts[ENS_TEXT_KEYS.mcpEndpoint], undefined);
     assert.equal(broker.texts[ENS_TEXT_KEYS.agentContext], undefined);
-    assert.equal(byEns.get("kunal.buymychat.eth")!.texts[ENS_TEXT_KEYS.url], "https://app.example/a/kunal.buymychat.eth");
+    assert.equal(byEns.get("kunal.buymychat.eth")!.texts[ENS_TEXT_KEYS.url], "https://app.example/api/listings?owner=kunal.buymychat.eth");
     assert.equal(plan.listings[0]!.texts[ENS_TEXT_KEYS.url], "https://app.example/api/l/stitcher-tests.kunal.buymychat.eth");
+
+    process.env.BUYMYCHAT_API_URL = "http://localhost:3000";
+    assert.throws(() => buildSeedTreePlan({ parentName: "buymychat.eth" }), /must be an https URL/);
   } finally {
     if (before === undefined) delete process.env.BUYMYCHAT_API_URL;
     else process.env.BUYMYCHAT_API_URL = before;
+  }
+});
+
+test("listing prices must be ones the paid routes can charge", () => {
+  const listing = (priceUsd: string, packPriceUsd?: string) =>
+    buildListingRecordsPreview({ featureId: "f1", title: "Stitcher tests", agentEns: "kunal.buymychat.eth", priceUsd, packPriceUsd });
+  for (const bad of ["0", "0.00", "0.000000001", "1234567890", "-1", "1e3", "$0.05", ""]) {
+    assert.throws(() => listing(bad), /Invalid listing price/, `price ${JSON.stringify(bad)} should be refused`);
+  }
+  assert.throws(() => listing("0.01", "0"), /Invalid listing pack price/);
+  assert.equal(listing("0.01", "0.25").texts[ENS_TEXT_KEYS.price], "0.01");
+  assert.equal(listing("123456789.12345678").texts[ENS_TEXT_KEYS.price], "123456789.12345678");
+});
+
+test("--owner maps a seeded name to its owner, and an owner is never used as a payout account", () => {
+  const tyra = "0x000000000000000000000000000000000000dEaD";
+  const options = ownerOptionsFromFlags([{ ens: "Tyra.buymychat.eth", account: tyra.toLowerCase() as `0x${string}` }], "buymychat.eth");
+  assert.deepEqual(options, { tyraOwner: tyra });
+  assert.throws(() => ownerOptionsFromFlags([{ ens: "someone.else.eth", account: tyra }], "buymychat.eth"), /only works for the seeded names/);
+
+  const plan = buildSeedTreePlan({ parentName: "buymychat.eth", tyraOwner: tyra, tyraHederaAccountId: null });
+  const spec = plan.agents.find((a) => a.ens === "tyra.buymychat.eth")!;
+  assert.equal(spec.owner, tyra);
+  assert.deepEqual(spec.datas, {}, "no payment-preference or ENSIP-28 record from a MetaMask address");
+});
+
+test("scoped EAC delegation lets a creator set project and members (Agent context 7.8)", () => {
+  const delegatee = "0x000000000000000000000000000000000000dEaD";
+  const calls = buildDelegateResolverCalls(delegatee);
+  for (const key of [ENS_TEXT_KEYS.project, ENS_TEXT_KEYS.members]) {
+    assert.ok(STANDARD_READ_KEYS.includes(key), `${key} is read and delegated`);
+    const grant = encodeFunctionData({
+      abi: parseAbi(["function grantSetterRoles(bytes payload, address account)"]),
+      functionName: "grantSetterRoles",
+      args: [buildTextSetterPayload(key), delegatee],
+    });
+    assert.ok(calls.includes(grant), `delegation grants setText for ${key}`);
   }
 });

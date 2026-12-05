@@ -5,8 +5,9 @@ import { getAddress, type Address } from "viem";
 import {
   buildSeedTreePlan,
   delegateSubtreeAccess,
-  listListings,
+  ownerOptionsFromFlags,
   readAgent,
+  readListing,
   seedBuymychatEnsTree,
   verifySubtreePermissions,
   type SeedTreePlanOptions,
@@ -24,6 +25,7 @@ type CliFlags = {
   minalUrl?: string;
   mcpEndpoint?: string;
   delegations: Array<{ ens: string; account: Address }>;
+  owners: Array<{ ens: string; account: Address }>;
   dryRun: boolean;
   force: boolean;
   verify: boolean;
@@ -46,6 +48,7 @@ function loadRepoEnvIfNeeded(): void {
 function parseArgs(argv: string[]): CliFlags {
   const flags: CliFlags = {
     delegations: [],
+    owners: [],
     dryRun: false,
     force: false,
     verify: false,
@@ -108,13 +111,14 @@ function parseArgs(argv: string[]): CliFlags {
         flags.mcpEndpoint = next;
         i++;
         break;
-      case "--delegate": {
-        if (!next) throw new Error("--delegate requires <ens>=<evmAddress>.");
+      case "--delegate":
+      case "--owner": {
+        if (!next) throw new Error(`${arg} requires <ens>=<evmAddress>.`);
         const eq = next.indexOf("=");
         if (eq <= 0 || eq === next.length - 1) {
-          throw new Error(`Invalid --delegate format "${next}"; expected <ens>=<evmAddress>.`);
+          throw new Error(`Invalid ${arg} format "${next}"; expected <ens>=<evmAddress>.`);
         }
-        flags.delegations.push({
+        (arg === "--owner" ? flags.owners : flags.delegations).push({
           ens: next.slice(0, eq).trim(),
           account: getAddress(next.slice(eq + 1).trim()),
         });
@@ -160,6 +164,7 @@ async function main(): Promise<void> {
     tyraUrl: flags.tyraUrl,
     minalUrl: flags.minalUrl,
     mcpEndpoint: flags.mcpEndpoint,
+    ...ownerOptionsFromFlags(flags.owners, flags.parentName),
     listings,
     listingOverrides: {
       priceUsd: flags.priceUsd,
@@ -204,6 +209,7 @@ async function main(): Promise<void> {
           subregistry: a.subregistry,
           updatedTexts: a.updatedTexts,
           updatedDatas: a.updatedDatas,
+          updatedAddress: a.updatedAddress,
           txCount: a.txHashes.length,
         })),
         listings: result.listings.map((l) => ({
@@ -211,7 +217,6 @@ async function main(): Promise<void> {
           created: l.subname.created,
           resolver: l.subname.resolver,
           recordsTxHash: l.recordsTxHash,
-          parentIndexTxHash: l.parentIndexTxHash,
           txCount: l.txHashes.length,
         })),
         delegations,
@@ -225,10 +230,10 @@ async function main(): Promise<void> {
     const verifiedAgents = await Promise.all(
       result.agents.map((a) => readAgent(a.ens, { useCache: false })),
     );
-    const verifiedListings = await listListings({
-      parentName: result.parentName,
-      useCache: false,
-    });
+    // Read back exactly the listings this run seeded; the store, not an ENS scan, is the index of listings.
+    const verifiedListings = await Promise.all(
+      result.listings.map((l) => readListing(l.ens, { useCache: false })),
+    );
     console.log(
       JSON.stringify(
         {
@@ -239,7 +244,7 @@ async function main(): Promise<void> {
                   synthetic: a.synthetic,
                   url: a.url,
                   hederaAccountId: a.hederaAccountId,
-                  listings: a.listings,
+                  address: a.address, // the owner the API trusts; check it after an --owner run
                   resolver: a.resolver,
                 }
               : null,
