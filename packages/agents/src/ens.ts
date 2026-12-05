@@ -1487,6 +1487,15 @@ export type PublishListingResult = {
   txHashes: Hex[];
 };
 
+// A price the paid routes can charge: the same rule as usdToTinybars in paid.ts (positive, at most 9 digits before the
+// point and 8 after). Anything else would publish a listing that answers 503 to every buyer.
+function assertChargeableUsd(raw: string, field: string): string {
+  if (!/^\d{1,9}(?:\.\d{1,8})?$/.test(raw) || !/[1-9]/.test(raw)) {
+    throw new Error(`Invalid ${field}: "${raw}". Use a positive USD amount with at most 8 decimals.`);
+  }
+  return raw;
+}
+
 function ensureValidSubnameLabel(rawLabel: string): string {
   const cleaned = rawLabel
     .trim()
@@ -1676,15 +1685,9 @@ export function buildListingRecordsPreview(input: PublishListingInput): ListingR
   const label = ensureValidSubnameLabel(rawLabel);
   const ens = normalizeEnsName(`${label}.${parentAgentEns}`);
 
-  const priceRaw = cleanText(input.priceUsd);
-  if (priceRaw === null || parseUsdDecimalString(priceRaw) === null) {
-    throw new Error(`Invalid USD decimal price: "${input.priceUsd}"`);
-  }
-
+  const priceRaw = assertChargeableUsd(cleanText(input.priceUsd) ?? "", "listing price");
   const packPriceRaw = cleanText(input.packPriceUsd);
-  if (packPriceRaw !== null) {
-    parseUsdDecimalString(packPriceRaw);
-  }
+  if (packPriceRaw !== null) assertChargeableUsd(packPriceRaw, "listing pack price");
 
   const url = validateHttpUrl(cleanText(input.url) ?? `${hostedAppUrl()}/api/l/${ens}`, "listing url");
   const description = cleanText(input.summary) ?? (cleanText(input.title) || featureId);

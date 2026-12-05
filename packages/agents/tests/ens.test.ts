@@ -283,7 +283,7 @@ test("buildListingRecordsPreview, listingInputFromFeatureNode, mergeListingsInde
         ...input,
         priceUsd: "-0.5",
       }),
-    /invalid usd/i,
+    /Invalid listing price/,
   );
 
   assert.equal(
@@ -495,4 +495,15 @@ test("seeded and listing URLs point at the hosted app, with no made-up endpoints
     if (before === undefined) delete process.env.BUYMYCHAT_API_URL;
     else process.env.BUYMYCHAT_API_URL = before;
   }
+});
+
+test("listing prices must be ones the paid routes can charge", () => {
+  const listing = (priceUsd: string, packPriceUsd?: string) =>
+    buildListingRecordsPreview({ featureId: "f1", title: "Stitcher tests", agentEns: "kunal.buymychat.eth", priceUsd, packPriceUsd });
+  for (const bad of ["0", "0.00", "0.000000001", "1234567890", "-1", "1e3", "$0.05", ""]) {
+    assert.throws(() => listing(bad), /Invalid listing price/, `price ${JSON.stringify(bad)} should be refused`);
+  }
+  assert.throws(() => listing("0.01", "0"), /Invalid listing pack price/);
+  assert.equal(listing("0.01", "0.25").texts[ENS_TEXT_KEYS.price], "0.01");
+  assert.equal(listing("123456789.12345678").texts[ENS_TEXT_KEYS.price], "123456789.12345678");
 });
