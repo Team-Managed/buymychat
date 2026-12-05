@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 
 export const revalidate = 30;
 
-type ListingCardData = { listing: string; owner: string; project: string; title: string | null; synthetic: boolean; nodeCount: number };
+type ListingCardData = { listing: string; seller: string; project: string; title: string | null; synthetic: boolean; nodeCount: number };
 
 export default async function ListingsPage() {
   let listings: ListingCardData[] = [];
@@ -23,7 +23,7 @@ export default async function ListingsPage() {
     if (!response.ok) throw new Error("The listings service returned an error.");
     const body = await response.json() as { listings?: ListingCardData[] };
     if (!Array.isArray(body.listings)) throw new Error("The listings response is incomplete.");
-    listings = body.listings.map(({ listing, owner, project, title, synthetic, nodeCount }) => ({ listing, owner, project, title, synthetic, nodeCount }));
+    listings = body.listings.map(({ listing, seller, project, title, synthetic, nodeCount }) => ({ listing, seller, project, title, synthetic, nodeCount }));
   } catch {
     loadError = "Listings are unavailable right now. Try again shortly.";
   }

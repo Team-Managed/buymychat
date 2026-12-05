@@ -4,11 +4,12 @@ import { isNormalizedEnsName, SIGNATURE_MAX_AGE_SECONDS } from "@buymychat/vault
 import { approvalSigner, revocationSigner, type DeviceApproval, type DeviceRevocation } from "@buymychat/wallet/approval";
 import { HttpError, type ControllerCheck } from "./auth.ts";
 import type { Sql } from "./db.ts";
+import { isFreeName, NAMES_PARENT } from "./names.ts";
 import { respond, type HandlerResult } from "./publish.ts";
 
 // Device login (BMC-54, Agent context §7.15). The owner approves a device once from MetaMask, the device registers
 // that approval here, and from then on it signs publish and model calls with its own key. No wallet key sits in a
-// file on the creator's laptop, and the owner can cut a device off without touching their main key.
+// file on the seller's laptop, and the owner can cut a device off without touching their main key.
 
 /** Approvals longer than this are refused, so a forgotten device doesn't stay trusted forever. */
 export const MAX_APPROVAL_SECONDS = 365 * 24 * 3600;
@@ -37,6 +38,10 @@ export async function registerDevice(sql: Sql, request: unknown, isController: C
   const name = (request as Record<string, unknown>).name;
   if (typeof name !== "string" || !isNormalizedEnsName(name)) {
     throw new HttpError(400, "Expected name: the normalized ENS name this device acts for");
+  }
+  // Everyone onboards with their own <label>.buymychat.eth, whose address is locked to their wallet (BMC-59).
+  if (!isFreeName(name)) {
+    throw new HttpError(400, `Only <label>.${NAMES_PARENT} names can connect a device. Claim yours first: POST /api/names.`);
   }
   const nowSeconds = Math.floor(now.getTime() / 1000);
   if (approval.expiresAt <= nowSeconds) throw new HttpError(403, "This approval has expired. Run vault login again.");

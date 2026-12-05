@@ -15,6 +15,6 @@ for (const e of entries) {
 const totals = ledgerTotals(entries);
 console.log(`
 Earned           ${hbar(totals.earn).padStart(14)} HBAR
-Spent            ${hbar(totals.spend).padStart(14)} HBAR (slices and refunds)
+Spent            ${hbar(totals.spend).padStart(14)} HBAR (asks and refunds)
 Off-chain costs  ${hbar(totals.offchain_cost).padStart(14)} HBAR (model calls)
 Net              ${hbar(totals.net).padStart(14)} HBAR`);

@@ -3,12 +3,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
   deleteNode,
   deterministicNodeId,
   getFeatureSubgraph,
   getNodeById,
   getProvenanceForNode,
+  GRAPH_SCHEMA_VERSION,
   listEdges,
   listNodes,
   normalizeTitle,
@@ -43,7 +45,7 @@ test("openGraphDb runs schema migration once and enforces foreign keys", () => {
     assert.ok(tables.includes("nodes_fts_delete"));
 
     const versionRow = db.prepare("PRAGMA user_version").get();
-    assert.equal(versionRow?.user_version, 1);
+    assert.equal(versionRow?.user_version, GRAPH_SCHEMA_VERSION);
 
     assert.throws(() => {
       upsertEdge(db, { src: "missing-src", dst: "missing-dst", type: "TOUCHES" });
@@ -53,8 +55,62 @@ test("openGraphDb runs schema migration once and enforces foreign keys", () => {
 
     const reopened = openGraphDb(dbPath);
     const versionRow2 = reopened.prepare("PRAGMA user_version").get();
-    assert.equal(versionRow2?.user_version, 1);
+    assert.equal(versionRow2?.user_version, GRAPH_SCHEMA_VERSION);
     reopened.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+// The schema main shipped before BMC-49 (user_version 1), so an existing draft can be opened again.
+const V1_SCHEMA = `
+CREATE TABLE nodes (id TEXT PRIMARY KEY,
+  type TEXT NOT NULL CHECK (type IN ('feature','session','decision','dead_end','fix','problem','file','library','commit','pack')),
+  title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed','approved','rejected')),
+  synthetic INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL);
+CREATE INDEX idx_nodes_type_status ON nodes(type, status);
+CREATE TABLE edges (src TEXT NOT NULL REFERENCES nodes(id), dst TEXT NOT NULL REFERENCES nodes(id),
+  type TEXT NOT NULL CHECK (type IN ('BUILT_IN','CONTINUES','DECIDED_FOR','FAILED_IN','SOLVES','TOUCHES','DEPENDS_ON','SHIPPED_AS','DERIVED_FROM')),
+  PRIMARY KEY (src, dst, type));
+CREATE INDEX idx_edges_dst_type ON edges(dst, type);
+CREATE TABLE provenance (node_id TEXT NOT NULL REFERENCES nodes(id), session_hash TEXT NOT NULL, message_id TEXT NOT NULL,
+  quote TEXT, PRIMARY KEY (node_id, message_id));
+CREATE INDEX idx_provenance_session_hash ON provenance(session_hash);
+CREATE VIRTUAL TABLE nodes_fts USING fts5(title, body, content='nodes');
+CREATE TRIGGER nodes_fts_insert AFTER INSERT ON nodes BEGIN
+  INSERT INTO nodes_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
+END;
+INSERT INTO nodes (id, type, title, body, status, created_at) VALUES
+  ('feat', 'feature', 'Payments', '', 'approved', '2026-12-05'),
+  ('old-sess', 'session', 'Old chat', '', 'approved', '2026-12-05'),
+  ('dec', 'decision', 'Use Blocky402 facilitator', 'Pays on Hedera', 'approved', '2026-12-05'),
+  ('fork', 'pack', 'A fork', '', 'proposed', '2026-12-05');
+INSERT INTO edges VALUES ('old-sess', 'feat', 'BUILT_IN'), ('dec', 'old-sess', 'DECIDED_FOR'), ('fork', 'feat', 'DERIVED_FROM');
+INSERT INTO provenance VALUES ('dec', 'hash0000000000ab', 'm1', 'we picked blocky402'), ('fork', 'hash0000000000ab', 'm2', null);
+PRAGMA user_version = 1;
+`;
+
+test("an old graph.sqlite migrates when opened: chat nodes and chat_hash, fork leftovers gone, every other row kept", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-db-v1-"));
+  const dbPath = path.join(tmpDir, "graph.sqlite");
+  try {
+    const old = new DatabaseSync(dbPath);
+    old.exec(V1_SCHEMA);
+    old.close();
+
+    const db = openGraphDb(dbPath);
+    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, GRAPH_SCHEMA_VERSION);
+    assert.deepEqual(listNodes(db).map((n) => `${n.id}:${n.type}`).sort(), ["dec:decision", "feat:feature", "old-sess:chat"]);
+    assert.deepEqual(listEdges(db).map((e) => `${e.src}>${e.dst}:${e.type}`).sort(), ["dec>old-sess:DECIDED_FOR", "old-sess>feat:BUILT_IN"]);
+    assert.deepEqual(getProvenanceForNode(db, "dec"), [{ nodeId: "dec", chatHash: "hash0000000000ab", messageId: "m1", quote: "we picked blocky402" }]);
+    // The full-text index still finds old nodes, and new writes keep it and the foreign keys working.
+    assert.deepEqual(searchNodes(db, "Blocky402").map((n) => n.id), ["dec"]);
+    upsertNode(db, { id: "fix1", type: "fix", title: "Retry the facilitator", createdAt: "2026-12-06" });
+    assert.deepEqual(searchNodes(db, "facilitator").map((n) => n.id).sort(), ["dec", "fix1"]);
+    assert.throws(() => upsertEdge(db, { src: "fix1", dst: "missing", type: "SOLVES" }), /FOREIGN KEY/i);
+    db.close();
+    openGraphDb(dbPath).close(); // opening again changes nothing
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -90,7 +146,7 @@ test("upsertNode uses deterministic IDs, merges evidence while proposed, and nev
     assert.match(merged.body, /Why: ships zero extra native bindings/);
     assert.deepEqual(merged.data.messageIds, ["m1", "m2"]);
 
-    // Once approved, ingest can't change it: the creator approved exactly this text.
+    // Once approved, import can't change it: the seller approved exactly this text.
     assert.equal(setNodeStatus(db, id1, "approved"), true);
     const afterApproval = upsertNode(db, {
       id: id1,
@@ -112,7 +168,7 @@ test("FTS5 index stays synced across insert, update, delete, status filter, and 
   const db = openGraphDb(":memory:");
   try {
     const featId = deterministicNodeId("feature", "Vault Redaction", "feat-redaction");
-    const sessId = deterministicNodeId("session", "sesshash00000001", "sesshash00000001");
+    const sessId = deterministicNodeId("chat", "sesshash00000001", "sesshash00000001");
     const fixId = deterministicNodeId("fix", "Escape 4-backslash Windows paths", featId);
     const otherId = deterministicNodeId("fix", "Hedera Blocky402 settlement timeout", "feat-other");
 
@@ -124,7 +180,7 @@ test("FTS5 index stays synced across insert, update, delete, status filter, and 
     });
     upsertNode(db, {
       id: sessId,
-      type: "session",
+      type: "chat",
       title: "Redact transcripts",
       status: "approved",
     });
@@ -147,7 +203,7 @@ test("FTS5 index stays synced across insert, update, delete, status filter, and 
     upsertEdge(db, { src: fixId, dst: sessId, type: "SOLVES" });
     upsertProvenance(db, {
       nodeId: fixId,
-      sessionHash: "sesshash00000001",
+      chatHash: "sesshash00000001",
       messageId: "msg-42",
       quote: "Windows JSON backslash normalization",
     });

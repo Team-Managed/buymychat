@@ -5,12 +5,14 @@ import {
   createWalletClient,
   decodeFunctionResult,
   encodeFunctionData,
+  formatGwei,
   getAddress,
   hexToBytes,
   http,
   isAddressEqual,
   keccak256,
   parseAbi,
+  parseGwei,
   toBytes,
   zeroAddress,
   type Address,
@@ -106,11 +108,13 @@ export const ENS_TEXT_KEYS = {
   mcpEndpoint: "agent-endpoint[mcp]",
   a2aEndpoint: "agent-endpoint[a2a]",
   feature: "eth.buymychat.feature",
-  price: "eth.buymychat.price",
+  askPrice: "eth.buymychat.ask_price",
+  /** The old name of ask_price: read as a fallback, never written (BMC-60 removes it from the live listing). */
+  legacyPrice: "eth.buymychat.price",
   packPrice: "eth.buymychat.pack_price",
+  chatsPrice: "eth.buymychat.chats_price",
   tags: "eth.buymychat.tags",
   synthetic: "eth.buymychat.synthetic",
-  parent: "eth.buymychat.parent",
   project: "eth.buymychat.project",
   members: "eth.buymychat.members",
   hederaAccount: "eth.buymychat.hedera_account",
@@ -124,11 +128,12 @@ export const STANDARD_READ_KEYS: readonly string[] = [
   ENS_TEXT_KEYS.mcpEndpoint,
   ENS_TEXT_KEYS.a2aEndpoint,
   ENS_TEXT_KEYS.feature,
-  ENS_TEXT_KEYS.price,
+  ENS_TEXT_KEYS.askPrice,
+  ENS_TEXT_KEYS.legacyPrice,
   ENS_TEXT_KEYS.packPrice,
+  ENS_TEXT_KEYS.chatsPrice,
   ENS_TEXT_KEYS.tags,
   ENS_TEXT_KEYS.synthetic,
-  ENS_TEXT_KEYS.parent,
   ENS_TEXT_KEYS.project,
   ENS_TEXT_KEYS.members,
   ENS_TEXT_KEYS.hederaAccount,
@@ -207,11 +212,11 @@ export type EnsListingRecord = {
   featureId: string | null;
   summary: string | null;
   url: string | null;
-  priceUsd: string | null;
+  askPriceUsd: string | null;
   packPriceUsd: string | null;
+  chatsPriceUsd: string | null;
   tags: string[];
   synthetic: boolean;
-  parent: string | null;
   agentContext: string | null;
   mcpEndpoint: string | null;
   hederaAccountId: string | null;
@@ -475,7 +480,7 @@ function slugifyPackName(title: string): string {
 }
 
 // Where our hosted app lives. Every URL the seed or publishListing writes points at a route here that exists
-// (/api/l/<name>, /api/broker, /api/listings?owner=<name>), never at a made-up host.
+// (/api/l/<name>, /api/broker, /api/listings?seller=<name>), never at a made-up host.
 export function hostedAppUrl(): string {
   const url = (cleanText(process.env.BUYMYCHAT_API_URL) ?? "https://buymychat.vercel.app").replace(/\/+$/, "");
   // ENS records are public, so a local test URL such as http://localhost:3000 must never end up in them.
@@ -511,21 +516,21 @@ function parseSyntheticFlag(value: string | null | undefined): boolean {
 export function parseListingRecords(name: string, snapshot: EnsRecordSnapshot): EnsListingRecord {
   const ens = normalizeEnsName(name);
   const t = snapshot.texts;
-  const priceRaw = cleanText(t[ENS_TEXT_KEYS.price]);
+  const askPriceRaw = cleanText(t[ENS_TEXT_KEYS.askPrice]) ?? cleanText(t[ENS_TEXT_KEYS.legacyPrice]);
   const packPriceRaw = cleanText(t[ENS_TEXT_KEYS.packPrice]);
-  if (priceRaw !== null) parseUsdDecimalString(priceRaw);
-  if (packPriceRaw !== null) parseUsdDecimalString(packPriceRaw);
+  const chatsPriceRaw = cleanText(t[ENS_TEXT_KEYS.chatsPrice]);
+  for (const raw of [askPriceRaw, packPriceRaw, chatsPriceRaw]) if (raw !== null) parseUsdDecimalString(raw);
 
   return {
     ens,
     featureId: cleanText(t[ENS_TEXT_KEYS.feature]),
     summary: cleanText(t[ENS_TEXT_KEYS.description]),
     url: cleanText(t[ENS_TEXT_KEYS.url]),
-    priceUsd: priceRaw,
+    askPriceUsd: askPriceRaw,
     packPriceUsd: packPriceRaw,
+    chatsPriceUsd: chatsPriceRaw,
     tags: parseCommaList(t[ENS_TEXT_KEYS.tags]),
     synthetic: parseSyntheticFlag(t[ENS_TEXT_KEYS.synthetic]),
-    parent: cleanText(t[ENS_TEXT_KEYS.parent]),
     agentContext: cleanText(t[ENS_TEXT_KEYS.agentContext]),
     mcpEndpoint: cleanText(t[ENS_TEXT_KEYS.mcpEndpoint]),
     hederaAccountId: cleanText(t[ENS_TEXT_KEYS.hederaAccount]),
@@ -681,8 +686,9 @@ export async function readListing(
   const parsed = parseListingRecords(normalized, snapshot);
   const hasListingData =
     parsed.featureId !== null ||
-    parsed.priceUsd !== null ||
+    parsed.askPriceUsd !== null ||
     parsed.packPriceUsd !== null ||
+    parsed.chatsPriceUsd !== null ||
     parsed.summary !== null ||
     parsed.url !== null;
   if (!parsed.resolver && !parsed.address && !hasListingData) {
@@ -707,14 +713,17 @@ export async function readAgent(
 export async function readListingPrices(
   name: string,
   options: EnsClientOptions = {},
-): Promise<{ askPriceUsd: number | null; packPriceUsd: number | null }> {
-  const [askRaw, packRaw] = await Promise.all([
-    readTextRecord(name, ENS_TEXT_KEYS.price, options),
+): Promise<{ askPriceUsd: number | null; packPriceUsd: number | null; chatsPriceUsd: number | null }> {
+  const [askRaw, legacyRaw, packRaw, chatsRaw] = await Promise.all([
+    readTextRecord(name, ENS_TEXT_KEYS.askPrice, options),
+    readTextRecord(name, ENS_TEXT_KEYS.legacyPrice, options),
     readTextRecord(name, ENS_TEXT_KEYS.packPrice, options),
+    readTextRecord(name, ENS_TEXT_KEYS.chatsPrice, options),
   ]);
   return {
-    askPriceUsd: parseUsdDecimalString(askRaw),
+    askPriceUsd: parseUsdDecimalString(cleanText(askRaw) ?? legacyRaw),
     packPriceUsd: parseUsdDecimalString(packRaw),
+    chatsPriceUsd: parseUsdDecimalString(chatsRaw),
   };
 }
 
@@ -910,6 +919,17 @@ async function resolveRegistryLocation(
     resolver,
     subregistry,
   };
+}
+
+/**
+ * The fee for our own Sepolia transactions (BMC-59): three times the base fee, at least 0.002 gwei. Sepolia gas is a
+ * fraction of a gwei, so this stops when it spikes instead of spending far more than planned.
+ */
+export async function sepoliaFees(client: Pick<PublicClient, "getBlock">): Promise<{ maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }> {
+  const base = (await client.getBlock()).baseFeePerGas ?? 0n;
+  if (base > parseGwei("0.05")) throw new Error(`Sepolia base fee is ${formatGwei(base)} gwei, far above usual. Try again later.`);
+  const cap = base * 3n > parseGwei("0.002") ? base * 3n : parseGwei("0.002");
+  return { maxFeePerGas: cap, maxPriorityFeePerGas: cap };
 }
 
 async function sleepMs(ms: number): Promise<void> {
@@ -1305,7 +1325,6 @@ export type PublishListingOverrides = {
   mcpEndpoint?: string;
   a2aEndpoint?: string;
   tags?: readonly string[];
-  parent?: string | null;
   hederaAccountId?: string;
   hederaAssetId?: string;
   evmAddress?: Address;
@@ -1328,7 +1347,6 @@ export type PublishListingInput = {
   a2aEndpoint?: string | null;
   tags?: readonly string[];
   synthetic?: boolean;
-  parent?: string | null;
   hederaAccountId?: string | null;
   hederaAssetId?: string | null;
   evmAddress?: Address | null;
@@ -1513,11 +1531,6 @@ export function listingInputFromFeatureNode(
       ? cleanText(overrides.packPriceUsd)
       : dataStringField(feature.data, "packPriceUsd");
 
-  const parent =
-    overrides.parent !== undefined
-      ? cleanText(overrides.parent)
-      : dataStringField(feature.data, "parent");
-
   const hederaAccountId =
     overrides.hederaAccountId !== undefined
       ? cleanText(overrides.hederaAccountId)
@@ -1555,7 +1568,6 @@ export function listingInputFromFeatureNode(
         : dataStringField(feature.data, "a2aEndpoint"),
     tags: overrides.tags ?? dataTagsField(feature.data),
     synthetic: overrides.synthetic ?? Boolean(feature.synthetic),
-    parent,
     hederaAccountId,
     hederaAssetId,
     evmAddress: overrides.evmAddress ?? null,
@@ -1592,7 +1604,7 @@ export function buildListingRecordsPreview(input: PublishListingInput): ListingR
     [ENS_TEXT_KEYS.description]: description,
     [ENS_TEXT_KEYS.url]: url,
     [ENS_TEXT_KEYS.feature]: featureId,
-    [ENS_TEXT_KEYS.price]: priceRaw,
+    [ENS_TEXT_KEYS.askPrice]: priceRaw,
     [ENS_TEXT_KEYS.synthetic]: input.synthetic ? "true" : "false",
   };
 
@@ -1603,11 +1615,6 @@ export function buildListingRecordsPreview(input: PublishListingInput): ListingR
   const tags = normalizeTags(input.tags);
   if (tags.length > 0) {
     texts[ENS_TEXT_KEYS.tags] = tags.join(",");
-  }
-
-  const parent = cleanText(input.parent);
-  if (parent !== null) {
-    texts[ENS_TEXT_KEYS.parent] = parent;
   }
 
   const agentContext = cleanText(input.agentContext);
@@ -2068,8 +2075,8 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
 
   const app = hostedAppUrl();
   const brokerUrl = cleanText(options.brokerUrl) ?? `${app}/api/broker`;
-  const kunalUrl = cleanText(options.kunalUrl) ?? `${app}/api/listings?owner=kunal.${parentName}`;
-  const tyraUrl = cleanText(options.tyraUrl) ?? `${app}/api/listings?owner=tyra.${parentName}`;
+  const kunalUrl = cleanText(options.kunalUrl) ?? `${app}/api/listings?seller=kunal.${parentName}`;
+  const tyraUrl = cleanText(options.tyraUrl) ?? `${app}/api/listings?seller=tyra.${parentName}`;
 
   const brokerHederaAccountId =
     options.brokerHederaAccountId !== undefined
@@ -2105,7 +2112,7 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
       label: "tyra",
       parentName,
       description:
-        "Knowledge agent serving Tyra's approved engineering sessions and feature packs",
+        "Tyra's listings: Asks and Packs from her approved coding chats",
       url: tyraUrl,
       agentContext: cleanText(options.tyraAgentContext),
       synthetic: false,
@@ -2119,7 +2126,7 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
       label: "kunal",
       parentName,
       description:
-        "Knowledge agent serving Kunal's approved engineering sessions and feature packs",
+        "Kunal's listings: Asks and Packs from his approved coding chats",
       url: kunalUrl,
       agentContext: cleanText(options.kunalAgentContext),
       synthetic: false,

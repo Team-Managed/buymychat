@@ -4,17 +4,17 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  hashSessionId,
+  chatHash,
   parseClaudeCodeLines,
-  parseSession,
-  parseSessionWithMeta,
-  parseTranscript,
-  parseTranscriptLines,
+  parseChatFile,
+  parseChatFileWithMeta,
+  parseChatText,
+  parseAntigravityLines,
 } from "../src/parse.ts";
 import { redact, scanForLeaks } from "../src/redact.ts";
 import { deterministicNodeId } from "../src/db.ts";
 
-// A fake Claude Code session in the real record format. All values are made up.
+// A fake Claude Code chat in the real record format. All values are made up.
 const CC_REPO = "/Users/fakeuser/buymychat";
 const ccUsage = { input_tokens: 3, cache_creation_input_tokens: 200, cache_read_input_tokens: 1000, output_tokens: 50 };
 const ccBase = { sessionId: "cc-sess", cwd: `${CC_REPO}/packages/vault`, gitBranch: "kunal/bmc-10" };
@@ -57,7 +57,7 @@ test("parseClaudeCodeLines keeps user, assistant and tool turns, links parents, 
   );
   assert.deepEqual(turns[1]?.usage, { input: 1203, output: 50 });
   assert.equal(turns[2]?.usage, undefined); // same message id: usage is counted once
-  assert.equal(turns[0]?.sessionHash, hashSessionId("cc-sess"));
+  assert.equal(turns[0]?.chatHash, chatHash("claude-code", "cc-sess"));
   assert.equal(turns[0]?.cwdRel, "packages/vault");
   assert.equal(turns[0]?.gitBranch, "kunal/bmc-10");
   assert.equal(turns[4]?.isSidechain, true);
@@ -69,8 +69,8 @@ test("parseClaudeCodeLines keeps user, assistant and tool turns, links parents, 
   }
 });
 
-test("parseTranscript parses Claude Code JSONL text without a file path", () => {
-  const turns = parseTranscript(claudeCodeFixture.join("\n"), { sessionId: "cc-sess" });
+test("parseChatText parses Claude Code JSONL text without a file path", () => {
+  const turns = parseChatText(claudeCodeFixture.join("\n"), { sessionId: "cc-sess" });
   const fromLines = parseClaudeCodeLines(claudeCodeFixture, { sessionId: "cc-sess" }).turns;
   assert.deepEqual(turns, fromLines);
 });
@@ -88,7 +88,7 @@ test("Claude Code turns come out of redact with no email, home path or key", () 
   assert.deepEqual(scanForLeaks(redacted), []);
 });
 
-test("parseSessionWithMeta reads a Claude Code session with its subagent chats and ai-title", (t) => {
+test("parseChatFileWithMeta reads a Claude Code chat with its subagent chats and ai-title", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-cc-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, "cc-sess.jsonl");
@@ -100,7 +100,7 @@ test("parseSessionWithMeta reads a Claude Code session with its subagent chats a
     "utf8",
   );
 
-  const { meta, turns } = parseSessionWithMeta(file, { repoRoot: CC_REPO });
+  const { meta, turns } = parseChatFileWithMeta(file, { repoRoot: CC_REPO });
   assert.equal(meta.source, "claude-code");
   assert.equal(meta.sessionId, "cc-sess");
   assert.equal(meta.title, "Parse transcripts");
@@ -109,17 +109,34 @@ test("parseSessionWithMeta reads a Claude Code session with its subagent chats a
   assert.equal(turns.at(-1)?.isSidechain, true);
 });
 
-test("hashSessionId produces a stable 16-char sha256 prefix", () => {
-  assert.equal(hashSessionId("abc"), "ba7816bf8f01cfea");
-  assert.equal(deterministicNodeId("session", "title", "scope"), "95d3e0144aeb");
-  const hash = hashSessionId("11111111-2222-4333-8444-555555555555");
-  assert.equal(hash.length, 16);
+test("a chat id hashes the source agent with its session id: stable, 16 hex characters, distinct per source", () => {
+  assert.equal(deterministicNodeId("chat", "title", "scope"), "b4d724070a81");
+  const hash = chatHash("claude-code", "11111111-2222-4333-8444-555555555555");
   assert.match(hash, /^[0-9a-f]{16}$/);
-  assert.equal(hash, hashSessionId("11111111-2222-4333-8444-555555555555"));
-  assert.notEqual(hash, hashSessionId("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"));
+  assert.equal(hash, chatHash("claude-code", "11111111-2222-4333-8444-555555555555"));
+  assert.notEqual(hash, chatHash("claude-code", "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"));
+  // The same session id from two coding agents is two chats.
+  assert.notEqual(hash, chatHash("local-agent", "11111111-2222-4333-8444-555555555555"));
 });
 
-test("parseTranscriptLines extracts USER_REQUEST and strips metadata/settings wrappers", () => {
+test("a Claude Code chat's id comes from the sessionId inside the file, and a file without one is refused", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-chat-id-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const renamed = path.join(dir, "renamed-by-hand.jsonl");
+  fs.writeFileSync(renamed, claudeCodeFixture.join("\n"));
+  const { meta, turns } = parseChatFileWithMeta(renamed);
+  assert.equal(meta.sessionId, "cc-sess");
+  assert.equal(meta.chatHash, chatHash("claude-code", "cc-sess"));
+  assert.equal(turns[0]?.chatHash, meta.chatHash);
+  // A sessionId passed in from outside never overrides the file's own.
+  assert.equal(parseChatText(claudeCodeFixture.join("\n"), { sessionId: "other" })[0]?.chatHash, meta.chatHash);
+
+  const bare = claudeCodeFixture.map((line) => JSON.stringify({ ...JSON.parse(line), sessionId: undefined }));
+  assert.throws(() => parseChatText(bare.join("\n")), /no session id inside/);
+  assert.throws(() => parseChatText("{}", { source: "local-agent" }), /conversation id/);
+});
+
+test("parseAntigravityLines extracts USER_REQUEST and strips metadata/settings wrappers", () => {
   const lines = [
     JSON.stringify({
       step_index: 0,
@@ -141,7 +158,7 @@ test("parseTranscriptLines extracts USER_REQUEST and strips metadata/settings wr
     }),
   ];
 
-  const turns = parseTranscriptLines(lines, {
+  const turns = parseAntigravityLines(lines, {
     sessionId: "sess-1",
     repoRoot: "c:\\Users\\Demo\\buymychat",
     gitBranch: "tyra/bmc-10",
@@ -151,26 +168,26 @@ test("parseTranscriptLines extracts USER_REQUEST and strips metadata/settings wr
   assert.equal(turns[0]?.role, "user");
   assert.equal(turns[0]?.text, "Parse real transcripts locally");
   assert.equal(turns[0]?.parentId, null);
-  assert.equal(turns[0]?.sessionHash, hashSessionId("sess-1"));
+  assert.equal(turns[0]?.chatHash, chatHash("local-agent", "sess-1"));
   assert.equal(turns[0]?.gitBranch, "tyra/bmc-10");
   assert.equal(turns[0]?.cwdRel, ".");
   assert.equal(turns[0]?.synthetic, false);
 });
 
-test("parseTranscript selects the local-agent parser from source", () => {
+test("parseChatText selects the local-agent parser from source", () => {
   const text = JSON.stringify({
     step_index: 0,
     source: "USER_EXPLICIT",
     type: "USER_INPUT",
     content: "<USER_REQUEST>Text-only parse</USER_REQUEST>",
   });
-  const turns = parseTranscript(text, { source: "local-agent", sessionId: "text-session" });
+  const turns = parseChatText(text, { source: "local-agent", sessionId: "text-session" });
   assert.equal(turns.length, 1);
   assert.equal(turns[0]?.text, "Text-only parse");
-  assert.equal(turns[0]?.sessionHash, hashSessionId("text-session"));
+  assert.equal(turns[0]?.chatHash, chatHash("local-agent", "text-session"));
 });
 
-test("parseTranscriptLines drops thinking, maps tool_calls and GENERIC outputs, and skips system/running/malformed lines", () => {
+test("parseAntigravityLines drops thinking, maps tool_calls and GENERIC outputs, and skips system/running/malformed lines", () => {
   const lines = [
     JSON.stringify({
       step_index: 0,
@@ -241,7 +258,7 @@ test("parseTranscriptLines drops thinking, maps tool_calls and GENERIC outputs, 
     }),
   ];
 
-  const turns = parseTranscriptLines(lines, {
+  const turns = parseAntigravityLines(lines, {
     sessionId: "sess-2",
     parentConversationId: "root-sess",
   });
@@ -280,7 +297,7 @@ test("parseTranscriptLines drops thinking, maps tool_calls and GENERIC outputs, 
   assert.deepEqual(turns[5]?.usage, { input: 1400, output: 45 });
 });
 
-test("parseSession derives conversation ID from session transcript path", (t) => {
+test("an Antigravity chat takes its conversation id from discovery, not from its path", (t) => {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vault-parse-"));
   t.after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
 
@@ -301,11 +318,12 @@ test("parseSession derives conversation ID from session transcript path", (t) =>
     "utf8",
   );
 
-  const turns = parseSession(filePath, { source: "local-agent" });
+  assert.throws(() => parseChatFile(filePath, { source: "local-agent" }), /conversation id/);
+  const turns = parseChatFile(filePath, { source: "local-agent", sessionId: convId });
   assert.equal(turns.length, 1);
-  assert.equal(turns[0]?.sessionHash, hashSessionId(convId));
+  assert.equal(turns[0]?.chatHash, chatHash("local-agent", convId));
 
-  const parsed = parseSessionWithMeta(filePath, { source: "local-agent" });
+  const parsed = parseChatFileWithMeta(filePath, { source: "local-agent", sessionId: convId });
   assert.equal(parsed.meta.sessionId, convId);
   assert.equal(parsed.meta.source, "local-agent");
   assert.equal(parsed.meta.synthetic, false);

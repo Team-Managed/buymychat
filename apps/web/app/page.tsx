@@ -34,8 +34,7 @@ const CHATS_FROM: Array<{ name: PartnerName; label: string }> = [
   { name: "antigravity", label: "Antigravity" },
 ];
 
-// `dataset` is the pre-BMC-49 name of `chats`.
-const SALE_KINDS: Record<string, string> = { ask: "Ask", pack: "Pack", chats: "Chats", dataset: "Chats", broker: "Broker Ask" };
+const SALE_KINDS: Record<string, string> = { ask: "Ask", pack: "Pack", chats: "Chats", broker: "Broker Ask" };
 
 // Each source fails on its own: a down store or a missing env var shows that tile's empty state, never an error page.
 async function attempt<T>(read: () => Promise<T>): Promise<T | null> {

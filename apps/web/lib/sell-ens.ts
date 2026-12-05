@@ -252,7 +252,7 @@ export async function writeListingEnsRecords(accountInput: Address, input: Listi
   const values: Array<[string, string]> = [
     ["description", input.title],
     ["url", apiUrl],
-    ["eth.buymychat.price", input.askPrice],
+    ["eth.buymychat.ask_price", input.askPrice],
     ["eth.buymychat.pack_price", input.packPrice],
     ["eth.buymychat.tags", input.tags.split(",").map((tag) => tag.trim()).filter(Boolean).join(",")],
     ["eth.buymychat.synthetic", String(input.synthetic)],

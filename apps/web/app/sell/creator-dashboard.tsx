@@ -15,6 +15,7 @@ import {
 import { EmptyState } from "@/components/ui/utility";
 import { EnsName } from "@/components/ui/ens-name";
 import { Price, SyntheticBadge, TxLink } from "@/components/ui/domain";
+import { readAskPrice } from "@/lib/listing-ens";
 import { publicApiUrl } from "@/lib/public-api";
 import { shortenAddress } from "@/lib/format-address";
 import SellWorkbench from "./sell-workbench";
@@ -29,7 +30,7 @@ import styles from "./creator-dashboard.module.css";
 
 type Listing = {
   listing: string;
-  owner: string;
+  seller: string;
   featureId: string;
   project: string;
   title: string | null;
@@ -48,7 +49,7 @@ type ListingRow = Listing & {
 type Sale = {
   id: string;
   listing: string;
-  kind: "ask" | "pack" | "dataset" | "broker";
+  kind: "ask" | "pack" | "chats" | "broker";
   amount: string;
   asset: string;
   payerAccount: string | null;
@@ -106,22 +107,22 @@ function saleTinybars(sale: Sale) {
   return BigInt(sale.amount);
 }
 
-async function loadOwnerListings(owner: string): Promise<Listing[]> {
-  const response = await fetch(publicApiUrl(`/api/listings?owner=${encodeURIComponent(owner)}`), { cache: "no-store" });
+async function loadSellerListings(seller: string): Promise<Listing[]> {
+  const response = await fetch(publicApiUrl(`/api/listings?seller=${encodeURIComponent(seller)}`), { cache: "no-store" });
   if (!response.ok) throw new Error(`Listings are unavailable (HTTP ${response.status}).`);
   const body = await response.json() as { listings?: Listing[] };
   if (!Array.isArray(body.listings)) throw new Error("The listings response did not include a listings array.");
 
-  // Older deployments may ignore ?owner=. Never display another creator's records as this seller's.
-  return body.listings.filter((listing) => listing.owner?.toLowerCase() === owner.toLowerCase());
+  // Older deployments may ignore ?seller=. Never display another seller's records as this seller's.
+  return body.listings.filter((listing) => listing.seller?.toLowerCase() === seller.toLowerCase());
 }
 
-async function loadOwnerSales(owner: string): Promise<Sale[]> {
+async function loadSellerSales(seller: string): Promise<Sale[]> {
   const sales: Sale[] = [];
   const seenCursors = new Set<string>();
   let before = "";
   do {
-    const query = new URLSearchParams({ owner });
+    const query = new URLSearchParams({ seller });
     if (before) query.set("before", before);
     const response = await fetch(publicApiUrl(`/api/sales?${query.toString()}`), { cache: "no-store" });
     if (!response.ok) {
@@ -144,7 +145,7 @@ async function loadOwnerSales(owner: string): Promise<Sale[]> {
 async function readListingRecords(listing: Listing): Promise<Pick<ListingRow, "askPrice" | "packPrice" | "records">> {
   try {
     const [ask, pack] = await Promise.all([
-      ensClient.getEnsText({ name: normalize(listing.listing), key: "eth.buymychat.price" }),
+      readAskPrice(ensClient, normalize(listing.listing)),
       ensClient.getEnsText({ name: normalize(listing.listing), key: "eth.buymychat.pack_price" }),
     ]);
     const askPrice = parsePrice(ask);
@@ -204,7 +205,7 @@ export default function CreatorDashboard() {
     setLoadingData(true);
     setListingsError("");
     setSalesError("");
-    const [listingResult, salesResult] = await Promise.allSettled([loadOwnerListings(owner), loadOwnerSales(owner)]);
+    const [listingResult, salesResult] = await Promise.allSettled([loadSellerListings(owner), loadSellerSales(owner)]);
 
     if (!isActive()) return;
     if (listingResult.status === "fulfilled") {
@@ -536,7 +537,7 @@ export default function CreatorDashboard() {
                   <tbody>{sales.slice(0, 20).map((sale) => (
                     <tr key={sale.id}>
                       <td><Link className={styles.listingTitle} href={`/l/${encodeURIComponent(sale.listing)}`}>{sale.listing}</Link></td>
-                      <td>{sale.kind === "dataset" ? "chats" : sale.kind}</td>
+                      <td>{sale.kind}</td>
                       <td>{formatTinybars(saleTinybars(sale))}</td>
                       <td>{sale.payerAccount ? shortenAddress(sale.payerAccount) : "—"}</td>
                       <td>{formatDate(sale.createdAt)}</td>
