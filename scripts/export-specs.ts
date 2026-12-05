@@ -14,8 +14,8 @@ const DOCS: Record<string, string> = {
   "be4f880d-03bd-4abb-8413-97eff8a89ead": "agent-context.md",
   "b1b7a5f2-937b-43e0-9436-24ef5e2a147c": "work-plan.md",
 };
-export const CACHE_DIR = "data/linear-export";
-export const OUT_DIR = "docs/specs";
+const CACHE_DIR = "data/linear-export";
+const OUT_DIR = "docs/specs";
 const REDACTIONS = "data/redactions.json";
 
 type Json = any; // MCP results are plain JSON; the shapes are documented in docs/specs/README.md
@@ -48,6 +48,10 @@ function save(cacheDir: string, file: string, fetchedAt: string, data: Json): vo
   writeFileSync(path, JSON.stringify({ fetchedAt, data } satisfies Cached, null, 2));
 }
 
+// A list_issues call with any filter (state, query, dates, a cursor) lists only some issues, so it can't be the index.
+const isFullList = (input: Json) =>
+  Object.keys(input).every((k) => ["project", "includeArchived", "limit", "fields", "orderBy"].includes(k));
+
 export function collect(paths: string[], cacheDir = CACHE_DIR): number {
   let saved = 0;
   for (const file of paths.flatMap(jsonlFiles)) {
@@ -79,7 +83,7 @@ export function collect(paths: string[], cacheDir = CACHE_DIR): number {
           else save(cacheDir, `comments/${input.issueId}.json`, at, data.comments);
         } else if (tool === "get_document" && DOCS[data.id]) {
           save(cacheDir, `document/${data.id}.json`, at, data);
-        } else if (tool === "list_issues" && input.project === PROJECT && !input.cursor && !data.hasNextPage) {
+        } else if (tool === "list_issues" && input.project === PROJECT && isFullList(input) && !data.hasNextPage) {
           save(cacheDir, "issues.json", at, data.issues.map((i: Json) => i.id));
         } else continue;
         saved++;
@@ -92,7 +96,7 @@ export function collect(paths: string[], cacheDir = CACHE_DIR): number {
 // ---- render: cache -> Markdown ----
 
 /** "kunal@example.com" -> "Kunal". People appear by first name only. */
-export function person(name: string | null | undefined): string {
+function person(name: string | null | undefined): string {
   if (!name) return "Linear";
   const first = name.split("@")[0]!.split(/[.\s_]/)[0]!;
   return first.charAt(0).toUpperCase() + first.slice(1);
@@ -131,7 +135,7 @@ const SECRETS: RegExp[] = [
   /\b302[ed]0201[0-9a-fA-F]{40,}/g, // DER-encoded private keys (Hedera)
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
   /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis):\/\/[^\s:@/]+:[^\s@/]+@\S+/g, // URLs with a password
-  /\b(?:private[_ ]?key|secret|password|api[_ ]?key|token)\b\s*[:=]\s*["'`]?(?:0x)?[A-Za-z0-9+/_-]{24,}/gi,
+  /(?:private[_ ]?key|secret|password|api[_ ]?key|token)\b\s*[:=]\s*["'`]?(?:0x)?[A-Za-z0-9+/_-]{24,}/gi,
 ];
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 
@@ -232,7 +236,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const paths = args.length > 1 ? args.slice(1) : [join(homedir(), ".claude", "projects", process.cwd().replace(/[^A-Za-z0-9]/g, "-"))];
     console.log(`collected ${collect(paths)} Linear results from ${paths.join(", ")}`);
   }
-  // The private terms live only in the gitignored redaction list the vault uses; without it, nothing is written.
-  if (!existsSync(REDACTIONS)) throw new Error(`${REDACTIONS} is missing: copy it from the main checkout first`);
-  console.log(`wrote ${render(loadManualRedactions(REDACTIONS).map((r) => r.pattern)).length} files to ${OUT_DIR}`);
+  // The private terms live only in the gitignored redaction list the vault uses; without them, nothing is written.
+  const terms = existsSync(REDACTIONS) ? loadManualRedactions(REDACTIONS).map((r) => r.pattern) : [];
+  if (!terms.length) throw new Error(`${REDACTIONS} must list the private terms, at least the employer name noted in BMC-49`);
+  console.log(`wrote ${render(terms).length} files to ${OUT_DIR}`);
 }

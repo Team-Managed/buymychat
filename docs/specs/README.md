@@ -58,8 +58,8 @@ We have no Linear API key, so the data comes from the Linear MCP server. `script
 
 **Checklist to refresh the export** (any Claude Code session started in this checkout, with the `linear-buymychat` MCP signed in):
 
-1. Make sure `data/redactions.json` exists (copy it from the main checkout).
-2. Call `list_issues` with `project: "BuyMyChat: Agentic Markets"`, `includeArchived: true`, `limit: 250`.
+1. Make sure `data/redactions.json` lists the private terms, at least the employer name noted in BMC-49 (copy it from a checkout that has it). The export refuses to run without them.
+2. Call `list_issues` with `project: "BuyMyChat: Agentic Markets"`, `includeArchived: true`, `limit: 250` and no filters. A filtered list is ignored, so it can't drop issues from the export.
 3. Call `get_document` for the two documents: `be4f880d-03bd-4abb-8413-97eff8a89ead` (Agent context) and `b1b7a5f2-937b-43e0-9436-24ef5e2a147c` (Work plan).
 4. For every issue, call `get_issue` with only its `id`, and `list_comments` with its `issueId`, `limit: 250`. Background agents can split the issues between them; their transcripts are read too. A `get_issue` called with `fields` is ignored, because it's partial.
 5. Run `pnpm specs:export --collect`. With no folder given, it reads this checkout's own Claude Code folder.

@@ -12,6 +12,7 @@ test("scrub removes emails, keys, user ids, home folders and private terms, and 
     [
       "mail a.b@example.com",
       "key lin_api_abcdefghijklmnopqrstuvwxyz",
+      "DEPLOYER_PRIVATE_KEY=0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d",
       "der 302e020100300506032b657004220420aabbccddeeff00112233445566778899aabbccddeeff",
       `user ${USER}`,
       "path /Users/someone/.herdr/x",
@@ -26,6 +27,7 @@ test("scrub removes emails, keys, user ids, home folders and private terms, and 
     [
       "mail [email removed]",
       "key [key removed]",
+      "DEPLOYER_[key removed]",
       "der [key removed]",
       "user [user id removed]",
       "path ~/.herdr/x",
@@ -89,6 +91,7 @@ test("collect keeps the newest MCP result per item, and render writes the export
   for (const [n, id] of ["be4f880d-03bd-4abb-8413-97eff8a89ead", "b1b7a5f2-937b-43e0-9436-24ef5e2a147c"].entries()) {
     call(`d${n}`, "get_document", { id }, { id, title: `Doc ${n}`, url: "https://linear.app/d", updatedAt: "2026-12-05T00:00:00Z", content: "Text" }, "2026-12-06T10:00:00Z");
   }
+  call("6", "list_issues", { project: "BuyMyChat: Agentic Markets", state: "Done" }, { hasNextPage: false, issues: [] }, "2026-12-06T11:00:00Z"); // filtered: ignored
   call("5", "get_issue", { id: "BMC-9", fields: ["title"] }, { ...issue("Todo"), id: "BMC-9" }, "2026-12-06T11:00:00Z"); // partial: ignored
   const transcript = join(dir, "session.jsonl");
   writeFileSync(transcript, lines.map((l) => JSON.stringify(l)).join("\n"));
