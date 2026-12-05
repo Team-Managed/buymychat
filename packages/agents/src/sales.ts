@@ -17,7 +17,8 @@ export type NewSale = {
   txId: string;
 };
 
-export type Sale = NewSale & { id: string; createdAt: string; hashscan: string };
+/** `team` marks a payer in TEAM_ACCOUNT_IDS: our own test buys, never outside revenue (Agent context 4.7). */
+export type Sale = NewSale & { id: string; createdAt: string; hashscan: string; team: boolean };
 
 export const SALES_PAGE = 50;
 
@@ -35,14 +36,16 @@ export async function recordSale(sql: Sql, sale: NewSale): Promise<void> {
 
 /**
  * Newest first, one page at a time: pass the previous page's `next` as `before`. `owner` matches every listing and
- * dataset that creator published.
+ * dataset that creator published. The team is read at query time, so changing TEAM_ACCOUNT_IDS relabels old rows too.
  */
 export async function listSales(
   sql: Sql,
   filters: { listing?: string; owner?: string; payer?: string; before?: string } = {},
+  teamAccounts: string[] = [],
 ): Promise<{ sales: Sale[]; next: string | null }> {
   const rows = await sql.query(
-    `SELECT id::text AS id, listing, kind, amount::text AS amount, asset, payer_account, pay_to, tx_id, created_at
+    `SELECT id::text AS id, listing, kind, amount::text AS amount, asset, payer_account, pay_to, tx_id, created_at,
+            COALESCE(payer_account = ANY($5::text[]), false) AS team
      FROM sales
      WHERE ($1::text IS NULL OR listing = $1)
        AND ($2::text IS NULL OR listing IN (SELECT listing FROM features WHERE owner = $2 UNION SELECT listing FROM transcripts WHERE owner = $2))
@@ -50,7 +53,7 @@ export async function listSales(
        AND ($4::bigint IS NULL OR id < $4::bigint)
      ORDER BY sales.id DESC
      LIMIT ${SALES_PAGE + 1}`,
-    [filters.listing ?? null, filters.owner ?? null, filters.payer ?? null, filters.before ?? null],
+    [filters.listing ?? null, filters.owner ?? null, filters.payer ?? null, filters.before ?? null, teamAccounts],
   );
   const sales = rows.slice(0, SALES_PAGE).map((r) => ({
     id: String(r.id),
@@ -63,6 +66,7 @@ export async function listSales(
     txId: String(r.tx_id),
     createdAt: new Date(r.created_at as string).toISOString(),
     hashscan: `${HASHSCAN_URL}/transaction/${r.tx_id}`,
+    team: Boolean(r.team),
   }));
   return { sales, next: rows.length > SALES_PAGE ? sales.at(-1)!.id : null };
 }

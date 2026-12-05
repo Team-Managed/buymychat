@@ -57,7 +57,7 @@ test("GET /api/sales filters by listing, owner and payer, newest first, 50 a pag
   assert.equal(all.sales[0]!.hashscan, `https://hashscan.io/testnet/transaction/${repeated.txId}`);
   assert.deepEqual(
     { ...all.sales[0]!, id: undefined, createdAt: undefined, hashscan: undefined },
-    { ...repeated, id: undefined, createdAt: undefined, hashscan: undefined },
+    { ...repeated, id: undefined, createdAt: undefined, hashscan: undefined, team: false },
   );
 
   assert.deepEqual((await listed({ listing: "X402.kunal.buymychat.eth" })).sales.map((s) => s.payerAccount), ["0.0.7007", "0.0.5005"]);
@@ -74,4 +74,16 @@ test("GET /api/sales filters by listing, owner and payer, newest first, 50 a pag
   assert.equal((await listed({ before: first.next! })).sales.length, 5, "the next page carries on below the cursor");
 
   assert.equal((await handleSales(sql, { before: "1; DROP TABLE sales" })).status, 400);
+});
+
+test("a sale paid by a team account carries team: true, so outside revenue shows apart", async (t) => {
+  const sql = await withListings();
+  t.after(() => sql.close());
+  await recordSale(sql, sale("x402.kunal.buymychat.eth", "0.0.5005"));
+  await recordSale(sql, sale("x402.kunal.buymychat.eth", "0.0.9009"));
+  await recordSale(sql, { ...sale("x402.kunal.buymychat.eth", "0.0.9009"), payerAccount: null });
+
+  const result = await handleSales(sql, {}, ["0.0.9009", "0.0.1234"]);
+  assert.deepEqual((result.body.sales as Sale[]).map((s) => [s.payerAccount, s.team]), [[null, false], ["0.0.9009", true], ["0.0.5005", false]]);
+  assert.equal(((await handleSales(sql, {}, [])).body.sales as Sale[]).every((s) => !s.team), true);
 });

@@ -49,17 +49,22 @@ export function handleProject(sql: Sql, project: string): Promise<HandlerResult>
 
 /**
  * GET /api/sales: settled sales, newest first, narrowed by ?listing=, ?owner= (a creator's sales) or ?payer= (a buyer's
- * purchases). Every field is already public on Hedera, so it stays free.
+ * purchases). Every field is already public on Hedera, so it stays free. Rows paid by TEAM_ACCOUNT_IDS carry team: true.
  */
-export function handleSales(sql: Sql, filters: { listing?: string; owner?: string; payer?: string; before?: string } = {}): Promise<HandlerResult> {
+export function handleSales(
+  sql: Sql,
+  filters: { listing?: string; owner?: string; payer?: string; before?: string } = {},
+  teamAccounts = (process.env.TEAM_ACCOUNT_IDS ?? "").split(",").map((id) => id.trim()).filter(Boolean),
+): Promise<HandlerResult> {
   return respond("sales", async () => {
     if (filters.before !== undefined && !/^\d{1,18}$/.test(filters.before)) throw new HttpError(400, "before must be a sale id from the previous page's next");
-    return listSales(sql, {
+    const scope = {
       ...(filters.listing ? { listing: filters.listing.toLowerCase() } : {}),
       ...(filters.owner ? { owner: filters.owner.toLowerCase() } : {}),
       ...(filters.payer ? { payer: filters.payer.trim() } : {}),
       ...(filters.before ? { before: filters.before } : {}),
-    });
+    };
+    return listSales(sql, scope, teamAccounts);
   });
 }
 
