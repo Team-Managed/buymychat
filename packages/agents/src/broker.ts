@@ -28,9 +28,10 @@ const MAX_CANDIDATES = 10;
 const SPEND_PERCENT = 70n;
 /** ANSWER_MODEL (gpt-6-luna) per token, for the off-chain cost line (7.11). The broker merges with the same model. */
 const MODEL_USD_PER_TOKEN = { input: 0.1 / 1e6, output: 0.5 / 1e6 };
-/** Pricing a slice is quick; buying one is bounded by the listing route's own 60 s. */
+/** Pricing a slice is quick; buying one is bounded by the listing route's own 60 s; a slow merge falls back to the slices. */
 const PRICE_TIMEOUT_MS = 15_000;
 const BUY_TIMEOUT_MS = 60_000;
+const MERGE_TIMEOUT_MS = 20_000;
 
 const MERGE_SYSTEM = `You merge the answers that knowledge agents sold about one question into a single answer.
 - Use only what the answers say. Never add outside knowledge, and never invent APIs, file paths or results.
@@ -130,6 +131,8 @@ async function buySlices(question: string, picked: Priced[], payer: DeviceFile, 
   return bought.filter((slice) => slice !== null);
 }
 
+const timed = (fetchFn: typeof fetch, ms: number) => ((url, init) => fetchFn(url, { ...init, signal: AbortSignal.timeout(ms) })) as typeof fetch;
+
 /** The slices' answers merged by the model, with its token use, or null if the model failed. */
 async function merge(question: string, slices: Slice[], deps: BrokerDeps): Promise<{ text: string | null; tokens: { input: number; output: number } } | null> {
   let reply;
@@ -142,7 +145,7 @@ async function merge(question: string, slices: Slice[], deps: BrokerDeps): Promi
         user: JSON.stringify({ question, answers: slices.map((s) => ({ listing: s.listing, answer: s.answer })) }),
         maxTokens: 2_000,
       },
-      { model: ANSWER_MODEL, maxRetries: 1, ...deps.openAi },
+      { model: ANSWER_MODEL, ...deps.openAi, maxRetries: 0, fetchFn: timed(deps.openAi?.fetchFn ?? fetch, MERGE_TIMEOUT_MS) },
     );
   } catch (error) {
     // OpenAI's error text can name our organization, so only the status is logged. The question never is.

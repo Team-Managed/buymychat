@@ -2,9 +2,9 @@ import { brokerPayer, handleBrokerAsk, type BrokerDeps } from "@buymychat/agents
 import { paidDeps, withCors } from "@/lib/paid";
 
 // Paid: the broker buys up to 3 slices over x402 and merges them into one cited answer (Agent context 7.5).
-// Each slice is a paid listing call with its own model call, then one more to merge: allow well over a minute, and
-// stay under the buyer's 120-second payment window.
-export const maxDuration = 90;
+// Pricing (up to 15 s), buying (the listing route's own 60 s) and the merge (20 s) fit inside this, so the books are
+// always written. The buyer's payment settles first, so a long run can't expire it.
+export const maxDuration = 120;
 
 let deps: BrokerDeps | undefined;
 export async function POST(request: Request): Promise<Response> {
