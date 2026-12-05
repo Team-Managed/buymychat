@@ -281,14 +281,17 @@ export async function listingRecordCalls(input: ListingRecordInput, chain: { cli
 
 export type Prices = { askPriceUsd?: string; packPriceUsd?: string; chatsPriceUsd?: string };
 
-/** "Change price": rewrites only a published listing's three price records. A missing price takes that product off sale. */
+/** "Change price": rewrites only the price records given on a published listing. "" takes that product off sale. */
 export async function priceCalls(listing: string, prices: Prices, chain: { client: EnsChain }): Promise<EnsCall[]> {
   const name = checkName(listing, "Listing");
-  const texts = {
-    [RECORD_KEYS.askPrice]: checkPrice(prices.askPriceUsd, "Ask"),
-    [RECORD_KEYS.packPrice]: checkPrice(prices.packPriceUsd, "Pack"),
-    [RECORD_KEYS.chatsPrice]: checkPrice(prices.chatsPriceUsd, "Chats"),
-  };
+  // Only the prices given change: undefined leaves that record as it is, "" clears it (not for sale).
+  const given = [
+    [RECORD_KEYS.askPrice, prices.askPriceUsd, "Ask"],
+    [RECORD_KEYS.packPrice, prices.packPriceUsd, "Pack"],
+    [RECORD_KEYS.chatsPrice, prices.chatsPriceUsd, "Chats"],
+  ] as const;
+  const texts = Object.fromEntries(given.filter(([, usd]) => usd !== undefined).map(([key, usd, product]) => [key, checkPrice(usd, product)]));
+  if (Object.keys(texts).length === 0) throw new RecordError("Give at least one price to change: Ask, Pack or Chats.");
   const { owner, resolver } = await locateName(chain.client, name);
   if (owner === zeroAddress || resolver === zeroAddress) throw new RecordError(`${name} has no ENS records yet. Publish it first.`);
   return [setTextsCall(resolver, name, texts)];

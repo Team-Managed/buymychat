@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { MIRROR_URL, type DeviceFile } from "@buymychat/wallet";
+import { MIRROR_URL, saveDevice, type DeviceFile } from "@buymychat/wallet";
+import { SIGNED_TYPES, SIGNING_DOMAIN } from "@buymychat/vault";
+import { recoverTypedDataAddress } from "viem";
 import { encodePaymentRequiredHeader, encodePaymentResponseHeader } from "@x402/core/http";
 import type { PaymentPayload } from "@x402/core/types";
-import { cliWords, createSession, type Context } from "../src/commands.ts";
+import { cliWords, createSession, priceArgv, type Context } from "../src/commands.ts";
 
 // A stand-in API, ENS and mirror node: one listing selling an Ask at $0.01 and Chats at $1, with 1 HBAR = $0.05.
 const LISTING = "notes.seller.buymychat.eth";
@@ -15,7 +17,7 @@ const API = "https://api.test";
 
 function setup(options: { answer?: boolean; env?: NodeJS.ProcessEnv; owned?: boolean } = {}) {
   const records: Record<string, string> = { url: `${API}/api/l/${LISTING}`, "eth.buymychat.ask_price": "0.01", "eth.buymychat.chats_price": "1", "eth.buymychat.pack_price": "0.25" };
-  const state = { payments: 0, asked: [] as string[], printed: [] as string[], urls: [] as string[], signed: [] as boolean[] };
+  const state = { payments: 0, asked: [] as string[], printed: [] as string[], urls: [] as string[], signed: [] as boolean[], bodies: [] as Array<{ url: string; body: unknown }> };
   const fetchFn = (async (input: string, init?: RequestInit) => {
     const url = String(input);
     state.urls.push(url);
@@ -23,6 +25,11 @@ function setup(options: { answer?: boolean; env?: NodeJS.ProcessEnv; owned?: boo
     if (url === `${MIRROR_URL}/accounts/0.0.900`) return Response.json({ account: "0.0.900", evm_address: WALLET.toLowerCase(), balance: { balance: 0 } });
     if (url === `${MIRROR_URL}/accounts/0.0.200`) return Response.json({ account: "0.0.200", balance: { balance: 100e8 } });
     if (url.startsWith(`${API}/api/listings?`)) return Response.json({ listings: [{ listing: LISTING, title: "Notes", seller: "seller.buymychat.eth", synthetic: true, nodeCount: 3, publishedAt: "2026-12-06T01:00:00Z" }] });
+    if (url === `${API}/api/withdraw`) {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      state.bodies.push({ url, body });
+      return Response.json({ ok: true, listing: body.listing, ...(body.chat ? { chat: body.chat } : {}) });
+    }
     if (url.startsWith(`${API}/api/sales?`)) return Response.json({ sales: [{ listing: LISTING, kind: "ask", amount: "20000000", createdAt: "2026-12-06T02:00:00Z", hashscan: "https://hashscan.io/testnet/transaction/x" }], next: "41" });
     const product = url.endsWith("/chats") ? "chats" : url.endsWith("/pack") ? "pack" : "ask";
     state.signed.push(new Headers(init?.headers).has("BUYMYCHAT-SIGNATURE"));
@@ -127,4 +134,85 @@ test("a Pack this wallet already bought comes again free; download never pays fo
   await assert.rejects(stranger.session.run(["download", LISTING, "pack"]), /hasn't bought notes\.seller\.buymychat\.eth's pack, so there's nothing to download again\. Buy it with buymychat buy/);
   assert.deepEqual([stranger.state.payments, stranger.state.asked], [0, []]);
   assert.ok(stranger.state.signed.every(Boolean));
+});
+
+test("withdraw asks first, then posts the seller's signed withdrawal; a no withdraws nothing", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "bmc-cli-home-"));
+  const key = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"; // Hardhat account 1's test key
+  saveDevice({ privateKey: key, address: WALLET, createdAt: "", name: "seller.buymychat.eth", approval: { owner: WALLET, device: WALLET, expiresAt: 2_000_000_000, signature: "0x00" } }, { dir: path.join(home, "buymychat") });
+  const env = { XDG_CONFIG_HOME: home, SELLER_ENS_NAME: "seller.buymychat.eth" };
+
+  const declined = setup({ answer: false, env });
+  await assert.rejects(declined.session.run(["withdraw", "notes"]), /Nothing was withdrawn/);
+  assert.match(declined.state.asked[0]!, /Withdraw notes\.seller\.buymychat\.eth\? It comes off sale for everyone/);
+  assert.equal(declined.state.urls.some((u) => u.endsWith("/api/withdraw")), false);
+
+  const { session, state } = setup({ env });
+  await session.run(["withdraw", "notes", "--chat", "aaaa0000aaaa0000"]);
+  assert.match(state.asked[0]!, /Take chat aaaa0000aaaa0000 out of notes\.seller\.buymychat\.eth's Chats\?/);
+  const sent = state.bodies.find((b) => b.url === `${API}/api/withdraw`)!.body as Record<string, unknown>;
+  assert.deepEqual([sent.seller, sent.listing, sent.chat], ["seller.buymychat.eth", "notes.seller.buymychat.eth", "aaaa0000aaaa0000"]);
+  const signer = await recoverTypedDataAddress({ domain: SIGNING_DOMAIN, types: SIGNED_TYPES, primaryType: "Withdraw", message: { seller: "seller.buymychat.eth", listing: "notes.seller.buymychat.eth", chat: "aaaa0000aaaa0000", signedAt: BigInt(sent.signedAt as number) }, signature: sent.signature as `0x${string}` });
+  assert.equal(signer, WALLET);
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("price names only the prices given, and --pack \"\" stops selling the Pack", () => {
+  assert.equal(priceArgv("notes.seller.buymychat.eth", {}), null);
+  assert.deepEqual(priceArgv("notes.seller.buymychat.eth", { ask: "0.02" }), ["price", "notes.seller.buymychat.eth", "--ask", "0.02"]);
+  assert.deepEqual(priceArgv("notes.seller.buymychat.eth", { pack: "", chats: "1" }), ["price", "notes.seller.buymychat.eth", "--pack", "", "--chats", "1"]);
+});
+
+test("project members --add and --remove rewrite the members record from the seller's wallet", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "bmc-cli-home-"));
+  saveDevice({ privateKey: "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d", address: WALLET, createdAt: "", name: "seller.buymychat.eth", approval: { owner: WALLET, device: WALLET, expiresAt: 2_000_000_000, signature: "0x00" } }, { dir: path.join(home, "buymychat") });
+  const { state } = setup();
+  const signed: Array<{ title: string; calls: number; wallet: string }> = [];
+  // A stand-in Sepolia: every name exists, with the same resolver.
+  const resolver = "0x0000000000000000000000000000000000000abc";
+  const chain = { readContract: async ({ functionName }: { functionName: string }) => (functionName === "findExpiry" ? 0n : resolver) } as never;
+  const withEns = createSession({
+    ens: { text: async (name, key) => (name === "tools.seller.buymychat.eth" && key === "eth.buymychat.members" ? "seller.buymychat.eth,bob.buymychat.eth" : null), address: async () => null },
+    fetchFn: fetch,
+    env: { XDG_CONFIG_HOME: home, SELLER_ENS_NAME: "seller.buymychat.eth", BUYMYCHAT_API_URL: API },
+    device: () => null,
+    confirm: async () => true,
+    print: (line) => state.printed.push(line),
+    chain,
+    sign: async (title, calls, wallet) => (signed.push({ title, calls: calls.length, wallet }), ["0xaa"]),
+  });
+  state.printed.length = 0;
+  await withEns.run(["project", "members", "tools", "--add", "carol.buymychat.eth", "--remove", "bob.buymychat.eth", "--json"]);
+  const out = JSON.parse(state.printed.join("\n"));
+  assert.deepEqual(out.members, ["seller.buymychat.eth", "carol.buymychat.eth"]);
+  assert.deepEqual(signed, [{ title: "Change the members of tools.seller.buymychat.eth", calls: 1, wallet: WALLET }]);
+  assert.deepEqual(out.transactions, ["https://sepolia.etherscan.io/tx/0xaa"]);
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("project create builds the project's records with the seller as first member and sends them from the wallet", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "bmc-cli-home-"));
+  saveDevice({ privateKey: "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d", address: WALLET, createdAt: "", name: "seller.buymychat.eth", approval: { owner: WALLET, device: WALLET, expiresAt: 2_000_000_000, signature: "0x00" } }, { dir: path.join(home, "buymychat") });
+  const printed: string[] = [];
+  const signed: string[] = [];
+  const asked: string[] = [];
+  const session = createSession({
+    ens: { text: async () => null, address: async () => null },
+    // GET /api/l/<name> answers 404: the project's name isn't taken by a listing.
+    fetchFn: (async (url: string) => (asked.push(String(url)), Response.json({ error: "not published" }, { status: 404 }))) as typeof fetch,
+    env: { XDG_CONFIG_HOME: home, SELLER_ENS_NAME: "seller.buymychat.eth", BUYMYCHAT_API_URL: API },
+    device: () => null,
+    confirm: async () => true,
+    print: (line) => printed.push(line),
+    // A stand-in Sepolia where the seller's wallet already holds every name, with one resolver.
+    chain: { readContract: async ({ functionName }: { functionName: string }) => (functionName === "findExpiry" ? 0n : functionName === "findOwner" ? WALLET : "0x0000000000000000000000000000000000000abc") } as never,
+    sign: async (title, calls, wallet) => (signed.push(`${title} (${calls.length} call) from ${wallet}`), ["0xbb"]),
+  });
+  await session.run(["project", "create", "tools", "--members", "bob.buymychat.eth", "--json"]);
+  const out = JSON.parse(printed.join("\n"));
+  assert.equal(out.project, "tools.seller.buymychat.eth");
+  assert.deepEqual(out.members, ["seller.buymychat.eth", "bob.buymychat.eth"]);
+  assert.deepEqual(signed, [`Create the project tools.seller.buymychat.eth (1 call) from ${WALLET}`]);
+  assert.deepEqual(asked, [`${API}/api/l/tools.seller.buymychat.eth`]);
+  fs.rmSync(home, { recursive: true, force: true });
 });

@@ -128,7 +128,12 @@ test("clearing a listing empties its records and the retired ones, and members a
 
   const [price] = await priceCalls("x402-hedera.alice.buymychat.eth", { packPriceUsd: "0.3" }, { client: fakeChain(names) });
   const prices = (decodeFunctionData({ abi: resolverAbi, data: price!.data }).args[0] as `0x${string}`[]).map((c) => decodeFunctionData({ abi: resolverAbi, data: c }).args.slice(1));
-  assert.deepEqual(prices, [["eth.buymychat.ask_price", ""], ["eth.buymychat.pack_price", "0.3"], ["eth.buymychat.chats_price", ""]]);
+  // Only the price given is written: the Ask and Chats prices stay as they are.
+  assert.deepEqual(prices, [["eth.buymychat.pack_price", "0.3"]]);
+  const [cleared] = await priceCalls("x402-hedera.alice.buymychat.eth", { askPriceUsd: "0.02", packPriceUsd: "" }, { client: fakeChain(names) });
+  const written = (decodeFunctionData({ abi: resolverAbi, data: cleared!.data }).args[0] as `0x${string}`[]).map((c) => decodeFunctionData({ abi: resolverAbi, data: c }).args.slice(1));
+  assert.deepEqual(written, [["eth.buymychat.ask_price", "0.02"], ["eth.buymychat.pack_price", ""]]); // "" stops selling the Pack
+  await assert.rejects(priceCalls("x402-hedera.alice.buymychat.eth", {}, { client: fakeChain(names) }), /at least one price/);
   await assert.rejects(priceCalls("gone.alice.buymychat.eth", { askPriceUsd: "1" }, { client: fakeChain(names) }), /Publish it first/);
   await assert.rejects(priceCalls("x402-hedera.alice.buymychat.eth", { askPriceUsd: "free" }, { client: fakeChain(names) }), RecordError);
 

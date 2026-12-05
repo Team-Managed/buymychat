@@ -43,3 +43,7 @@ npx buymychat publish x402-payments
 ```
 
 `buymychat --help` lists every command.
+
+## Older names
+
+Before Dec 6 the command was `vault`, with `ingest`, `login`, `logout`, `refill`, `device` and `trajectory`. Those subcommand names still work here, as `buymychat ingest` and so on. The npm package has no `vault` command, because that name belongs to HashiCorp Vault on many machines. Inside the BuyMyChat repo, `pnpm vault …` still runs this CLI.
