@@ -1,6 +1,6 @@
 import "server-only";
 import { getSql } from "@buymychat/agents";
-import { blocky402, ensListingReader, mirrorHbarRate, type PaidDeps } from "@buymychat/agents/paid";
+import { blocky402, ensListingReader, mirrorAccountAlias, mirrorHbarRate, type PaidDeps } from "@buymychat/agents/paid";
 
 // Shared by the paid route files. Its own module, so free routes never load the Hedera SDK.
 
@@ -13,6 +13,7 @@ export function paidDeps(): PaidDeps {
     rate: mirrorHbarRate(),
     seller: blocky402(),
     openAi: { apiKey: process.env.OPENAI_API_KEY ?? "" },
+    accountAlias: mirrorAccountAlias(),
   };
   return deps;
 }
@@ -22,7 +23,8 @@ export function paidDeps(): PaidDeps {
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, PAYMENT-SIGNATURE",
+  // BUYMYCHAT-SIGNED-AT and BUYMYCHAT-SIGNATURE: a connected device downloads a purchase again (BMC-76).
+  "Access-Control-Allow-Headers": "Content-Type, PAYMENT-SIGNATURE, BUYMYCHAT-SIGNED-AT, BUYMYCHAT-SIGNATURE",
   "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE",
 };
 
