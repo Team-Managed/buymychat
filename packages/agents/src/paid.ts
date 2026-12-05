@@ -17,10 +17,10 @@ import type { Sql } from "./db.ts";
 import { HttpError, sepoliaClient, type EnsReader } from "./auth.ts";
 import { approvedOwner } from "./devices.ts";
 import { notPublished } from "./free.ts";
-import { askListing, MAX_QUESTION_CHARS, packListing } from "./knowledge.ts";
+import { askListing, chatsListing, MAX_QUESTION_CHARS, packListing } from "./knowledge.ts";
 import { respond, type HandlerResult } from "./publish.ts";
 import { hasBought, recordSale, type SaleKind } from "./sales.ts";
-import { findListing } from "./store.ts";
+import { findListing, getChatsDatasheet } from "./store.ts";
 
 // The paid routes, POST /api/l/<name>/ask and GET /api/l/<name>/pack (BMC-48, Agent context 7.4). Imported as
 // @buymychat/agents/paid, so free routes never load the Hedera SDK. Price and payTo come from the listing's ENS
@@ -121,7 +121,7 @@ export function usdToTinybars(usd: string, rate: HbarRate): bigint | null {
   return tinybars > 0n ? tinybars : null;
 }
 
-export type Product = "ask" | "pack";
+export type Product = "ask" | "pack" | "chats";
 
 /** What one paid request costs and who gets paid. */
 export type Offer = {
@@ -164,10 +164,16 @@ export function quote(name: string, product: Product, body: unknown, deps: Omit<
     }
     const listing = await findListing(deps.sql, name.toLowerCase());
     if (!listing) throw await notPublished(deps.sql, name);
+    if (product === "chats" && !(await getChatsDatasheet(deps.sql, listing.listing))) {
+      throw new HttpError(404, `${listing.listing} doesn't sell Chats`);
+    }
     const offer = await offerFor(listing.listing, product, deps);
     return { ...offer, synthetic: listing.synthetic || offer.synthetic, ...(question ? { question } : {}) } satisfies Offer;
   });
 }
+
+const PRICE_KEYS = { ask: "askPrice", pack: "packPrice", chats: "chatsPrice" } as const;
+const PRODUCT_NAMES = { ask: "Asks", pack: "a Pack", chats: "Chats" } as const;
 
 /** Price and payTo from a name's ENS records, at Hedera's rate. Listings and the broker (BMC-15) both sell this way. */
 export async function offerFor(name: string, product: Product, deps: Pick<PaidDeps, "records" | "rate">): Promise<Offer> {
@@ -179,12 +185,14 @@ export async function offerFor(name: string, product: Product, deps: Pick<PaidDe
     console.error(`quote/${product} lookup failed listing=${name}:`, error instanceof Error ? error.message : "unknown error");
     throw new HttpError(503, "Can't read ENS records or the HBAR rate right now. Try again shortly.");
   }
+  const priceKey = PRICE_KEYS[product];
+  const priceUsd = (records[priceKey] ?? (product === "ask" ? records.price : null))?.trim() ?? "";
+  // A missing price means the seller doesn't sell this product (Agent context 7.8); a broken one is our problem.
+  if (!priceUsd) throw new HttpError(404, `${name} doesn't sell ${PRODUCT_NAMES[product]}`);
   const payTo = records.payTo?.trim() ?? "";
   if (!/^0\.0\.\d+$/.test(payTo)) {
     throw new HttpError(503, `${name} has no Hedera payout account in its ENS record ${LISTING_KEYS.payTo}`);
   }
-  const priceKey = product === "ask" ? "askPrice" : "packPrice";
-  const priceUsd = (records[priceKey] ?? (product === "ask" ? records.price : null))?.trim() ?? "";
   const amount = usdToTinybars(priceUsd, rate);
   if (amount === null) throw new HttpError(503, `${name} has no valid USD price in its ENS record ${LISTING_KEYS[priceKey]}`);
   return {
@@ -279,7 +287,7 @@ export async function sell(
       maxTimeoutSeconds: 120,
       ...(options.upfront ? { extra: { paymentFlow: "upfront" } } : {}),
     },
-    description: `${offer.product === "ask" ? "One answer" : "The Pack"} from ${offer.listing} ($${offer.priceUsd})`,
+    description: `${{ ask: "One answer", pack: "The Pack", chats: "The Chats" }[offer.product]} from ${offer.listing} ($${offer.priceUsd})`,
     mimeType: "application/json",
   });
   try {
@@ -359,7 +367,7 @@ async function downloadWallet(request: Request, listing: string, product: Produc
 }
 
 /**
- * Download again (BMC-76, Agent context 7.4): any connected device of a wallet that bought this Pack gets it free, at
+ * Download again (BMC-76, Agent context 7.4): any connected device of a wallet that bought this Pack or these Chats gets them free, at
  * the seller's current version. A withdrawn listing is gone, for earlier buyers too (BMC-80). Null means "sell it
  * as usual", so a signature that doesn't check out gets the normal 402.
  */
@@ -376,12 +384,13 @@ async function downloadAgain(request: Request, listing: string, product: Product
     if (!found) throw await notPublished(deps.sql, listing);
     // The ENS flag counts too, as in a sale; the store's flag stands alone if ENS is unreachable.
     const records = await deps.records(listing).catch(() => null);
-    return packListing(deps.sql, listing, { synthetic: found.synthetic || records?.synthetic?.trim().toLowerCase() === "true" });
+    const synthetic = found.synthetic || records?.synthetic?.trim().toLowerCase() === "true";
+    return product === "chats" ? chatsListing(deps.sql, listing, { synthetic }) : packListing(deps.sql, listing, { synthetic });
   });
   return Response.json(result.body, { status: result.status });
 }
 
-/** The whole paid route: free checks, then the 402 or the verified sale. A Pack bought before comes free. */
+/** The whole paid route: free checks, then the 402 or the verified sale. A Pack or Chats bought before come free. */
 export async function handlePaid(request: Request, name: string, product: Product, deps: PaidDeps): Promise<Response> {
   // Asks are never served again: each Ask is a new question.
   if (product !== "ask") {
@@ -396,7 +405,9 @@ export async function handlePaid(request: Request, name: string, product: Produc
     respond(offer.product, () =>
       offer.product === "ask"
         ? askListing(deps.sql, offer.listing, offer.question!, { synthetic: offer.synthetic, ...(deps.openAi ? { openAi: deps.openAi } : {}) })
-        : packListing(deps.sql, offer.listing, offer),
+        : offer.product === "pack"
+          ? packListing(deps.sql, offer.listing, offer)
+          : chatsListing(deps.sql, offer.listing, offer),
     );
   return sell(request, offer, deliver, deps);
 }

@@ -1,7 +1,8 @@
 import "server-only";
+import { ChatsRefused, parseChatsJsonl, scanChatsRecords, sha256Text, type ChatsRecord } from "@buymychat/vault";
 import type { Sql } from "./db.ts";
-import { HttpError, verifyPublish, verifyWithdraw, type VerifyOptions } from "./auth.ts";
-import { countOtherListings, replaceListing, withdrawChat, withdrawListing } from "./store.ts";
+import { HttpError, verifyPublish, verifyPublishChat, verifyWithdraw, type VerifyOptions } from "./auth.ts";
+import { chatsBytesWithout, countOtherListings, findListing, listingQuotesChat, replaceListing, storeChat, withdrawChat, withdrawListing, type ChatStats } from "./store.ts";
 
 export type PublishLimits = { maxBytes: number; maxListingsPerSeller: number; maxListingsTotal: number };
 
@@ -10,6 +11,9 @@ export type PublishLimits = { maxBytes: number; maxListingsPerSeller: number; ma
 export const PUBLISH_LIMITS: PublishLimits = { maxBytes: 512_000, maxListingsPerSeller: 20, maxListingsTotal: 500 };
 
 export type HandlerResult = { status: number; body: Record<string, unknown> };
+
+/** A listing's Chats, as the paid reply carries them: under Vercel's 4.5 MB reply limit with room for the rest. */
+export const MAX_CHATS_BYTES = 4_000_000;
 
 /** Runs a handler and turns its HttpErrors into JSON responses. Other errors are logged without the request. */
 export async function respond(name: string, run: () => Promise<Record<string, unknown>>): Promise<HandlerResult> {
@@ -69,6 +73,59 @@ export function handlePublish(
     }
     console.log(`publish ok seller=${seller} feature=${signed.featureId} nodes=${signed.nodes.length}`);
     return { ok: true, listing: signed.listing, project: signed.project, nodes: signed.nodes.length, contentHash: signed.contentHash };
+  });
+}
+
+/**
+ * POST /api/publish/chat: a seller uploads one approved chat for a listing's Chats (BMC-49, Agent context 7.14).
+ * The listing's nodes go first through /api/publish; only a chat they quote can be sold with them.
+ * shortcut: the size is checked before the write, so two parallel uploads to one listing can pass 4 MB together.
+ */
+export function handlePublishChat(request: unknown, deps: { sql: Sql; verify: VerifyOptions; maxChatsBytes?: number }): Promise<HandlerResult> {
+  const cap = deps.maxChatsBytes ?? MAX_CHATS_BYTES;
+  return respond("publish/chat", async () => {
+    const signed = await verifyPublishChat(request, deps.verify);
+    if (sha256Text(signed.jsonl) !== signed.sha256) {
+      throw new HttpError(409, "The chat changed since it was approved. Export it and approve it again.");
+    }
+    const listing = await findListing(deps.sql, signed.listing);
+    if (!listing || listing.seller !== signed.seller) {
+      throw new HttpError(404, `${signed.listing} isn't published by ${signed.seller}. Publish its nodes first.`);
+    }
+    if (!(await listingQuotesChat(deps.sql, signed.listing, signed.chatHash))) {
+      throw new HttpError(403, `No node of ${signed.listing} quotes the chat ${signed.chatHash}, so it can't be sold with it.`);
+    }
+    let records: ChatsRecord[];
+    try {
+      records = parseChatsJsonl(signed.jsonl, signed.chatHash);
+    } catch (error) {
+      if (error instanceof ChatsRefused) throw new HttpError(400, error.message);
+      throw error;
+    }
+    const leaks = scanChatsRecords(records);
+    if (leaks.length > 0) {
+      throw new HttpError(422, `The leak scanner flagged ${leaks.length} item(s) in this chat. Redact them, export and approve it again.`);
+    }
+    const bytes = Buffer.byteLength(JSON.stringify(records));
+    const others = await chatsBytesWithout(deps.sql, signed.seller, signed.listing, signed.chatHash);
+    if (others.largest + bytes > cap) {
+      const room = Math.max(0, cap - others.largest);
+      throw new HttpError(413, `A listing's Chats can be at most ${cap / 1_000_000} MB. This chat is ${bytes} bytes and only ${room} bytes are left.`);
+    }
+    const main = records.find((record) => !record.sidechain)!;
+    const sum = (pick: (record: ChatsRecord) => number) => records.reduce((total, record) => total + pick(record), 0);
+    const stats: ChatStats = {
+      source: main.source,
+      turns: sum((r) => r.stats.turns),
+      toolCalls: sum((r) => r.stats.toolCalls),
+      inputTokens: sum((r) => r.stats.inputTokens),
+      outputTokens: sum((r) => r.stats.outputTokens),
+      redactions: sum((r) => r.redaction.spans),
+      bytes,
+    };
+    await storeChat(deps.sql, { seller: signed.seller, listing: signed.listing, chatHash: signed.chatHash, records, sha256: signed.sha256, stats, synthetic: main.synthetic });
+    console.log(`publish/chat ok seller=${signed.seller} listing=${signed.listing} chat=${signed.chatHash} bytes=${bytes}`);
+    return { ok: true, listing: signed.listing, chatHash: signed.chatHash, bytes, listingBytes: others.listing + bytes };
   });
 }
 

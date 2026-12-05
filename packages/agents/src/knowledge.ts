@@ -1,8 +1,8 @@
 import "server-only";
-import { callOpenAiJson, type OpenAiClientOptions } from "@buymychat/vault";
+import { CHATS_LICENCE, CHATS_LICENCE_TEXT, callOpenAiJson, type OpenAiClientOptions } from "@buymychat/vault";
 import type { Sql } from "./db.ts";
 import { HttpError } from "./auth.ts";
-import { getNodes, getPreview, searchNodes } from "./store.ts";
+import { getChatsRecords, getNodes, getPreview, searchNodes } from "./store.ts";
 
 // The paid content (Agent context 7.4): a cited answer, or the whole feature pack. Node bodies leave the server
 // only through these two functions, and only paid.ts calls them, after an x402 payment is verified.
@@ -140,5 +140,24 @@ export async function packListing(
     excerpts,
     markdown: `${lines.join("\n").trimEnd()}\n`,
     synthetic: options.synthetic,
+  };
+}
+
+/**
+ * Paid: every chat on sale with the listing (Agent context 7.14), one record per JSONL line, plus the licence. The
+ * buyer writes the file as records.map(JSON.stringify).join(newline). Records leave the server only through here.
+ */
+export async function chatsListing(sql: Sql, listing: string, options: { synthetic: boolean }): Promise<Record<string, unknown>> {
+  const records = await getChatsRecords(sql, listing);
+  if (records.length === 0) throw new HttpError(404, `${listing} doesn't sell Chats`);
+  const count = records.filter((record) => !record.sidechain).length;
+  console.log(`chats ok listing=${listing} chats=${count} records=${records.length}`);
+  return {
+    listing,
+    licence: CHATS_LICENCE,
+    licenceText: CHATS_LICENCE_TEXT,
+    count,
+    records,
+    synthetic: options.synthetic || records.some((record) => record.synthetic),
   };
 }

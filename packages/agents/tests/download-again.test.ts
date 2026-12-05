@@ -10,8 +10,8 @@ import { signDownload } from "@buymychat/vault";
 import { handleSales } from "../src/free.ts";
 import { handlePaid, mirrorAccountAlias, type ListingRecords, type PaidDeps } from "../src/paid.ts";
 import type { Sale } from "../src/sales.ts";
-import { replaceListing, withdrawListing } from "../src/store.ts";
-import { testSql } from "./helpers.ts";
+import { replaceListing, storeChat, withdrawListing } from "../src/store.ts";
+import { chatRecord, testSql } from "./helpers.ts";
 
 // Download again (BMC-76): a purchase belongs to the buyer's wallet, and every connected device of that wallet can
 // download a Pack again, free, at its current version.
@@ -80,7 +80,7 @@ const packRequest = (headers: Record<string, string> = {}) => new Request(url("p
 
 let signed = 0;
 /** Gets the 402, then pays it: the paid request a buyer's client sends. */
-async function buy(product: "pack" | "ask", d: PaidDeps): Promise<Response> {
+async function buy(product: "pack" | "ask" | "chats", d: PaidDeps): Promise<Response> {
   const init = product === "ask" ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: "Why HBAR?" }) } : {};
   const offered = decodePaymentRequiredHeader((await handlePaid(new Request(url(product), init), LISTING, product, d)).headers.get("PAYMENT-REQUIRED")!);
   const payload: PaymentPayload = { x402Version: 2, resource: { url: "", description: "", mimeType: "" }, accepted: offered.accepts[0]!, payload: { transaction: `signed-${++signed}` } };
@@ -208,4 +208,34 @@ test("withdrawn content is gone, for earlier buyers too", async (t) => {
   const gone = await handlePaid(packRequest(await signDownload(LISTING, "pack", LAPTOP)), LISTING, "pack", d);
   assert.equal(gone.status, 404);
   assert.match((await gone.json()).error, /withdrawn/);
+});
+
+test("Chats bought once download again too, as Chats and not as a Pack", async (t) => {
+  const sql = await setup();
+  t.after(() => sql.close());
+  const chat = "aaaa0000aaaa0000";
+  await replaceListing(sql, {
+    seller: "kunal.buymychat.eth",
+    featureId: "f-x402",
+    project: "buymychat.kunal.buymychat.eth",
+    listing: LISTING,
+    synthetic: false,
+    contentHash: "0xabc",
+    nodes: [{ id: "f-x402", type: "feature", title: "x402 on Hedera", body: "PAID BODY", data: {}, createdAt: at }],
+    edges: [],
+    provenance: [{ nodeId: "f-x402", chatHash: chat, messageId: "m1", quote: "q" }],
+  });
+  const stats = { source: "claude-code", turns: 2, toolCalls: 0, inputTokens: 5, outputTokens: 3, redactions: 1, bytes: 10 };
+  await storeChat(sql, { seller: "kunal.buymychat.eth", listing: LISTING, chatHash: chat, records: [chatRecord(chat) as never], sha256: "s", stats, synthetic: false });
+  const { calls, seller } = facilitator(() => "0.0.5005");
+  const d = { ...deps(sql, seller), records: async () => ({ ...RECORDS, chatsPrice: "2.50" }) };
+  assert.equal((await buy("chats", d)).status, 200); // bought on the laptop
+  calls.length = 0;
+
+  const again = await handlePaid(new Request(url("chats"), { headers: await signDownload(LISTING, "chats", BROWSER) }), LISTING, "chats", d);
+  const body = await again.json();
+  assert.equal(again.status, 200, JSON.stringify(body));
+  assert.deepEqual(body.records.map((r: { id: string }) => r.id), [chat]);
+  assert.equal("nodes" in body, false, "Chats, not the Pack");
+  assert.deepEqual(calls, [], "no payment was asked for");
 });
