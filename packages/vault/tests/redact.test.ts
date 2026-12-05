@@ -5,13 +5,12 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
-  loadKeepList,
-  loadManualRedactions,
   redact,
   redactSession,
   redactWithPii,
   scanForLeaks,
 } from "../src/redact.ts";
+import { loadKeepList, loadManualRedactions } from "../src/redact-node.ts";
 import { hashSessionId } from "../src/parse.ts";
 import type { Turn } from "../src/types.ts";
 
