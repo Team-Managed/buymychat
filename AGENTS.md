@@ -46,9 +46,12 @@ Specs, prompts and planning artifacts belong in the repo (`docs/specs/`, BMC-45)
 | --- | --- |
 | `packages/vault` | Transcript parser, redaction, graph extraction, `vault publish` (working graph in `data/graph.sqlite`, gitignored) |
 | `packages/agents` | Knowledge agent, broker, x402, Hedera, HCS ledgers, ENS helpers, the server-only Neon store (`import "server-only"`), hosted model calls |
-| `packages/mcp` | Buyer MCP server |
-| `apps/web` | Next.js on Vercel: pages and the public API under `/api`; local graph explorer and studio |
+| `packages/wallet` | Device keys, pockets, x402 payments and the local login page; a browser entry for the web app |
+| `packages/mcp` | MCP server: buyer, setup and seller tools |
+| `apps/web` | Next.js on Vercel: pages and the public API under `/api`. The creator flow (`/start`, `/sell`, `/sell/new`, `/wallet`) runs in the creator's browser; only `/kit` is local |
 
-The published copy of each listing lives in Neon Postgres, and only `POST /api/publish` writes it. No database credentials ever go on a creator's laptop. Once BMC-47's hosted model calls land, creators won't need an OpenAI key either; team members may still set one locally for development.
+The published copy of each listing lives in Neon Postgres, and only `POST /api/publish` writes it. No database credentials ever go on a creator's laptop. Since BMC-47, creators don't need an OpenAI key either; team members may still set one locally for development.
+
+Every flow (onboard, sell, buy) works from every client: web, CLI and MCP. Raw transcripts never reach our server from any of them. The per-client table is in the Agent context doc, section 7.16.
 
 Requires Node 22 or later and pnpm. Run `pnpm install`, copy `.env.example` to `.env`, and fill it in locally. Each package adds its own `tsconfig.json` (extending `../../tsconfig.base.json`) and its `typecheck` and `test` scripts. Tests use `node:test`.

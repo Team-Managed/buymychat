@@ -22,7 +22,7 @@ BuyMyChat is an open market: any creator can sell sessions from projects they ow
 
 ```mermaid
 flowchart LR
-  subgraph S["Creator laptop"]
+  subgraph S["Creator's device: laptop (CLI, MCP) or browser (web upload)"]
     T["Claude Code transcripts"] --> V["Vault: parse, redact, extract"]
     V --> G[("Working graph, SQLite")]
     G --> R{"Creator approves"}
@@ -37,7 +37,7 @@ flowchart LR
   P -- "POST /api/publish: approved nodes, edges, quotes" --> D[("Neon Postgres")]
   D --> A
   P -. "listing and fork records" .-> E["ENS subnames"]
-  B["Buyer agent + BuyMyChat MCP"] -- "question, x402 payment" --> K
+  B["Buyers: web, CLI, MCP or any x402 agent"] -- "question, x402 payment" --> K
   K -- "find listings" --> E
   K -- "buy slices, x402" --> A
   K -- "earn and spend entries" --> L[("HCS ledger topic")]
@@ -46,10 +46,11 @@ flowchart LR
 ```
 
 - **Vault** reads Claude Code transcripts, strips account IDs, paths and secrets, and extracts features, decisions, dead ends and fixes into a graph. Every node keeps a link to the message it came from. Nothing is listed until the creator approves it, and `vault publish` sends only approved content, signed with the creator's key. Model calls for redaction and extraction go through our API (BMC-47), so creators don't need their own API key.
-- **Knowledge agent** (one identity per creator: an ENS name and a payout account) answers questions and sells feature packs behind x402 from the hosted API, which reads published content from Neon. A listing stays buyable when the creator's laptop is off. Raw transcripts never leave the creator's machine. Only sessions the creator opts in for training data are uploaded, in their strictly redacted form.
+- **Knowledge agent** (one identity per creator: an ENS name and a payout account) answers questions and sells feature packs behind x402 from the hosted API, which reads published content from Neon. A listing stays buyable when the creator's laptop is off. Raw transcripts never leave the creator's own device, whether that's a laptop or a browser. Only sessions the creator opts in for training data are uploaded, in their strictly redacted form.
 - **Broker agent** takes a buyer's question, buys only the slices it needs from knowledge agents, and returns one cited answer. It has its own Hedera account and books every earning and spend to an HCS topic. It runs in the same hosted app.
-- **ENS**: each creator is a subname of `buymychat.eth` and each feature is a subname under that, with its endpoint, price and payout account in text records.
-- **Buyer MCP**: one command gives any agent `search`, `ask`, `buy_pack` and `run_panel`, with a spend cap.
+- **ENS**: each creator has an ENS name (their own Sepolia name, or a free `<label>.buymychat.eth`), and each listing is a subname under it, with its endpoint, price and payout account in text records.
+- **Three clients, one API**: the web app, the CLI and the MCP each do onboarding, selling and buying end to end. In the web app, chat files are read and redacted inside the browser. Every client is a device with its own small Hedera account, approved once with MetaMask. Any other agent that speaks x402 can call the API directly.
+- **MCP**: one config line gives any agent tools to buy (`search`, `ask`, `buy_pack`, with a spend cap) and to sell (`login`, `ingest`, `review`, `publish`).
 
 ## Repo layout
 
@@ -57,8 +58,9 @@ flowchart LR
 | --- | --- |
 | `packages/vault` | Transcript parser, redaction, graph extraction, `vault publish` |
 | `packages/agents` | Knowledge agent, broker agent, x402, HCS ledgers, the server-only Neon store, hosted model calls |
-| `packages/mcp` | Buyer MCP server |
-| `apps/web` | Next.js on Vercel: market, listing and agent pages, and the public API under `/api` |
+| `packages/wallet` | Device keys, pocket accounts and x402 payments, for the CLI, the MCP and the browser |
+| `packages/mcp` | MCP server: buyer, setup and seller tools |
+| `apps/web` | Next.js on Vercel: onboarding, chat upload and publish, wallet, market, listing and agent pages, and the public API under `/api` |
 | `docs/PLAN.md` | Design, prize strategy and risks |
 
 ## Getting started
