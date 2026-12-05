@@ -206,3 +206,43 @@ export async function checkBrowserConnection(device: BrowserDevice | null): Prom
     return { state: "refused", reason: error.message };
   }
 }
+
+const CLAIM_REFUSALS: Record<number, string> = {
+  400: "That name can't be claimed. Use 3 or more lowercase letters, numbers or hyphens, and avoid reserved names.",
+  403: "The claim signature was refused. Try again.",
+  404: "Free names can't be claimed on this server.",
+  409: "That name is taken, or this wallet already has a buymychat name. Use the one you have.",
+  429: "Too many claims right now. Wait a minute and try again.",
+  502: "The name couldn't be registered on Sepolia. Try again.",
+  503: "Free names can't be claimed right now.",
+};
+
+/**
+ * Claims <label>.buymychat.eth for this wallet with one MetaMask signature; our server registers it, pays the gas, and
+ * locks the name's ETH address to the wallet (BMC-59). It takes about 30 seconds: three Sepolia transactions.
+ * shortcut: talks to BMC-59's POST /api/names directly; swap the body for claimName from @buymychat/wallet/browser
+ * once BMC-59 merges.
+ */
+export async function claimBuymychatName(labelInput: string, owner: Address): Promise<{ name: string; txHash: string }> {
+  const label = labelInput.trim().toLowerCase();
+  const signedAt = Math.floor(Date.now() / 1000);
+  const typed = {
+    domain: DEVICE_DOMAIN,
+    types: {
+      EIP712Domain: [{ name: "name", type: "string" }, { name: "version", type: "string" }],
+      ClaimName: [{ name: "label", type: "string" }, { name: "owner", type: "address" }, { name: "signedAt", type: "uint256" }],
+    },
+    primaryType: "ClaimName",
+    message: { label, owner, signedAt: String(signedAt) },
+  };
+  const signature = await getEthereumProvider().request({ method: "eth_signTypedData_v4", params: [owner, serializeTypedData(typed)] });
+  if (!isHex(signature)) throw new Error("MetaMask did not return a valid signature.");
+  const response = await fetch("/api/names", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ label, owner, signedAt, signature }),
+  });
+  const body = await response.json().catch(() => ({})) as { name?: string; txHash?: string; error?: string };
+  if (!response.ok || !body.name) throw new Error(CLAIM_REFUSALS[response.status] ?? body.error ?? `Claiming failed (HTTP ${response.status}).`);
+  return { name: body.name, txHash: body.txHash ?? "" };
+}

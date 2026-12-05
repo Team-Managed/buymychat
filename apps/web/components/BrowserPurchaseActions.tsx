@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { SyntheticBadge, TxLink } from "@/components/ui/domain";
-import BrowserBuyerSetup from "./BrowserBuyerSetup";
+import WalletPanel from "./WalletPanel";
 import { publicApiUrl } from "@/lib/public-api";
 import styles from "./browser-purchase.module.css";
 
@@ -355,15 +355,11 @@ export default function BrowserPurchaseActions({
       <p className={styles.cap}>Browser session spend · ${spentUsd.toFixed(2)} of ${maxSpendUsd.toFixed(2)} USD used · ${Math.max(0, maxSpendUsd - spentUsd).toFixed(2)} remaining</p>
 
       {setupIntent ? (
-        <div className={styles.backdrop} role="presentation">
-          <section className={styles.setupDialog} role="dialog" aria-modal="true" aria-labelledby="buyer-setup-title">
-            <BrowserBuyerSetup
-              requiredHbar={setupRequiredHbar}
-              onCancel={() => { setSetupIntent(null); setSetupRequiredHbar(null); }}
-              onReady={() => { const intent = setupIntent; setSetupIntent(null); setSetupRequiredHbar(null); void prepare(intent); }}
-            />
-          </section>
-        </div>
+        <WalletPanel
+          requiredHbar={setupRequiredHbar}
+          onClose={() => { setSetupIntent(null); setSetupRequiredHbar(null); }}
+          onReady={() => { const intent = setupIntent; setSetupIntent(null); setSetupRequiredHbar(null); void prepare(intent); }}
+        />
       ) : null}
 
       {notice ? <p className={styles.notice} role="status">{notice}</p> : null}

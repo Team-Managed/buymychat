@@ -39,7 +39,6 @@
 .excerptSamples span { flex:0 0 auto; color:var(--mint); font-size:10px; font-weight:700; text-transform:uppercase; }
 .excerptSamples p { min-width:0; margin:0; overflow:hidden; color:var(--muted); font-size:12px; line-height:1.5; text-overflow:ellipsis; white-space:nowrap; }
 .backdrop { position:fixed; z-index:30; inset:0; display:grid; place-items:center; padding:18px; background:rgb(0 0 0 / 74%); }
-.setupDialog { width:min(100%,620px); max-height:calc(100svh - 36px); overflow-y:auto; border:1px solid var(--border-strong); border-radius:16px; background:var(--surface-raised); box-shadow:var(--shadow-md); }
 .dialog { width:min(100%,430px); border:1px solid var(--border-strong); border-radius:16px; padding:23px; background:var(--surface-raised); box-shadow:var(--shadow-md); }
 .dialog h3 { margin:0 0 8px; font-size:25px; letter-spacing:-.045em; }
 .dialog > p { color:var(--muted); font-size:14px; line-height:1.65; }
@@ -50,4 +49,4 @@
 .dialog .actions { justify-content:flex-end; }
 @media (max-width:900px) { .panel { position:static; } }
 @media (max-width:640px) { .resultColumns { grid-template-columns:1fr; } .receiptColumn { border-top:1px solid var(--border); border-left:0; padding:11px 0 0; } }
-@media (max-width:460px) { .panel { padding:19px; } .backdrop { padding:10px; } .setupDialog { max-height:calc(100svh - 20px); } .actions > button { flex:1 1 100%; } }
+@media (max-width:460px) { .panel { padding:19px; } .backdrop { padding:10px; } .actions > button { flex:1 1 100%; } }
