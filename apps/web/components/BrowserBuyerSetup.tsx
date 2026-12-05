@@ -7,7 +7,7 @@ import { sepolia } from "viem/chains";
 import type { BrowserDevice, BrowserPocketStatus } from "@buymychat/wallet/browser";
 import { TxLink } from "@/components/ui/domain";
 import { shortenAddress } from "@/lib/format-address";
-import { approveBrowserDeviceLocally, connectMetaMask, currentMetaMaskAccount, sendHederaTransaction, waitForHederaReceipt } from "@/lib/browser-wallet";
+import { connectBrowserDevice, connectMetaMask, currentMetaMaskAccount, sendHederaTransaction, waitForHederaReceipt } from "@/lib/browser-wallet";
 import styles from "./browser-buyer-setup.module.css";
 
 const ensClient = createPublicClient({ chain: sepolia, transport: http(process.env.NEXT_PUBLIC_SEPOLIA_RPC_URL || undefined) });
@@ -89,7 +89,7 @@ export default function BrowserBuyerSetup({ onReady, onCancel, requiredHbar = nu
         throw new Error("That ENS name's ETH address does not match the connected MetaMask account.");
       }
 
-      const saved = await approveBrowserDeviceLocally(walletAddress, name);
+      const saved = await connectBrowserDevice(walletAddress, name);
       setDevice(saved);
       setEnsName(name);
       setNotice(`This browser is connected as ${name}.`);

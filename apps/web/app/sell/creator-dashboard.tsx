@@ -19,7 +19,7 @@ import { publicApiUrl } from "@/lib/public-api";
 import { shortenAddress } from "@/lib/format-address";
 import SellWorkbench from "./sell-workbench";
 import {
-  approveBrowserDeviceLocally,
+  connectBrowserDevice,
   connectMetaMask,
   currentMetaMaskAccount,
   sendHederaTransaction,
@@ -331,7 +331,7 @@ export default function CreatorDashboard() {
     await run("approve", async () => {
       if (!walletAddress) throw new Error("Connect MetaMask before approving this browser.");
       if (!nameVerified) throw new Error("Check that your ENS name resolves to this MetaMask account first.");
-      const approvedDevice = await approveBrowserDeviceLocally(walletAddress, cleanName);
+      const approvedDevice = await connectBrowserDevice(walletAddress, cleanName);
       setDevice(approvedDevice);
       setName(approvedDevice.name ?? cleanName);
       setNotice({ kind: "success", text: `This browser is connected as ${cleanName}. MetaMask signs seller requests.` });
