@@ -178,6 +178,8 @@ export default function BrowserPurchaseActions({
   const [pack, setPack] = useState<FeaturePack | null>(null);
   const [chats, setChats] = useState<ChatsDownload | null>(null);
   const [licenceText, setLicenceText] = useState("");
+  /** True when the last Pack or Chats came back free, because this wallet bought it before. */
+  const [again, setAgain] = useState(false);
   const [transaction, setTransaction] = useState("");
   const [savedReceipt, setSavedReceipt] = useState<SavedPurchaseReceipt | null>(null);
   const [busy, setBusy] = useState("");
@@ -213,6 +215,7 @@ export default function BrowserPurchaseActions({
     setAnswer(null);
     setPack(null);
     setChats(null);
+    setAgain(false);
     setTransaction("");
     try {
       if (mode === "ask" && !question.trim()) throw new Error("Enter a question first.");
@@ -241,6 +244,7 @@ export default function BrowserPurchaseActions({
         ...(mode === "ask" ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: question.trim() }) } : { headers: downloadHeaders }),
       });
       if (mode !== "ask" && response.ok) {
+        setAgain(true);
         await showProduct(mode, await response.json());
         setNotice(`This wallet bought the ${PRODUCT_NAMES[mode]} before, so it downloaded again, free, at its current version.`);
         return;
@@ -471,7 +475,7 @@ export default function BrowserPurchaseActions({
             </section>
             <section className={styles.receiptColumn} aria-labelledby="pack-receipt-title">
               <h3 id="pack-receipt-title">Receipt</h3>
-              {transaction ? <p className={styles.tx}>HashScan <TxLink txId={transaction} /></p> : <p className={styles.finePrint}>Payment confirmed.</p>}
+              {transaction ? <p className={styles.tx}>HashScan <TxLink txId={transaction} /></p> : <p className={styles.finePrint}>{again ? "Already yours: no payment this time." : "Payment confirmed."}</p>}
               <div className={styles.actions}>
                 <button className={styles.secondary} onClick={() => downloadText(`${listing}-pack.json`, JSON.stringify(pack, null, 2) + "\n", "application/json")}>Download JSON</button>
                 {pack.markdown ? <button className={styles.secondary} onClick={() => downloadText(`${listing}-pack.md`, pack.markdown!, "text/markdown;charset=utf-8")}>Download Markdown</button> : null}
@@ -492,7 +496,7 @@ export default function BrowserPurchaseActions({
             </section>
             <section className={styles.receiptColumn} aria-labelledby="chats-receipt-title">
               <h3 id="chats-receipt-title">Receipt</h3>
-              {transaction ? <p className={styles.tx}>HashScan <TxLink txId={transaction} /></p> : <p className={styles.finePrint}>Already yours: no payment this time.</p>}
+              {transaction ? <p className={styles.tx}>HashScan <TxLink txId={transaction} /></p> : <p className={styles.finePrint}>{again ? "Already yours: no payment this time." : "Payment confirmed."}</p>}
               <div className={styles.actions}>
                 <button className={styles.secondary} onClick={() => void saveChats(chats)}>Download JSONL and licence</button>
               </div>
