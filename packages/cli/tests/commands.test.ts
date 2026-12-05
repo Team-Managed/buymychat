@@ -190,3 +190,30 @@ test("project members --add and --remove rewrite the members record from the sel
   assert.deepEqual(out.transactions, ["https://sepolia.etherscan.io/tx/0xaa"]);
   fs.rmSync(home, { recursive: true, force: true });
 });
+
+test("project create builds the project's records with the seller as first member and sends them from the wallet", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "bmc-cli-home-"));
+  saveDevice({ privateKey: "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d", address: WALLET, createdAt: "", name: "seller.buymychat.eth", approval: { owner: WALLET, device: WALLET, expiresAt: 2_000_000_000, signature: "0x00" } }, { dir: path.join(home, "buymychat") });
+  const printed: string[] = [];
+  const signed: string[] = [];
+  const asked: string[] = [];
+  const session = createSession({
+    ens: { text: async () => null, address: async () => null },
+    // GET /api/l/<name> answers 404: the project's name isn't taken by a listing.
+    fetchFn: (async (url: string) => (asked.push(String(url)), Response.json({ error: "not published" }, { status: 404 }))) as typeof fetch,
+    env: { XDG_CONFIG_HOME: home, SELLER_ENS_NAME: "seller.buymychat.eth", BUYMYCHAT_API_URL: API },
+    device: () => null,
+    confirm: async () => true,
+    print: (line) => printed.push(line),
+    // A stand-in Sepolia where the seller's wallet already holds every name, with one resolver.
+    chain: { readContract: async ({ functionName }: { functionName: string }) => (functionName === "findExpiry" ? 0n : functionName === "findOwner" ? WALLET : "0x0000000000000000000000000000000000000abc") } as never,
+    sign: async (title, calls, wallet) => (signed.push(`${title} (${calls.length} call) from ${wallet}`), ["0xbb"]),
+  });
+  await session.run(["project", "create", "tools", "--members", "bob.buymychat.eth", "--json"]);
+  const out = JSON.parse(printed.join("\n"));
+  assert.equal(out.project, "tools.seller.buymychat.eth");
+  assert.deepEqual(out.members, ["seller.buymychat.eth", "bob.buymychat.eth"]);
+  assert.deepEqual(signed, [`Create the project tools.seller.buymychat.eth (1 call) from ${WALLET}`]);
+  assert.deepEqual(asked, [`${API}/api/l/tools.seller.buymychat.eth`]);
+  fs.rmSync(home, { recursive: true, force: true });
+});
