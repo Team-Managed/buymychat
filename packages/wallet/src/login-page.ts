@@ -68,6 +68,15 @@ const post = async (path, body) => {
   const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j;
 };
 const wei = (hbar) => "0x" + (BigInt(Math.round(hbar * 1e8)) * 10n ** 10n).toString(16);
+// Hedera's gas price is fixed. Offering exactly it, with no tip, stops MetaMask from reserving about twice the fee up
+// front, which fails the relay's balance check for a wallet holding a few HBAR. The gas limit is still MetaMask's estimate.
+// The gas limit is the relay's own estimate: MetaMask pads its estimates, and MetaMask must hold value + gas limit x fee
+// up front, so a padded limit fails the balance check too.
+const fees = async (tx) => ({
+  gas: await eth.request({ method: "eth_estimateGas", params: [{ from: me, ...tx }] }),
+  maxFeePerGas: await eth.request({ method: "eth_gasPrice" }),
+  maxPriorityFeePerGas: "0x0",
+});
 async function receipt(hash) {
   for (let i = 0; i < 40; i++) {
     const r = await eth.request({ method: "eth_getTransactionReceipt", params: [hash] });
@@ -80,7 +89,13 @@ function step(button, out, run, next) {
   $(button).onclick = async () => {
     $(button).disabled = true; $(out).className = "out"; $(out).textContent = "Working…";
     try { $(out).innerHTML = await run(); $(out).className = "out ok"; next.forEach((id) => { $(id).disabled = false; }); }
-    catch (e) { $(out).className = "out bad"; $(out).textContent = e.message || String(e); $(button).disabled = false; }
+    catch (e) {
+      $(out).className = "out bad";
+      // MetaMask hides the relay's reason behind "HTTP client error"; show whatever detail it kept.
+      $(out).textContent = (e.message || String(e)) + (e.code ? " (code " + e.code + ")" : "") + (e.data ? " " + JSON.stringify(e.data) : "");
+      console.error("BuyMyChat login step failed", e);
+      $(button).disabled = false;
+    }
   };
 }
 step("connect", "connect-out", async () => {
@@ -108,7 +123,7 @@ async function setup() {
 step("send", "fund-out", async () => {
   const hbar = Number($("fund").value);
   if (!(hbar >= config.minFundHbar)) throw new Error("Fund at least " + config.minFundHbar + " HBAR: creating the pocket and its recovery allowance costs about that.");
-  const hash = await eth.request({ method: "eth_sendTransaction", params: [{ from: me, to: config.device, value: wei(hbar) }] });
+  const hash = await eth.request({ method: "eth_sendTransaction", params: [{ from: me, to: config.device, value: wei(hbar), ...(await fees({ to: config.device, value: wei(hbar) })) }] });
   $("fund-out").textContent = "Waiting for the transfer, then setting up the pocket (about 30 seconds)…";
   const r = await receipt(hash);
   if (r.status !== "0x1") throw new Error("The transfer failed on-chain.");
@@ -117,7 +132,7 @@ step("send", "fund-out", async () => {
 step("skip", "fund-out", setup, ["finish", "set-budget"]);
 step("set-budget", "budget-out", async () => {
   const call = await post("budget", { hbar: Number($("budget").value) });
-  const hash = await eth.request({ method: "eth_sendTransaction", params: [{ from: me, ...call }] });
+  const hash = await eth.request({ method: "eth_sendTransaction", params: [{ from: me, ...call, ...(await fees(call)) }] });
   $("budget-out").textContent = "Waiting for the transaction…";
   const r = await receipt(hash);
   if (r.status !== "0x1") throw new Error("Setting the budget failed on-chain.");
