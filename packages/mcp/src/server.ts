@@ -11,11 +11,12 @@ import { createBuyer, sepoliaEns } from "./buyer.ts";
 const server = new McpServer({ name: "buymychat", version: "0.1.0" });
 const buyer = createBuyer({ ens: sepoliaEns(), fetchFn: fetch, env: process.env });
 
-/** A tool's reply: JSON for data, plain text for messages, and the error's own words when it fails. */
+/** A tool's reply: plain text for messages, JSON text plus structured content for data, and the error's own words when it fails. */
 async function reply(run: () => Promise<unknown>) {
   try {
     const result = await run();
-    return { content: [{ type: "text" as const, text: typeof result === "string" ? result : JSON.stringify(result, null, 2) }] };
+    if (typeof result === "string") return { content: [{ type: "text" as const, text: result }] };
+    return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }], structuredContent: result as Record<string, unknown> };
   } catch (error) {
     return { isError: true, content: [{ type: "text" as const, text: error instanceof Error ? error.message : String(error) }] };
   }
@@ -98,6 +99,18 @@ server.registerTool(
   "balance",
   { description: "This device's pocket on Hedera testnet: its HBAR balance, its refill budget, and how to top it up." },
   () => reply(() => buyer.balance()),
+);
+
+server.registerTool(
+  "status",
+  { description: "Onboarding status: your <label>.buymychat.eth name, this device and until when it's approved, its pocket's HBAR balance and refill budget, and this session's spend cap. Free." },
+  () => reply(() => buyer.status()),
+);
+
+server.registerTool(
+  "topup",
+  { description: "Returns a local link where the user tops up this device's pocket with HBAR in MetaMask (Hedera testnet). Show the link and the code to the user. Needs a connected device." },
+  () => reply(() => buyer.topup()),
 );
 
 await server.connect(new StdioServerTransport());

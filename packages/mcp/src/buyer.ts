@@ -442,5 +442,27 @@ export function createBuyer(deps: Deps) {
     return { name: file.name, ...status, hashscan: `${HASHSCAN_URL}/account/${file.pocket}`, session: cap.status(), topUp: topUp(file) };
   }
 
-  return { search, preview, ask, connect, buy, download, purchases, balance };
+  /** Onboarding status: the name, this device, its pocket's balance and refill budget, and this session's spend cap. */
+  async function status() {
+    const file = device();
+    if (!file?.approval || !file.name) return "Not connected yet. Call connect: it gets your <label>.buymychat.eth name, connects this device and tops it up, in MetaMask.";
+    const expired = file.approval.expiresAt * 1000 <= Date.now();
+    return {
+      name: file.name,
+      approvedUntil: new Date(file.approval.expiresAt * 1000).toISOString(),
+      ...(expired ? { expired: "This device's approval has expired. Call connect with your name to approve it again." } : {}),
+      ...(await pocketStatus(file, { fetchFn: deps.fetchFn })),
+      session: cap.status(),
+      ...(file.pocket ? {} : { next: "The pocket isn't funded yet. Call topup." }),
+    };
+  }
+
+  /** The connect page again, for this device's own name: approve it (one signature) and fund its pocket in MetaMask. */
+  async function topup(): Promise<string> {
+    const file = device();
+    if (!file?.approval || !file.name) throw new Error("This MCP isn't connected yet. Call connect first.");
+    return `Top up ${file.name}'s pocket (${file.address}).\n${await connect(file.name)}`;
+  }
+
+  return { search, preview, ask, connect, buy, download, purchases, balance, status, topup, api, prices };
 }
