@@ -55,3 +55,33 @@ export async function revocationSigner(revocation: DeviceRevocation): Promise<Ad
     return null;
   }
 }
+
+/**
+ * A wallet claims its free <label>.buymychat.eth (BMC-59). Same domain as AuthorizeDevice; the struct name keeps the
+ * signatures apart. signedAt is in Unix seconds, so an old signature can't be replayed later.
+ */
+export const CLAIM_TYPES = {
+  ClaimName: [
+    { name: "label", type: "string" },
+    { name: "owner", type: "address" },
+    { name: "signedAt", type: "uint256" },
+  ],
+} as const;
+
+/** One wallet's claim to one label, as MetaMask signed it. owner is the wallet that will hold the name. */
+export type NameClaim = { label: string; owner: Address; signedAt: number; signature: Hex };
+
+/** The address that signed this claim, or null if the signature doesn't recover. */
+export async function claimSigner(claim: NameClaim): Promise<Address | null> {
+  try {
+    return await recoverTypedDataAddress({
+      domain: DEVICE_DOMAIN,
+      types: CLAIM_TYPES,
+      primaryType: "ClaimName",
+      message: { label: claim.label, owner: claim.owner, signedAt: BigInt(claim.signedAt) },
+      signature: claim.signature,
+    });
+  } catch {
+    return null;
+  }
+}

@@ -16,7 +16,7 @@ BuyMyChat is an open market: any seller can sell chats from work they own. This 
 | --- | --- |
 | Ask | One answer to a question, cited to graph nodes |
 | Pack | One listing's approved nodes, their links and short quotes, as JSON and as a Markdown skill |
-| Chats | The redacted full chats behind a listing, as JSONL for training coding agents. Each one is strictly redacted, reviewed in full and approved by the seller, and the listing comes with a free datasheet. Sold under the [licence](docs/licence/buymychat-dataset-v1.md) (`buymychat-dataset-v1` today; BMC-49 renames it `buymychat-chats-v1`) |
+| Chats | The redacted full chats behind a listing, as JSONL for training coding agents. Each one is strictly redacted, reviewed in full and approved by the seller, and the listing comes with a free datasheet. Sold under the [licence](docs/licence/buymychat-chats-v1.md) (`buymychat-chats-v1`) |
 
 Each listing sells up to these three products, priced in USD in its ENS records: `eth.buymychat.ask_price`, `pack_price` and `chats_price`. A missing price means that product isn't for sale. (Today the Ask price is still `eth.buymychat.price`; BMC-49 and BMC-60 switch it.) A purchase belongs to the buyer's wallet, so any device of that wallet can download a Pack or Chats again for free, at the seller's newest version (BMC-76).
 
@@ -52,8 +52,9 @@ flowchart LR
 - **Listings** answer Asks and sell Packs and Chats behind x402 from the hosted API, which reads published content from Neon. Every sale pays the seller's name, meaning the address it resolves to (today paid routes still read the listing's `eth.buymychat.hedera_account`; BMC-60 removes it). A listing stays buyable when the seller's laptop is off. Raw chats never leave the seller's own device, whether that's a laptop or a browser. Only chats the seller approves for Chats are uploaded, in their strictly redacted form.
 - **Broker agent** takes a buyer's question, buys only the Asks it needs from listings, and returns one cited answer. It has its own Hedera account and books every earning and spend to an HCS topic. It runs in the same hosted app.
 - **ENS**: every user, buyer or seller, claims a free `<label>.buymychat.eth` (BMC-59). Its ETH address is set to their wallet and locked, and every sale goes there. Each listing is a subname of its seller's name, `<label>.<seller>`, with its endpoint and prices in text records. A project is an ENS name too, with its members in `eth.buymychat.members`.
+- **Agent identity** (BMC-29): the broker and the live listing are registered in the ERC-8004 IdentityRegistry on Hedera testnet, `0x8004A818BFB912233c491871b3d84c89A494BD9e`. The broker is agent 417 and `x402-hedera-blocky402.kunal.buymychat.eth` is agent 419. Each entry's registration file is stored on-chain as a `data:` URI and names the agent's endpoint and ENS name. The broker owns its own entry, and a listing's entry belongs to the address its seller's name resolves to. Each ENS name links back to its entry with an ENSIP-25 text record, `agent-registration[<registry as ERC-7930>][<agentId>]` = `1`. `pnpm --filter @buymychat/agents agent:identity <name>` registers a new listing the same way. It's a dry run until you add `--send`.
 - **Three clients, one API**: the web app, the CLI and the MCP each do onboarding, selling (Chats included) and buying end to end. This is being built for Sunday (BMC-43, BMC-57 to BMC-67). In the web app, chat files are read and rule-redacted inside the browser. Buyers and sellers onboard the same way: connect MetaMask, claim a `<label>.buymychat.eth` name, connect this device, then top up. Every client is a device with its own small Hedera account, its pocket. Any other agent that speaks x402 can call the API directly, without a name, and pays per download.
-- **MCP** (BMC-23, BMC-65): one config line will give any agent tools to buy (`search`, `ask`, `buy({ listing, product: "pack" | "chats" })`, with a spend cap, plus `run_panel` if the Review Panel ships) and to sell (`connect`, `import`, `review_list`, `review_set`, `publish`, `withdraw`).
+- **MCP** (BMC-23, BMC-65): one line, `claude mcp add buymychat -- npx -y buymychat-mcp`, with no keys in it, gives any agent the buyer tools: `connect`, `search`, `preview`, `ask`, `buy({ listing, product: "pack" | "chats" })` and `balance`, with a hard spend cap per run (`BUYMYCHAT_MAX_SPEND`, in USD). Try it with: "Search BuyMyChat for x402 payments on Hedera, then ask the best listing why a new pocket's first payment fails." The seller tools (`import`, `review_list`, `review_set`, `publish`, `withdraw`) are BMC-65. See [`packages/mcp`](packages/mcp/README.md).
 
 ## Repo layout
 
@@ -63,7 +64,7 @@ flowchart LR
 | `packages/agents` | Paid listing routes, broker agent, x402, HCS ledgers, the server-only Neon store, hosted model calls |
 | `packages/wallet` | Device keys, pockets and x402 payments for the CLI, the MCP and the browser (`@buymychat/wallet/browser`, BMC-58) |
 | `packages/governed` | ParticleCS demo: a Bloxchain account governs a name's ENS records (scripts only, BMC-55) |
-| `packages/mcp` | MCP server: buyer, setup and seller tools (BMC-23, BMC-65; not built yet) |
+| `packages/mcp` | The `buymychat-mcp` server: buyer tools and `connect` (BMC-23); seller tools (BMC-65) |
 | `apps/web` | Next.js on Vercel: the public API under `/api` (live), plus three pages: landing, listings (with each listing's own page) and sell, where sellers import, review and publish chats; wallet setup is a panel (BMC-22, BMC-39, BMC-43, BMC-63) |
 | `docs/PLAN.md` | Design, prize strategy and risks |
 

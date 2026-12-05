@@ -5,30 +5,30 @@ import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 import { DEFAULT_GRAPH_DB_REL, getNodeById, openGraphDb } from "./db.ts";
 import {
-  discoverClaudeCodeSessions,
-  discoverProjectSessions,
-  type DiscoveredSession,
+  discoverClaudeCodeChats,
+  discoverAntigravityChats,
+  type DiscoveredChat,
 } from "./discover.ts";
-import { creatorCredentials, postToApi } from "./api.ts";
-import { ingestSessionToDb } from "./extract-node.ts";
-import { parseSessionWithMeta } from "./parse.ts";
+import { sellerCredentials, postToApi } from "./api.ts";
+import { importChatToDb } from "./extract-node.ts";
+import { parseChatFileWithMeta } from "./parse.ts";
 import { buildPublishBody, defaultProjectName } from "./publish.ts";
 import { approveAll, listFeatureReviews, proposedNodes, rejectNodes, ReviewRefused, setReviewStatus, type ReviewItem } from "./review.ts";
 import { signPublish } from "./sign.ts";
 import {
-  redactSession,
+  redactChat,
   scanForLeaks,
-  type RedactedSessionMeta,
+  type RedactedChatMeta,
 } from "./redact.ts";
 import { loadKeepList, loadManualRedactions } from "./redact-node.ts";
 import {
-  approveTrajectory,
+  approveChats,
   DEFAULT_APPROVALS_FILE,
-  DEFAULT_TRAJECTORY_DIR,
-  exportTrajectory,
-  TrajectoryRefused,
-  writeTrajectoryExport,
-} from "./trajectory.ts";
+  DEFAULT_CHATS_DIR,
+  exportChats,
+  ChatsRefused,
+  writeChatsExport,
+} from "./chats.ts";
 import type { DatabaseSync } from "node:sqlite";
 import type {
   GraphNode,
@@ -36,7 +36,7 @@ import type {
   NodeType,
   RedactionKind,
   RedactionSpan,
-  SessionMetadata,
+  ChatMetadata,
   Turn,
 } from "./types.ts";
 
@@ -48,7 +48,7 @@ export type CliRuntimeOptions = {
 
 type CliOptions = {
   command: CliCommand;
-  source: SessionMetadata["source"];
+  source: ChatMetadata["source"];
   repoRoot: string;
   dbPath: string;
   projectId?: string;
@@ -59,7 +59,7 @@ type CliOptions = {
   outPath?: string;
   limit?: number;
   apiUrl?: string;
-  sessionHash?: string;
+  chatHash?: string;
   consent: string[];
   listing?: string;
   project?: string;
@@ -67,8 +67,8 @@ type CliOptions = {
   reject: string[];
 };
 
-type ProcessedSessionReport = {
-  meta: RedactedSessionMeta;
+type ProcessedChatReport = {
+  meta: RedactedChatMeta;
   turnCount: number;
   spanCounts: Partial<Record<RedactionKind, number>>;
   /** Turns the model did not review; they keep the rules-only redaction. */
@@ -154,7 +154,7 @@ function parseCliArgs(argv: string[]): CliOptions {
         [
           "Usage: vault <ingest|ingest-parse> [--source claude-code|local-agent] [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--feature-id <id> [--feature-title <title>]] [--conversation <id>] [--file <path>] [--limit <n>] [--out <data/out.json>]",
           "       vault trajectory export [--conversation <id>] [--file <path>] [--limit <n>]",
-          '       vault trajectory approve <sessionHash> --consent "Name One,Name Two"',
+          '       vault trajectory approve <chatHash> --consent "Name One,Name Two"',
           "       vault review [--db <data/graph.sqlite>]               list features with their proposed, approved and rejected node counts",
           "       vault review <featureId>                              approve or reject the feature's proposed nodes one at a time",
           "       vault review <featureId> [--reject <nodeId>]... [--approve-all]   no prompts: reject those nodes, then approve the rest",
@@ -168,10 +168,10 @@ function parseCliArgs(argv: string[]): CliOptions {
       process.exit(0);
     } else if (!arg!.startsWith("-") && (opts.command === "publish" || opts.command === "review") && !opts.featureId) {
       opts.featureId = arg;
-    } else if (!arg!.startsWith("-") && opts.command === "trajectory-approve" && !opts.sessionHash) {
-      opts.sessionHash = arg;
+    } else if (!arg!.startsWith("-") && opts.command === "trajectory-approve" && !opts.chatHash) {
+      opts.chatHash = arg;
     } else {
-      // Never fall back to the default command: a mistyped publish must not start a paid ingest.
+      // Never fall back to the default command: a mistyped publish must not start a paid import.
       throw new Error(`Unknown argument "${arg}". Run vault --help.`);
     }
   }
@@ -218,34 +218,34 @@ function loadRepoEnv(repoRoot: string): void {
   }
 }
 
-function parseDiscoveredSession(session: DiscoveredSession, opts: CliOptions) {
-  return parseSessionWithMeta(session.transcriptPath, {
-    sessionId: session.sessionId,
-    projectId: session.projectId,
-    ...(session.title ? { title: session.title } : {}),
-    ...(session.summary ? { summary: session.summary } : {}),
-    ...(session.createTime ? { createTime: session.createTime } : {}),
-    ...(session.updateTime ? { updateTime: session.updateTime } : {}),
-    ...(session.parentConversationId
-      ? { parentConversationId: session.parentConversationId }
+function parseDiscoveredChat(chat: DiscoveredChat, opts: CliOptions) {
+  return parseChatFileWithMeta(chat.transcriptPath, {
+    sessionId: chat.sessionId,
+    projectId: chat.projectId,
+    ...(chat.title ? { title: chat.title } : {}),
+    ...(chat.summary ? { summary: chat.summary } : {}),
+    ...(chat.createTime ? { createTime: chat.createTime } : {}),
+    ...(chat.updateTime ? { updateTime: chat.updateTime } : {}),
+    ...(chat.parentConversationId
+      ? { parentConversationId: chat.parentConversationId }
       : {}),
-    ...(session.rootConversationId ? { rootConversationId: session.rootConversationId } : {}),
+    ...(chat.rootConversationId ? { rootConversationId: chat.rootConversationId } : {}),
     repoRoot: opts.repoRoot,
     synthetic: false,
     source: opts.source,
   });
 }
 
-async function prepareRedactedSession(
-  session: DiscoveredSession,
+async function prepareRedactedChat(
+  chat: DiscoveredChat,
   opts: CliOptions,
   settings: RedactionSettings,
   fetchFn?: typeof fetch,
 ): Promise<{
-  redacted: Awaited<ReturnType<typeof redactSession>>;
+  redacted: Awaited<ReturnType<typeof redactChat>>;
   leakFindings: string[];
 }> {
-  const redacted = await redactSession(parseDiscoveredSession(session, opts), {
+  const redacted = await redactChat(parseDiscoveredChat(chat, opts), {
     repoRoot: opts.repoRoot,
     ...settings,
     ...(opts.apiUrl ? { apiUrl: opts.apiUrl } : {}),
@@ -253,7 +253,7 @@ async function prepareRedactedSession(
   });
   if (redacted.reviewError) {
     console.error(
-      `Warning: ${redacted.unreviewedTurnIds.length} turns of session ${redacted.meta.sessionHash} fell back to rules-only redaction: ${redacted.reviewError}`,
+      `Warning: ${redacted.unreviewedTurnIds.length} turns of chat ${redacted.meta.chatHash} fell back to rules-only redaction: ${redacted.reviewError}`,
     );
   }
 
@@ -270,7 +270,7 @@ function renderReviewItem({ node, quotes, leaks }: ReviewItem, index: number, to
   if (node.body) lines.push("", visible(node.body));
   // The quotes are published with the node, so the reviewer sees each one exactly as it will go out.
   for (const quote of quotes) {
-    lines.push("", `Quote from session ${quote.sessionHash}${quote.marks.length ? ` (redacted: ${quote.marks.join(", ")})` : ""}:`, `  > ${visible(quote.quote ?? "(no quote)")}`);
+    lines.push("", `Quote from chat ${quote.chatHash}${quote.marks.length ? ` (redacted: ${quote.marks.join(", ")})` : ""}:`, `  > ${visible(quote.quote ?? "(no quote)")}`);
   }
   if (leaks.length > 0) {
     lines.push("", `The leak scanner still finds: ${leaks.join("; ")}. This node can only be rejected or skipped.`);
@@ -331,8 +331,8 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
     throw new Error('--feature-title names a new feature, so it needs an ID too: --feature-id <id> --feature-title "<title>"');
   }
   loadRepoEnv(opts.repoRoot);
-  const trajectoryFiles = {
-    dir: path.join(opts.repoRoot, DEFAULT_TRAJECTORY_DIR),
+  const chatsFiles = {
+    dir: path.join(opts.repoRoot, DEFAULT_CHATS_DIR),
     approvalsPath: path.join(opts.repoRoot, DEFAULT_APPROVALS_FILE),
   };
 
@@ -372,29 +372,29 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
     if (!opts.featureId || !opts.listing) {
       throw new Error("Usage: vault publish <featureId> --listing <name.your-ens.eth>");
     }
-    const creator = creatorCredentials();
+    const creds = sellerCredentials();
     const db = openGraphDb(opts.dbPath, opts.repoRoot);
     let body;
     try {
       body = buildPublishBody(db, opts.featureId, {
-        owner: creator.owner,
+        owner: creds.seller,
         listing: opts.listing,
-        project: opts.project ?? defaultProjectName(readProjectName(opts.repoRoot), creator.owner),
+        project: opts.project ?? defaultProjectName(readProjectName(opts.repoRoot), creds.seller),
       });
     } finally {
       db.close();
     }
-    const signed = await signPublish(body, creator.account);
-    const reply = await postToApi<Record<string, unknown>>(creator.apiUrl, "/api/publish", signed, runtime.fetchFn);
+    const signed = await signPublish(body, creds.account);
+    const reply = await postToApi<Record<string, unknown>>(creds.apiUrl, "/api/publish", signed, runtime.fetchFn);
     console.log(JSON.stringify({ command: "publish", ...reply }, null, 2));
     return 0;
   }
 
   if (opts.command === "trajectory-approve") {
-    if (!opts.sessionHash) {
-      throw new Error('Name the session: vault trajectory approve <sessionHash> --consent "Name One,Name Two"');
+    if (!opts.chatHash) {
+      throw new Error('Name the chat: vault trajectory approve <chatHash> --consent "Name One,Name Two"');
     }
-    const approval = approveTrajectory(opts.sessionHash, opts.consent, trajectoryFiles);
+    const approval = approveChats(opts.chatHash, opts.consent, chatsFiles);
     console.log(JSON.stringify({ command: "trajectory approve", ...approval }, null, 2));
     return 0;
   }
@@ -405,16 +405,16 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
   };
   const discovery =
     opts.source === "claude-code"
-      ? discoverClaudeCodeSessions({ repoRoot: opts.repoRoot, ...explicit })
-      : await discoverProjectSessions({
+      ? discoverClaudeCodeChats({ repoRoot: opts.repoRoot, ...explicit })
+      : await discoverAntigravityChats({
           repoRoot: opts.repoRoot,
           ...(opts.projectId ? { projectId: opts.projectId } : {}),
           ...explicit,
         });
 
-  const targetSessions = opts.limit
-    ? discovery.sessions.slice(0, opts.limit)
-    : discovery.sessions;
+  const targetChats = opts.limit
+    ? discovery.chats.slice(0, opts.limit)
+    : discovery.chats;
   const settings: RedactionSettings = {
     manualRedactions: loadManualRedactions(path.join(opts.repoRoot, "data", "redactions.json")),
     projectName: readProjectName(opts.repoRoot),
@@ -424,28 +424,28 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
   if (opts.command === "trajectory-export") {
     const exported: Array<Record<string, unknown>> = [];
     let refused = 0;
-    for (const session of targetSessions) {
+    for (const chat of targetChats) {
       try {
-        const result = await exportTrajectory(parseDiscoveredSession(session, opts), {
+        const result = await exportChats(parseDiscoveredChat(chat, opts), {
           repoRoot: opts.repoRoot,
           ...settings,
           ...(opts.apiUrl ? { apiUrl: opts.apiUrl } : {}),
           ...(runtime.fetchFn ? { fetchFn: runtime.fetchFn } : {}),
         });
-        const written = writeTrajectoryExport(result, trajectoryFiles.dir);
+        const written = writeChatsExport(result, chatsFiles.dir);
         exported.push({
-          sessionHash: written.sessionHash,
+          chatHash: written.chatHash,
           records: result.records.length,
           stats: result.records.find((record) => !record.sidechain)?.stats,
           review: path.relative(opts.repoRoot, written.markdownPath),
           jsonl: path.relative(opts.repoRoot, written.jsonlPath),
           sha256: written.sha256,
-          next: `vault trajectory approve ${written.sessionHash} --consent "Name One,Name Two"`,
+          next: `vault trajectory approve ${written.chatHash} --consent "Name One,Name Two"`,
         });
       } catch (error) {
-        if (!(error instanceof TrajectoryRefused)) throw error;
+        if (!(error instanceof ChatsRefused)) throw error;
         refused++;
-        console.error(`Refused session ${session.sessionId.slice(0, 8)}…: ${error.message}`);
+        console.error(`Refused chat ${chat.sessionId.slice(0, 8)}…: ${error.message}`);
       }
     }
     console.log(JSON.stringify({ command: "trajectory export", exported, refused }, null, 2));
@@ -459,24 +459,24 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
       if (opts.featureId && !opts.featureTitle?.trim() && !getNodeById(db, opts.featureId)) {
         throw new Error(`Feature node not found: ${opts.featureId}. Add --feature-title "<title>" to create it.`);
       }
-      const sessionSummaries: Array<Record<string, unknown>> = [];
+      const chatSummaries: Array<Record<string, unknown>> = [];
       let totalNodes = 0;
       let totalEdges = 0;
       let totalProvenance = 0;
       let totalInputTokens = 0;
       let totalOutputTokens = 0;
 
-      for (const session of targetSessions) {
-        const prepared = await prepareRedactedSession(session, opts, settings, runtime.fetchFn);
+      for (const chat of targetChats) {
+        const prepared = await prepareRedactedChat(chat, opts, settings, runtime.fetchFn);
         if (prepared.leakFindings.length > 0) {
           throw new Error(
-            `Aborting ingest for session ${prepared.redacted.meta.sessionHash}: ${prepared.leakFindings.length} leak(s) detected after redaction.`,
+            `Aborting import for chat ${prepared.redacted.meta.chatHash}: ${prepared.leakFindings.length} leak(s) detected after redaction.`,
           );
         }
 
-        const ingested = await ingestSessionToDb(
+        const imported = await importChatToDb(
           db,
-          // The session node is built from redacted metadata: title, summary and IDs never go in raw.
+          // The chat node is built from redacted metadata: title, summary and IDs never go in raw.
           prepared.redacted,
           {
             ...(opts.featureId ? { featureId: opts.featureId } : {}),
@@ -486,24 +486,24 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
           },
         );
 
-        totalNodes += ingested.nodes.length + 1;
-        totalEdges += ingested.edgesWritten;
-        totalProvenance += ingested.provenanceWritten;
-        totalInputTokens += ingested.usage.inputTokens;
-        totalOutputTokens += ingested.usage.outputTokens;
+        totalNodes += imported.nodes.length + 1;
+        totalEdges += imported.edgesWritten;
+        totalProvenance += imported.provenanceWritten;
+        totalInputTokens += imported.usage.inputTokens;
+        totalOutputTokens += imported.usage.outputTokens;
 
-        sessionSummaries.push({
-          sessionHash: prepared.redacted.meta.sessionHash,
-          sessionNodeId: ingested.sessionNode.id,
+        chatSummaries.push({
+          chatHash: prepared.redacted.meta.chatHash,
+          chatNodeId: imported.chatNode.id,
           title: prepared.redacted.meta.title ?? prepared.redacted.meta.summary ?? null,
           synthetic: prepared.redacted.meta.synthetic,
           turnCount: prepared.redacted.turns.length,
           redactions: summarizeSpanKinds(prepared.redacted.spans),
           unreviewedTurnCount: prepared.redacted.unreviewedTurnIds.length,
-          nodesByType: summarizeNodeTypes(ingested.nodes),
-          edgesWritten: ingested.edgesWritten,
-          provenanceWritten: ingested.provenanceWritten,
-          usage: ingested.usage,
+          nodesByType: summarizeNodeTypes(imported.nodes),
+          edgesWritten: imported.edgesWritten,
+          provenanceWritten: imported.provenanceWritten,
+          usage: imported.usage,
         });
       }
 
@@ -515,7 +515,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
             dbPath: path.isAbsolute(opts.dbPath)
               ? path.relative(opts.repoRoot, opts.dbPath) || path.basename(opts.dbPath)
               : opts.dbPath,
-            sessionCount: sessionSummaries.length,
+            chatCount: chatSummaries.length,
             skippedCount: discovery.skipped.length,
             totals: {
               nodes: totalNodes,
@@ -525,7 +525,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
               outputTokens: totalOutputTokens,
               totalTokens: totalInputTokens + totalOutputTokens,
             },
-            sessions: sessionSummaries,
+            chats: chatSummaries,
             skipped: discovery.skipped,
           },
           null,
@@ -538,11 +538,11 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
     }
   }
 
-  const reports: ProcessedSessionReport[] = [];
+  const reports: ProcessedChatReport[] = [];
   let totalLeaks = 0;
 
-  for (const session of targetSessions) {
-    const prepared = await prepareRedactedSession(session, opts, settings, runtime.fetchFn);
+  for (const chat of targetChats) {
+    const prepared = await prepareRedactedChat(chat, opts, settings, runtime.fetchFn);
     totalLeaks += prepared.leakFindings.length;
 
     reports.push({
@@ -567,7 +567,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
           generatedAt: new Date().toISOString(),
           discoverySource: discovery.source,
           skipped: discovery.skipped,
-          sessions: reports,
+          chats: reports,
         },
         null,
         2,
@@ -581,10 +581,10 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
       {
         command: "ingest-parse",
         discoverySource: discovery.source,
-        sessionCount: reports.length,
+        chatCount: reports.length,
         skippedCount: discovery.skipped.length,
-        sessions: reports.map((r) => ({
-          sessionHash: r.meta.sessionHash,
+        chats: reports.map((r) => ({
+          chatHash: r.meta.chatHash,
           title: r.meta.title ?? r.meta.summary ?? null,
           synthetic: r.meta.synthetic,
           turnCount: r.turnCount,

@@ -1,13 +1,13 @@
 import "server-only";
 import type { Sql } from "./db.ts";
 import { HttpError, verifyPublish, type VerifyOptions } from "./auth.ts";
-import { countOtherFeatures, replaceFeature } from "./store.ts";
+import { countOtherListings, replaceListing } from "./store.ts";
 
-export type PublishLimits = { maxBytes: number; maxFeaturesPerOwner: number; maxFeaturesTotal: number };
+export type PublishLimits = { maxBytes: number; maxListingsPerSeller: number; maxListingsTotal: number };
 
 // Any ENS name can publish, and test-network names are free, so the store needs ceilings.
-// shortcut: counts are read before the write, so two parallel publishes of new features can pass a limit by one each.
-export const PUBLISH_LIMITS: PublishLimits = { maxBytes: 512_000, maxFeaturesPerOwner: 20, maxFeaturesTotal: 500 };
+// shortcut: counts are read before the write, so two parallel publishes of new listings can pass a limit by one each.
+export const PUBLISH_LIMITS: PublishLimits = { maxBytes: 512_000, maxListingsPerSeller: 20, maxListingsTotal: 500 };
 
 export type HandlerResult = { status: number; body: Record<string, unknown> };
 
@@ -22,7 +22,7 @@ export async function respond(name: string, run: () => Promise<Record<string, un
   }
 }
 
-/** POST /api/publish: a creator replaces one feature's published rows (BMC-47). */
+/** POST /api/publish: a seller replaces one listing's published rows (BMC-47). */
 export function handlePublish(
   request: unknown,
   deps: { sql: Sql; verify: VerifyOptions; limits?: PublishLimits },
@@ -30,14 +30,16 @@ export function handlePublish(
   const limits = deps.limits ?? PUBLISH_LIMITS;
   return respond("publish", async () => {
     if (JSON.stringify(request ?? null).length > limits.maxBytes) {
-      throw new HttpError(413, `One feature may be at most ${Math.round(limits.maxBytes / 1000)} KB. Split it and publish again.`);
+      throw new HttpError(413, `One listing may be at most ${Math.round(limits.maxBytes / 1000)} KB. Split it and publish again.`);
     }
     const signed = await verifyPublish(request, deps.verify);
-    const others = await countOtherFeatures(deps.sql, signed.owner, signed.featureId);
-    if (others.owner >= limits.maxFeaturesPerOwner) {
-      throw new HttpError(403, `${signed.owner} already has ${others.owner} features, the most one creator can publish.`);
+    // The signed body keeps the wire names owner and sessionHash until BMC-79 changes the Publish message.
+    const seller = signed.owner;
+    const others = await countOtherListings(deps.sql, seller, signed.featureId);
+    if (others.seller >= limits.maxListingsPerSeller) {
+      throw new HttpError(403, `${seller} already has ${others.seller} listings, the most one seller can publish.`);
     }
-    if (others.total >= limits.maxFeaturesTotal) {
+    if (others.total >= limits.maxListingsTotal) {
       throw new HttpError(503, "The store is full for now. Try again later.");
     }
     const ids = new Set(signed.nodes.map((node) => node.id));
@@ -49,18 +51,23 @@ export function handlePublish(
       throw new HttpError(400, "Every quote must belong to a published node and be at most 240 characters");
     }
     try {
-      await replaceFeature(deps.sql, signed);
+      await replaceListing(deps.sql, {
+        ...signed,
+        seller,
+        provenance: signed.provenance.map(({ sessionHash, ...row }) => ({ ...row, chatHash: sessionHash })),
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
-      if (message.includes("features_listing_key")) {
-        throw new HttpError(409, `The listing ${signed.listing} is already used by another feature`);
+      // features_listing_key until 006b renames it.
+      if (/(listings|features)_listing_key/.test(message)) {
+        throw new HttpError(409, `The listing ${signed.listing} is already used by another listing`);
       }
       // A schema rule the body broke, like an unknown node type or a duplicate node ID. Name the rule, not the data.
       const rule = /violates (?:check|unique|foreign key|not-null) constraint "([^"]+)"/.exec(message)?.[1];
-      if (rule) throw new HttpError(400, `The feature breaks the store's rule ${rule}`);
+      if (rule) throw new HttpError(400, `The listing breaks the store's rule ${rule}`);
       throw error;
     }
-    console.log(`publish ok owner=${signed.owner} feature=${signed.featureId} nodes=${signed.nodes.length}`);
+    console.log(`publish ok seller=${seller} feature=${signed.featureId} nodes=${signed.nodes.length}`);
     return { ok: true, listing: signed.listing, project: signed.project, nodes: signed.nodes.length, contentHash: signed.contentHash };
   });
 }

@@ -4,15 +4,15 @@ import { useEffect, useMemo, useState } from "react";
 import { privateKeyToAccount } from "viem/accounts";
 import {
   createBrowserModelCaller,
-  extractSession,
-  hashSessionId,
-  parseTranscriptWithMeta,
+  chatHash,
+  extractChat,
+  parseChatTextWithMeta,
   redactCore,
-  redactSession,
+  redactChat,
   scanForLeaks,
-  type ParsedSession,
-  type RedactedSession,
-  type SessionExtractionResult,
+  type ChatExtractionResult,
+  type ParsedChat,
+  type RedactedChat,
   type Turn,
 } from "@buymychat/vault/core";
 import {
@@ -23,7 +23,7 @@ import {
 import styles from "./browser-check.module.css";
 
 type Source = "claude-code" | "local-agent";
-type DraftRecord = SessionExtractionResult & {
+type DraftRecord = ChatExtractionResult & {
   id: string;
   createdAt: string;
   synthetic: boolean;
@@ -91,7 +91,7 @@ function hasSyntheticMarker(text: string): boolean {
 
 function exactRule(value: string) {
   const escaped = value.trim().replace(/[.*+?^$()|[\]\\]/g, "\\$&");
-  return escaped ? { pattern: escaped, reason: "Creator-added browser rule" } : null;
+  return escaped ? { pattern: escaped, reason: "Seller-added browser rule" } : null;
 }
 
 function previewTurns(turns: Turn[]): string {
@@ -108,15 +108,15 @@ function previewTurns(turns: Turn[]): string {
 
 export default function BrowserCheck() {
   const [raw, setRaw] = useState("");
-  const [sourceName, setSourceName] = useState("Pasted transcript");
+  const [sourceName, setSourceName] = useState("Pasted chat");
   const [source, setSource] = useState<Source>("claude-code");
   const [synthetic, setSynthetic] = useState(false);
   const [manualTerms, setManualTerms] = useState("");
   const [keepTerms, setKeepTerms] = useState("");
   const [owner, setOwner] = useState("");
   const [device, setDevice] = useState<BrowserDevice | null>(null);
-  const [parsed, setParsed] = useState<ParsedSession | null>(null);
-  const [redacted, setRedacted] = useState<RedactedSession | null>(null);
+  const [parsed, setParsed] = useState<ParsedChat | null>(null);
+  const [redacted, setRedacted] = useState<RedactedChat | null>(null);
   const [redactionCount, setRedactionCount] = useState(0);
   const [leakCount, setLeakCount] = useState<number | null>(null);
   const [drafts, setDrafts] = useState<DraftRecord[]>([]);
@@ -124,7 +124,7 @@ export default function BrowserCheck() {
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState<Notice>({
     kind: "info",
-    text: "Choose a local transcript or try the labeled synthetic sample.",
+    text: "Choose a local chat or try the labeled synthetic sample.",
   });
 
   const manualRedactions = useMemo(
@@ -174,25 +174,21 @@ export default function BrowserCheck() {
 
   function parseLocally() {
     if (!raw.trim()) {
-      setNotice({ kind: "error", text: "Choose a JSONL file or paste transcript text first." });
+      setNotice({ kind: "error", text: "Choose a JSONL file or paste chat text first." });
       return;
     }
     try {
       const markedSynthetic = synthetic || sourceName.toLowerCase().includes("synthetic") || hasSyntheticMarker(raw);
       if (markedSynthetic) setSynthetic(true);
-      const sessionId = sourceName.replace(/\.jsonl$/i, "").slice(0, 120) || crypto.randomUUID();
-      const result = parseTranscriptWithMeta(raw, {
-        source,
-        sessionId,
-        synthetic: markedSynthetic,
-      });
+      // The chat id comes from inside the file, never from its name.
+      const result = parseChatTextWithMeta(raw, { source, synthetic: markedSynthetic });
       if (result.turns.length === 0) {
-        throw new Error("No transcript turns were recognized. Check the selected source format.");
+        throw new Error("No chat turns were recognized. Check the selected source format.");
       }
-      const next: ParsedSession = {
+      const next: ParsedChat = {
         meta: {
-          sessionId,
-          sessionHash: hashSessionId(sessionId),
+          sessionId: result.sessionId,
+          chatHash: chatHash(source, result.sessionId),
           source,
           transcriptPath: sourceName,
           synthetic: markedSynthetic,
@@ -207,20 +203,20 @@ export default function BrowserCheck() {
       setActiveDraft(null);
       setNotice({ kind: "success", text: "Parsed " + result.turns.length + " turns locally. No network request was made." });
     } catch (error) {
-      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Transcript parsing failed." });
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Chat parsing failed." });
     }
   }
 
   function redactLocally() {
     if (!parsed) {
-      setNotice({ kind: "error", text: "Parse the transcript before running redaction." });
+      setNotice({ kind: "error", text: "Parse the chat before running redaction." });
       return;
     }
     try {
       const result = redactCore(parsed.turns, { manualRedactions });
-      const next: RedactedSession = {
+      const next: RedactedChat = {
         meta: {
-          sessionHash: parsed.meta.sessionHash,
+          chatHash: parsed.meta.chatHash,
           source: parsed.meta.source,
           synthetic: parsed.meta.synthetic,
         },
@@ -235,7 +231,7 @@ export default function BrowserCheck() {
         kind: leaks.length ? "error" : "success",
         text: leaks.length
           ? "Local rules ran, but the leak scanner still found " + leaks.length + " possible issue(s). Review before sending anything."
-          : "Local rules redacted " + result.spans.length + " item(s). The raw transcript is still only in this browser.",
+          : "Local rules redacted " + result.spans.length + " item(s). The raw chat is still only in this browser.",
       });
     } catch (error) {
       setNotice({ kind: "error", text: error instanceof Error ? error.message : "Local redaction failed." });
@@ -249,7 +245,7 @@ export default function BrowserCheck() {
   }
 
   function modelCaller(activeDevice: BrowserDevice) {
-    if (!owner.trim()) throw new Error("Enter the creator ENS name whose device is approved for model calls.");
+    if (!owner.trim()) throw new Error("Enter your ENS name, whose device is approved for model calls.");
     return createBrowserModelCaller({
       apiUrl: "",
       owner: owner.trim(),
@@ -259,19 +255,19 @@ export default function BrowserCheck() {
 
   async function reviewWithModel() {
     if (!parsed) {
-      setNotice({ kind: "error", text: "Parse a transcript before asking for the signed privacy review." });
+      setNotice({ kind: "error", text: "Parse a chat before asking for the signed privacy review." });
       return;
     }
     setBusy("review");
     try {
       const activeDevice = await ensureDevice();
-      const reviewed = await redactSession(parsed, {
+      const reviewed = await redactChat(parsed, {
         manualRedactions,
         keepTerms: termsToKeep,
         modelCall: modelCaller(activeDevice),
       });
       const leaks = scanForLeaks(reviewed.turns);
-      const next: RedactedSession = { meta: reviewed.meta, turns: reviewed.turns };
+      const next: RedactedChat = { meta: reviewed.meta, turns: reviewed.turns };
       setRedacted(next);
       setRedactionCount(reviewed.spans.length);
       setLeakCount(leaks.length);
@@ -303,7 +299,7 @@ export default function BrowserCheck() {
     setBusy("extract");
     try {
       const activeDevice = await ensureDevice();
-      const result = await extractSession(redacted, { modelCall: modelCaller(activeDevice) });
+      const result = await extractChat(redacted, { modelCall: modelCaller(activeDevice) });
       const draft: DraftRecord = {
         ...result,
         id: crypto.randomUUID(),
@@ -347,7 +343,7 @@ export default function BrowserCheck() {
     const url = URL.createObjectURL(new Blob([text], { type: "application/x-ndjson" }));
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = redacted.meta.sessionHash + "-redacted.jsonl";
+    anchor.download = redacted.meta.chatHash + "-redacted.jsonl";
     anchor.click();
     URL.revokeObjectURL(url);
   }
@@ -373,7 +369,7 @@ export default function BrowserCheck() {
           <h1>See the pipeline<br /><em>run on this device.</em></h1>
           <p className={styles.lede}>Parse a session, inspect its redactions, then sign a model call and keep the proposed graph in this browser.</p>
           <div className={styles.pills}>
-            <span><i /> Raw transcript stays local</span>
+            <span><i /> Raw chat stays local</span>
             <span><i /> Shared vault core</span>
             {synthetic ? <span className={styles.synthetic}>SYNTHETIC SAMPLE</span> : null}
           </div>
@@ -395,22 +391,22 @@ export default function BrowserCheck() {
       </section>
 
       <div className={styles.content}>
-        <section className={styles.mainColumn} aria-label="Transcript pipeline">
+        <section className={styles.mainColumn} aria-label="Chat pipeline">
           <article className={styles.panel}>
             <div className={styles.panelHead}>
               <div><p className={styles.kicker}>01 / INPUT</p><h2>Bring a session in</h2></div>
               {synthetic ? <span className={styles.synthetic}>SYNTHETIC</span> : null}
             </div>
-            <p className={styles.panelIntro}>Pick a JSONL file from your device, or paste transcript text. Reading and parsing happen in this tab.</p>
+            <p className={styles.panelIntro}>Pick a JSONL file from your device, or paste chat text. Reading and parsing happen in this tab.</p>
             <label className={styles.dropZone}>
               <input type="file" accept=".jsonl,application/jsonl,application/x-ndjson" onChange={(event) => void chooseFile(event.target.files?.[0])} />
               <span className={styles.uploadMark}>＋</span>
-              <span><b>Choose a transcript</b><small>JSONL · read locally in this browser</small></span>
+              <span><b>Import a chat</b><small>JSONL · read locally in this browser</small></span>
               <span className={styles.fileAction}>Browse files</span>
             </label>
             
             <div className={styles.orRow}><span /> OR PASTE JSONL <span /></div>
-            <label className={styles.fieldLabel} htmlFor="transcript">Transcript text</label>
+            <label className={styles.fieldLabel} htmlFor="transcript">Chat text</label>
             <textarea
               id="transcript"
               className={styles.codeInput}
@@ -419,13 +415,13 @@ export default function BrowserCheck() {
               placeholder="Paste Claude Code or BuyMyChat local-agent JSONL here…"
               onChange={(event) => {
                 setRaw(event.target.value);
-                setSourceName("Pasted transcript");
+                setSourceName("Pasted chat");
                 clearPipeline();
               }}
             />
             <div className={styles.formGrid}>
               <label className={styles.field}>
-                <span>Transcript format</span>
+                <span>Chat format</span>
                 <select value={source} onChange={(event) => { setSource(event.target.value as Source); clearPipeline(); }}>
                   <option value="claude-code">Claude Code</option>
                   <option value="local-agent">BuyMyChat local-agent</option>
@@ -442,7 +438,7 @@ export default function BrowserCheck() {
             {parsed ? (
               <div className={styles.resultStrip}>
                 <span className={styles.statusDot} />
-                <span><b>{parsed.turns.length} turns parsed</b><small>session {parsed.meta.sessionHash} · {parsed.meta.source}</small></span>
+                <span><b>{parsed.turns.length} turns parsed</b><small>chat {parsed.meta.chatHash} · {parsed.meta.source}</small></span>
                 {parsed.meta.synthetic ? <span className={styles.synthetic}>SYNTHETIC</span> : null}
               </div>
             ) : null}
@@ -513,7 +509,7 @@ export default function BrowserCheck() {
                 ) : <p className={styles.emptyHint}>The model returned no additional graph nodes for this session.</p>}
                 <details className={styles.jsonDetails}>
                   <summary>Inspect extraction objects</summary>
-                  <pre>{JSON.stringify({ sessionNode: activeDraft.sessionNode, nodes: activeDraft.nodes, edges: activeDraft.edges, provenance: activeDraft.provenance, usage: activeDraft.usage }, null, 2)}</pre>
+                  <pre>{JSON.stringify({ chatNode: activeDraft.chatNode, nodes: activeDraft.nodes, edges: activeDraft.edges, provenance: activeDraft.provenance, usage: activeDraft.usage }, null, 2)}</pre>
                 </details>
               </div>
             ) : null}
@@ -536,10 +532,10 @@ export default function BrowserCheck() {
               {busy === "device" ? "Opening IndexedDB…" : device ? "Reload browser device" : "Create browser device"}
             </button>
             <label className={styles.field}>
-              <span>Creator ENS name</span>
+              <span>Your ENS name</span>
               <input value={owner} onChange={(event) => setOwner(event.target.value)} placeholder="you.buymychat.eth" autoComplete="off" />
             </label>
-            <p className={styles.tinyNote}>The device must be approved for this creator before hosted model calls succeed. A new local key alone does not grant access.</p>
+            <p className={styles.tinyNote}>The device must be approved for this seller before hosted model calls succeed. A new local key alone does not grant access.</p>
           </article>
 
           <article className={styles.sidePanel}>
@@ -562,7 +558,7 @@ export default function BrowserCheck() {
                   <button type="button" className={activeDraft?.id === draft.id ? styles.savedActive : styles.savedDraft} key={draft.id} onClick={() => setActiveDraft(draft)}>
                     <span className={styles.savedTop}><b>{draft.sourceName}</b>{draft.synthetic ? <span className={styles.synthetic}>SYNTHETIC</span> : null}</span>
                     <small>{new Date(draft.createdAt).toLocaleString()} · {draft.nodes.length} nodes</small>
-                    <code>{String(draft.sessionNode.data?.sessionHash ?? "")}</code>
+                    <code>{String(draft.chatNode.data?.chatHash ?? "")}</code>
                   </button>
                 ))}
               </div>

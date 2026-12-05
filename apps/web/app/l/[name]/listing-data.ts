@@ -2,6 +2,7 @@ import "server-only";
 import { ensMembersCheck, getSql, handlePreview, liveProject, readRawRecords } from "@buymychat/agents";
 import { graphInput, type GraphInput } from "./graph-data";
 import { parseGithub, parseLinks, type GithubRef, type LinkCard } from "./links";
+import { askPriceFrom } from "@/lib/listing-ens";
 
 // Everything /l/<name> shows, read live on the server (BMC-39): the store's free preview, called directly rather than
 // over HTTP (Agent context 7.12), and the listing's ENS records on Sepolia. Titles only, never a node body.
@@ -48,8 +49,7 @@ export type RepoCard = GithubRef & {
 };
 
 type Preview = {
-  // shortcut: the store still calls the seller `owner`; BMC-49's rename makes it `seller`.
-  feature: { listing: string; owner: string; project: string; title: string | null; synthetic: boolean; nodeCount: number };
+  feature: { listing: string; seller: string; project: string; title: string | null; synthetic: boolean; nodeCount: number };
   nodes: GraphInput["nodes"];
   edges: GraphInput["edges"];
   chats?: ChatsDatasheet;
@@ -108,7 +108,7 @@ export async function loadListing(nameParam: string): Promise<ListingPage> {
   if (preview.status !== 200) throw new Error(`The listing preview failed (HTTP ${preview.status}).`);
 
   const { feature, nodes, edges, chats } = preview.body as Preview;
-  const seller = feature.owner;
+  const seller = feature.seller;
   const [sellerRecords, project, projectRecords] = await Promise.all([
     readRawRecords(seller, []).catch(() => null),
     liveProject(feature.project, seller, isMember),
@@ -137,8 +137,7 @@ export async function loadListing(nameParam: string): Promise<ListingPage> {
     synthetic: text("eth.buymychat.synthetic")?.toLowerCase() === "true" || feature.synthetic,
     tags: (text("eth.buymychat.tags") ?? "").split(",").map((tag) => tag.trim()).filter(Boolean),
     prices: {
-      // ask_price, with the old price key as the fallback until BMC-60 rewrites the live listing.
-      ask: usd(text("eth.buymychat.ask_price") ?? text("eth.buymychat.price")),
+      ask: usd(askPriceFrom(ens?.texts ?? {})),
       pack: usd(text("eth.buymychat.pack_price")),
       // Chats is on sale only with a price and at least one approved chat (7.14).
       chats: chatsDatasheet ? usd(text("eth.buymychat.chats_price")) : null,

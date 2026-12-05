@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleListings, handlePreview, handleProject, handleSales, liveProject } from "../src/free.ts";
+import { handleListings, handlePreview, handleProject, handleSales, liveProject, sellerParam } from "../src/free.ts";
 import { recordSale } from "../src/sales.ts";
-import { replaceFeature } from "../src/store.ts";
+import { replaceListing } from "../src/store.ts";
 import { testSql } from "./helpers.ts";
 
 const at = "2026-12-05T10:00:00.000Z";
@@ -10,8 +10,8 @@ const at = "2026-12-05T10:00:00.000Z";
 test("every free route returns titles only: no node body or quote ever comes back", async (t) => {
   const sql = await testSql();
   t.after(() => sql.close());
-  await replaceFeature(sql, {
-    owner: "kunal.buymychat.eth",
+  await replaceListing(sql, {
+    seller: "kunal.buymychat.eth",
     featureId: "f-x402",
     project: "buymychat.kunal.buymychat.eth",
     listing: "x402.kunal.buymychat.eth",
@@ -22,7 +22,7 @@ test("every free route returns titles only: no node body or quote ever comes bac
       { id: "d1", type: "decision", title: "Settle in HBAR", body: "PAID BODY of the decision", data: {}, createdAt: at },
     ],
     edges: [{ src: "d1", dst: "f-x402", type: "DECIDED_FOR" }],
-    provenance: [{ nodeId: "d1", sessionHash: "843d6add9a1164e1", messageId: "m1", quote: "PAID QUOTE" }],
+    provenance: [{ nodeId: "d1", chatHash: "843d6add9a1164e1", messageId: "m1", quote: "PAID QUOTE" }],
   });
   await recordSale(sql, { listing: "x402.kunal.buymychat.eth", kind: "ask", amount: "22232104", asset: "0.0.0", payerAccount: "0.0.5005", payTo: "0.0.6006", txId: "0.0.1@1.1" });
 
@@ -32,9 +32,9 @@ test("every free route returns titles only: no node body or quote ever comes bac
     await handlePreview(sql, "X402.kunal.buymychat.eth"),
     await handleProject(sql, "buymychat.kunal.buymychat.eth"),
     await handleListings(sql, { q: "HBAR" }),
-    await handleListings(sql, { owner: "kunal.buymychat.eth" }),
+    await handleListings(sql, { seller: "kunal.buymychat.eth" }),
     await handleSales(sql),
-    await handleSales(sql, { owner: "kunal.buymychat.eth" }),
+    await handleSales(sql, { seller: "kunal.buymychat.eth" }),
   ];
   for (const result of results) {
     assert.equal(result.status, 200);
@@ -47,15 +47,15 @@ test("every free route returns titles only: no node body or quote ever comes bac
   for (const q of ["body", "PAID", "quote"]) assert.deepEqual((await handleListings(sql, { q })).body.listings, [], q);
 });
 
-test("a search matches titles only, best match first, and ?owner= narrows to one creator", async (t) => {
+test("a search matches titles only, best match first, and ?seller= narrows to one seller", async (t) => {
   const sql = await testSql();
   t.after(() => sql.close());
-  const feature = (owner: string, label: string, title: string, body: string) =>
-    replaceFeature(sql, {
-      owner,
+  const feature = (seller: string, label: string, title: string, body: string) =>
+    replaceListing(sql, {
+      seller,
       featureId: `f-${label}`,
       project: "buymychat.kunal.buymychat.eth",
-      listing: `${label}.${owner}`,
+      listing: `${label}.${seller}`,
       synthetic: false,
       contentHash: "0xabc",
       nodes: [
@@ -75,8 +75,12 @@ test("a search matches titles only, best match first, and ?owner= narrows to one
 
   assert.deepEqual(await names({ q: "hedera payouts" }), ["ens.tyra.buymychat.eth", "x402.kunal.buymychat.eth"]);
   assert.deepEqual(await names({ q: "tinybars" }), [], "a word only in a body never matches");
-  assert.deepEqual(await names({ q: "Hedera", owner: "Kunal.buymychat.eth" }), ["x402.kunal.buymychat.eth"]);
-  assert.deepEqual(await names({ owner: "tyra.buymychat.eth" }), ["ens.tyra.buymychat.eth"]);
+  assert.deepEqual(await names({ q: "Hedera", seller: "Kunal.buymychat.eth" }), ["x402.kunal.buymychat.eth"]);
+  assert.deepEqual(await names({ seller: "tyra.buymychat.eth" }), ["ens.tyra.buymychat.eth"]);
+  // ?owner= is another name for ?seller=, because the seeded names' ENS url records still link to it.
+  assert.equal(sellerParam(new URLSearchParams("owner=tyra.buymychat.eth")), "tyra.buymychat.eth");
+  assert.equal(sellerParam(new URLSearchParams("seller=a.eth&owner=b.eth")), "a.eth");
+  assert.equal(sellerParam(new URLSearchParams("q=x")), undefined);
   assert.deepEqual((await names({ q: "  " })).length, 2, "a blank search lists everything");
   assert.equal((await handleListings(sql, { q: "x".repeat(201) })).status, 400);
 });

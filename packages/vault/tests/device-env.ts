@@ -11,7 +11,7 @@ import { deviceDir, saveDevice } from "@buymychat/wallet/device";
  * restoring everything when the test ends.
  */
 export function withTestDevice(t: test.TestContext, key: Hex, env: Record<string, string | undefined>): void {
-  const names = ["XDG_CONFIG_HOME", "OPENAI_API_KEY", "BUYMYCHAT_API_URL", "CREATOR_ENS_NAME", ...Object.keys(env)];
+  const names = ["XDG_CONFIG_HOME", "OPENAI_API_KEY", "BUYMYCHAT_API_URL", "SELLER_ENS_NAME", "CREATOR_ENS_NAME", ...Object.keys(env)];
   const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]));
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "vault-device-"));
   t.after(() => {
@@ -22,6 +22,7 @@ export function withTestDevice(t: test.TestContext, key: Hex, env: Record<string
     fs.rmSync(home, { recursive: true, force: true });
   });
   delete process.env.OPENAI_API_KEY;
+  delete process.env.SELLER_ENS_NAME;
   delete process.env.CREATOR_ENS_NAME;
   process.env.XDG_CONFIG_HOME = home;
   for (const [name, value] of Object.entries(env)) {

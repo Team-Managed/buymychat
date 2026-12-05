@@ -27,7 +27,7 @@ test("the publish body holds approved nodes, edges between them and their quotes
   const node = (id: string, type: NodeType, status: NodeStatus, body = `${id} body`) =>
     upsertNode(db, { id, type, title: `${id} title`, body, status, synthetic: false, data: { k: id }, createdAt: "2026-12-05T10:00:00Z" });
   node("feat", "feature", "approved");
-  node("sess", "session", "approved");
+  node("sess", "chat", "approved");
   node("dec", "decision", "approved");
   node("prop", "decision", "proposed", "PROPOSED BODY");
   node("rej", "dead_end", "rejected", "REJECTED BODY");
@@ -35,8 +35,8 @@ test("the publish body holds approved nodes, edges between them and their quotes
   upsertEdge(db, { src: "dec", dst: "feat", type: "DECIDED_FOR" });
   upsertEdge(db, { src: "prop", dst: "feat", type: "DECIDED_FOR" });
   upsertEdge(db, { src: "rej", dst: "sess", type: "FAILED_IN" });
-  upsertProvenance(db, { nodeId: "dec", sessionHash: "843d6add9a1164e1", messageId: "m1", quote: "q".repeat(500) });
-  upsertProvenance(db, { nodeId: "prop", sessionHash: "843d6add9a1164e1", messageId: "m2", quote: "PROPOSED QUOTE" });
+  upsertProvenance(db, { nodeId: "dec", chatHash: "843d6add9a1164e1", messageId: "m1", quote: "q".repeat(500) });
+  upsertProvenance(db, { nodeId: "prop", chatHash: "843d6add9a1164e1", messageId: "m2", quote: "PROPOSED QUOTE" });
 
   const body = buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" });
 
@@ -44,6 +44,8 @@ test("the publish body holds approved nodes, edges between them and their quotes
   assert.deepEqual(body.edges.map((e) => `${e.src}>${e.dst}`).sort(), ["dec>feat", "sess>feat"]);
   assert.deepEqual(body.provenance.map((p) => p.nodeId), ["dec"]);
   assert.ok(body.provenance[0]!.quote!.length <= 240);
+  // The wire keeps sessionHash until BMC-79 changes the signed Publish message.
+  assert.deepEqual(Object.keys(body.provenance[0]!).sort(), ["messageId", "nodeId", "quote", "sessionHash"]);
   const json = JSON.stringify(body);
   for (const leaked of ["PROPOSED", "REJECTED", "status", "approved"]) {
     assert.equal(json.includes(leaked), false, leaked);
@@ -69,14 +71,14 @@ test("a quote cut at 240 characters never ends in half an emoji", (t) => {
   });
   upsertNode(db, { id: "feat", type: "feature", title: "f", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
   // The emoji starts at UTF-16 index 239, so a plain slice(0, 240) keeps only its first half.
-  upsertProvenance(db, { nodeId: "feat", sessionHash: "843d6add9a1164e1", messageId: "m1", quote: "a".repeat(239) + "\u{1F600} tail" });
+  upsertProvenance(db, { nodeId: "feat", chatHash: "843d6add9a1164e1", messageId: "m1", quote: "a".repeat(239) + "\u{1F600} tail" });
   const body = buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" });
   const quote = body.provenance[0]!.quote!;
   assert.equal(quote.isWellFormed(), true);
   assert.ok(quote.length <= 240);
 });
 
-test("project names are ENS names under the creator, whatever the package is called", () => {
+test("project names are ENS names under the seller, whatever the package is called", () => {
   assert.equal(defaultProjectName("buymychat", "kunal.buymychat.eth"), "buymychat.kunal.buymychat.eth");
   assert.equal(defaultProjectName("@Acme/Web App", "alice.eth"), "acme-web-app.alice.eth");
 });
@@ -92,8 +94,8 @@ test("vault publish signs the approved feature with the device key and posts it 
   db.close();
 
   const KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"; // Hardhat account 0, test only
-  // The name comes from CREATOR_ENS_NAME when set, lowercased.
-  withTestDevice(t, KEY, { BUYMYCHAT_API_URL: "https://api.test/", CREATOR_ENS_NAME: "Kunal.buymychat.eth" });
+  // The name comes from SELLER_ENS_NAME when set, lowercased.
+  withTestDevice(t, KEY, { BUYMYCHAT_API_URL: "https://api.test/", SELLER_ENS_NAME: "Kunal.buymychat.eth" });
 
   let sent: { url: string; body: SignedPublish } | undefined;
   const fetchFn = (async (url: string, init: RequestInit) => {

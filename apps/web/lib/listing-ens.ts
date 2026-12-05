@@ -1,0 +1,15 @@
+import type { PublicClient } from "viem";
+
+/** A listing's eth.buymychat.ask_price, or its old eth.buymychat.price while BMC-60 switches the live records. */
+export async function readAskPrice(client: Pick<PublicClient, "getEnsText">, name: string): Promise<string | null> {
+  const [askPrice, price] = await Promise.all([
+    client.getEnsText({ name, key: "eth.buymychat.ask_price" }),
+    client.getEnsText({ name, key: "eth.buymychat.price" }),
+  ]);
+  return askPriceFrom({ "eth.buymychat.ask_price": askPrice, "eth.buymychat.price": price });
+}
+
+/** The same rule over records a page already read, so it doesn't read ENS twice (BMC-39). */
+export function askPriceFrom(texts: Record<string, string | null | undefined>): string | null {
+  return texts["eth.buymychat.ask_price"]?.trim() || texts["eth.buymychat.price"]?.trim() || null;
+}

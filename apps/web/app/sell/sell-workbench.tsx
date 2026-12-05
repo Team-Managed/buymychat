@@ -5,19 +5,19 @@ import { isAddressEqual } from "viem";
 import { normalize } from "viem/ens";
 import {
   createBrowserModelCaller,
-  extractSession,
-  hashSessionId,
-  parseTranscriptWithMeta,
+  chatHash,
+  extractChat,
+  parseChatTextWithMeta,
   redactCore,
-  redactSession,
+  redactChat,
   scanForLeaks,
   signPublish,
   type EdgeType,
   type NodeStatus,
   type NodeType,
-  type ParsedSession,
-  type RedactedSession,
-  type SessionExtractionResult,
+  type ChatExtractionResult,
+  type ParsedChat,
+  type RedactedChat,
   type Turn,
 } from "@buymychat/vault/core";
 import {
@@ -48,13 +48,13 @@ type PublishSettings = {
   packPrice: string;
   tags: string;
 };
-type DraftRecord = Omit<SessionExtractionResult, "sessionNode" | "nodes"> & {
+type DraftRecord = Omit<ChatExtractionResult, "chatNode" | "nodes"> & {
   id: string;
   createdAt: string;
   synthetic: boolean;
   sourceName: string;
   featureNode: ReviewNode;
-  sessionNode: ReviewNode;
+  chatNode: ReviewNode;
   nodes: ReviewNode[];
   publishSettings?: PublishSettings;
 };
@@ -67,7 +67,8 @@ type PublishBody = {
   synthetic: boolean;
   nodes: Array<Omit<ReviewNode, "status" | "synthetic">>;
   edges: Array<{ src: string; dst: string; type: EdgeType }>;
-  provenance: SessionExtractionResult["provenance"];
+  // Wire names until BMC-79 changes the signed Publish message: sessionHash is the chat id.
+  provenance: Array<{ nodeId: string; sessionHash: string; messageId: string; quote: string | null }>;
 };
 type PublishedListing = { listing: string; title: string; featureId: string; contentHash: string; ensTransactions: string[]; recordsReady: boolean };
 
@@ -157,7 +158,7 @@ function slugifyEnsLabel(value: string): string {
 
 function reviewNode(node: Partial<ReviewNode>, status: NodeStatus = "proposed"): ReviewNode {
   const knownStatus: NodeStatus = node.status === "approved" || node.status === "rejected" ? node.status : status;
-  const knownTypes: NodeType[] = ["feature", "session", "decision", "dead_end", "fix", "problem", "file", "library", "commit", "pack"];
+  const knownTypes: NodeType[] = ["feature", "chat", "decision", "dead_end", "fix", "problem", "file", "library", "commit"];
   return {
     id: typeof node.id === "string" ? node.id : crypto.randomUUID(),
     type: node.type && knownTypes.includes(node.type) ? node.type : "decision",
@@ -171,9 +172,10 @@ function reviewNode(node: Partial<ReviewNode>, status: NodeStatus = "proposed"):
 }
 
 function upgradeDraft(record: Record<string, unknown>): DraftRecord {
+  // Drafts saved before BMC-49 call the chat node sessionNode, of type session, and its quotes' id sessionHash.
   const raw = record as unknown as Partial<DraftRecord> & { sessionNode?: Partial<ReviewNode>; nodes?: Array<Partial<ReviewNode>> };
   const id = typeof raw.id === "string" ? raw.id : crypto.randomUUID();
-  const sessionNode = reviewNode(raw.sessionNode ?? { id: `session:${id}`, type: "session", title: raw.sourceName ?? "Session", body: "" });
+  const chatNode = reviewNode({ ...(raw.chatNode ?? raw.sessionNode ?? { id: `chat:${id}`, title: raw.sourceName ?? "Chat", body: "" }), type: "chat" });
   const nodes = Array.isArray(raw.nodes) ? raw.nodes.map((node) => reviewNode(node)) : [];
   const featureNode = raw.featureNode
     ? reviewNode(raw.featureNode)
@@ -182,14 +184,16 @@ function upgradeDraft(record: Record<string, unknown>): DraftRecord {
     ...(raw as DraftRecord),
     id,
     featureNode,
-    sessionNode,
+    chatNode,
     nodes,
     edges: Array.isArray(raw.edges) ? raw.edges : [],
-    provenance: Array.isArray(raw.provenance) ? raw.provenance : [],
+    provenance: Array.isArray(raw.provenance)
+      ? raw.provenance.map((row) => ({ ...row, chatHash: row.chatHash ?? (row as { sessionHash?: string }).sessionHash ?? "" }))
+      : [],
     usage: raw.usage ?? { inputTokens: 0, outputTokens: 0, chunks: 0 },
     createdAt: typeof raw.createdAt === "string" ? raw.createdAt : new Date().toISOString(),
     synthetic: raw.synthetic === true,
-    sourceName: typeof raw.sourceName === "string" ? raw.sourceName : "Session",
+    sourceName: typeof raw.sourceName === "string" ? raw.sourceName : "Chat",
   };
 }
 
@@ -198,7 +202,7 @@ function validPrice(value: string): boolean {
 }
 
 function approvedPublishBody(draft: DraftRecord, ownerName: string, project: string, listing: string): PublishBody {
-  const nodes = [draft.featureNode, draft.sessionNode, ...draft.nodes]
+  const nodes = [draft.featureNode, draft.chatNode, ...draft.nodes]
     .filter((node) => node.status === "approved")
     .map(({ status: _status, synthetic: _synthetic, ...node }) => node);
   const publishedIds = new Set(nodes.map((node) => node.id));
@@ -210,7 +214,9 @@ function approvedPublishBody(draft: DraftRecord, ownerName: string, project: str
     synthetic: draft.synthetic,
     nodes,
     edges: draft.edges.filter((edge) => publishedIds.has(edge.src) && publishedIds.has(edge.dst)),
-    provenance: draft.provenance.filter((row) => publishedIds.has(row.nodeId)),
+    provenance: draft.provenance
+      .filter((row) => publishedIds.has(row.nodeId))
+      .map(({ chatHash: hash, ...row }) => ({ ...row, sessionHash: hash })),
   };
 }
 
@@ -232,8 +238,8 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
   const [listingTags, setListingTags] = useState("");
   const [publishedListing, setPublishedListing] = useState<PublishedListing | null>(null);
   const [pendingEnsInput, setPendingEnsInput] = useState<ListingRecordInput | null>(null);
-  const [parsed, setParsed] = useState<ParsedSession | null>(null);
-  const [redacted, setRedacted] = useState<RedactedSession | null>(null);
+  const [parsed, setParsed] = useState<ParsedChat | null>(null);
+  const [redacted, setRedacted] = useState<RedactedChat | null>(null);
   const [redactionCount, setRedactionCount] = useState(0);
   const [leakCount, setLeakCount] = useState<number | null>(null);
   const [drafts, setDrafts] = useState<DraftRecord[]>([]);
@@ -330,7 +336,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
     const next: DraftRecord = {
       ...activeDraft,
       featureNode: activeDraft.featureNode.id === nodeId ? { ...activeDraft.featureNode, ...patch } : activeDraft.featureNode,
-      sessionNode: activeDraft.sessionNode.id === nodeId ? { ...activeDraft.sessionNode, ...patch } : activeDraft.sessionNode,
+      chatNode: activeDraft.chatNode.id === nodeId ? { ...activeDraft.chatNode, ...patch } : activeDraft.chatNode,
       nodes: activeDraft.nodes.map((node) => node.id === nodeId ? { ...node, ...patch } : node),
     };
     persistDraft(next);
@@ -390,19 +396,16 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
     }
     try {
       const markedSynthetic = sourceName.toLowerCase().includes("synthetic") || hasSyntheticMarker(raw);
-      const sessionId = sourceName.replace(/\.jsonl$/i, "").slice(0, 120) || crypto.randomUUID();
-      const result = parseTranscriptWithMeta(raw, {
-        source,
-        sessionId,
-        synthetic: markedSynthetic,
-      });
+      // The chat id comes from inside the file (Claude Code writes sessionId on every line), never from its name.
+      // The parser refuses a file without one, and an Antigravity file, whose id only the CLI's discovery knows.
+      const result = parseChatTextWithMeta(raw, { source, synthetic: markedSynthetic });
       if (result.turns.length === 0) {
         throw new Error("No chat turns were recognized. Check the selected source format.");
       }
-      const next: ParsedSession = {
+      const next: ParsedChat = {
         meta: {
-          sessionId,
-          sessionHash: hashSessionId(sessionId),
+          sessionId: result.sessionId,
+          chatHash: chatHash(source, result.sessionId),
           source,
           transcriptPath: sourceName,
           synthetic: markedSynthetic,
@@ -430,9 +433,9 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
     }
     try {
       const result = redactCore(parsed.turns, { manualRedactions });
-      const next: RedactedSession = {
+      const next: RedactedChat = {
         meta: {
-          sessionHash: parsed.meta.sessionHash,
+          chatHash: parsed.meta.chatHash,
           source: parsed.meta.source,
           synthetic: parsed.meta.synthetic,
         },
@@ -491,13 +494,13 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
     try {
       const activeDevice = await ensureDevice();
       const callModel = await modelCaller(activeDevice);
-      const reviewed = await redactSession(parsed, {
+      const reviewed = await redactChat(parsed, {
         manualRedactions,
         keepTerms: termsToKeep,
         modelCall: callModel,
       });
       const leaks = scanForLeaks(reviewed.turns);
-      const next: RedactedSession = { meta: reviewed.meta, turns: reviewed.turns };
+      const next: RedactedChat = { meta: reviewed.meta, turns: reviewed.turns };
       setRedacted(next);
       setRedactionCount(reviewed.spans.length);
       setLeakCount(leaks.length);
@@ -534,7 +537,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
     try {
       const activeDevice = await ensureDevice();
       const callModel = await modelCaller(activeDevice);
-      const result = await extractSession(redacted, { modelCall: callModel });
+      const result = await extractChat(redacted, { modelCall: callModel });
       const createdAt = new Date().toISOString();
       const featureNode = reviewNode({
         id: crypto.randomUUID(),
@@ -546,7 +549,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
         data: {},
         createdAt,
       });
-      const sessionNode = reviewNode(result.sessionNode);
+      const chatNode = reviewNode(result.chatNode);
       const project = projectName.trim() || owner.trim() || activeDevice.name || "";
       const settings: PublishSettings = {
         label: listingLabel || slugifyEnsLabel(featureTitle),
@@ -559,9 +562,9 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
         ...result,
         id: featureNode.id,
         featureNode,
-        sessionNode,
+        chatNode,
         nodes: result.nodes.map((node) => reviewNode(node)),
-        edges: [...result.edges, { src: featureNode.id, dst: sessionNode.id, type: "BUILT_IN" }],
+        edges: [...result.edges, { src: featureNode.id, dst: chatNode.id, type: "BUILT_IN" }],
         createdAt,
         synthetic: redacted.meta.synthetic,
         sourceName,
@@ -689,7 +692,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
     const url = URL.createObjectURL(new Blob([text], { type: "application/x-ndjson" }));
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = redacted.meta.sessionHash + "-redacted.jsonl";
+    anchor.download = redacted.meta.chatHash + "-redacted.jsonl";
     anchor.click();
     URL.revokeObjectURL(url);
   }
@@ -785,7 +788,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
                   <button type="button" className={activeDraft?.id === draft.id ? styles.savedActive : styles.savedDraft} key={draft.id} onClick={() => openDraft(draft)}>
                     <span className={styles.savedTop}><b>{draft.sourceName}</b>{draft.synthetic ? <span className={styles.synthetic}>SYNTHETIC</span> : null}</span>
                     <small>{new Date(draft.createdAt).toLocaleDateString()} · {draft.nodes.length} nodes</small>
-                    <code>{String(draft.sessionNode.data?.sessionHash ?? "")}</code>
+                    <code>{String(draft.chatNode.data?.chatHash ?? draft.chatNode.data?.sessionHash ?? "")}</code>
                   </button>
                 ))}
               </div>
@@ -878,7 +881,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
             {parsed ? (
               <div className={styles.resultStrip}>
                 <span className={styles.statusDot} />
-                <span><b>{parsed.turns.length} turns parsed</b><small>chat {parsed.meta.sessionHash} · {parsed.meta.source}</small></span>
+                <span><b>{parsed.turns.length} turns parsed</b><small>chat {parsed.meta.chatHash} · {parsed.meta.source}</small></span>
                 {parsed.meta.synthetic ? <span className={styles.synthetic}>SYNTHETIC</span> : null}
               </div>
             ) : null}
@@ -946,7 +949,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
                   {activeDraft.synthetic ? <span className={styles.synthetic}>SYNTHETIC</span> : null}
                 </div>
                 <div className={styles.reviewList}>
-                  {[activeDraft.featureNode, activeDraft.sessionNode, ...activeDraft.nodes].map((node) => {
+                  {[activeDraft.featureNode, activeDraft.chatNode, ...activeDraft.nodes].map((node) => {
                     const quotes = activeDraft.provenance.filter((row) => row.nodeId === node.id && row.quote);
                     const isFeature = node.id === activeDraft.featureNode.id;
                     return (
@@ -994,7 +997,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
                 </details>
                 <details className={styles.jsonDetails}>
                   <summary>Inspect extraction objects</summary>
-                  <pre>{JSON.stringify({ featureNode: activeDraft.featureNode, sessionNode: activeDraft.sessionNode, nodes: activeDraft.nodes, edges: activeDraft.edges, provenance: activeDraft.provenance, usage: activeDraft.usage }, null, 2)}</pre>
+                  <pre>{JSON.stringify({ featureNode: activeDraft.featureNode, chatNode: activeDraft.chatNode, nodes: activeDraft.nodes, edges: activeDraft.edges, provenance: activeDraft.provenance, usage: activeDraft.usage }, null, 2)}</pre>
                 </details>
               </div>
             ) : null}

@@ -1,13 +1,13 @@
 import type { callModel } from "./openai.ts";
 import type { JsonSchemaRequest, OpenAiClientOptions } from "./openai.ts";
-import { hashSessionId } from "./parse-core.ts";
+import { chatHash } from "./parse-core.ts";
 import type {
   ManualRedactionRule,
-  ParsedSession,
+  ParsedChat,
   RedactionKind,
   RedactionResult,
   RedactionSpan,
-  SessionMetadata,
+  ChatMetadata,
   Turn,
 } from "./types.ts";
 
@@ -17,7 +17,7 @@ export type RedactOptions = {
 };
 
 export type ContextualPiiOptions = OpenAiClientOptions & {
-  /** The creator's own project name. It is public, so the model is told so and it is never redacted. */
+  /** The seller's own project name. It is public, so the model is told so and it is never redacted. */
   projectName?: string;
   /** Public names (team members, handles, products) the model must never redact. Rules still apply. */
   keepTerms?: string[];
@@ -121,7 +121,7 @@ const DASHED_HOME_PATH_RE =
   /(?:\b[A-Za-z]-|(?<![A-Za-z0-9-]))-(?:Users|home)-[A-Za-z0-9._-]+(?:[\\/][^\s"'`<>|()[\]{}]*)?/g;
 const API_TOKEN_RE =
   /\b(?:sk-ant-[A-Za-z0-9_-]{8,}|sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|lin_api_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|AQ\.[A-Za-z0-9._-]{29,}[A-Za-z0-9_-]|xox[abposr]-[A-Za-z0-9-]{10,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b/g;
-// Links that open private pages to whoever has them: Claude artifacts, shares and sessions, and Google Docs.
+// Links that open private pages to whoever has them: Claude artifacts, shares and chats, and Google Docs.
 const SHARE_LINK_RE =
   /https?:\/\/(?:claude\.ai\/(?:artifact|share|chat|code\/artifact|code\/session)[/_][A-Za-z0-9_-]+|docs\.google\.com\/(?:document|spreadsheets|presentation)\/d\/[A-Za-z0-9_-]+)/g;
 const CREDENTIAL_URL_RE = /([a-z][a-z0-9+.-]*:\/\/)(?!\[REDACTED:)([^:\s"'`<>@/]+:[^@\s"'`<>]+)(@)/gi;
@@ -952,7 +952,7 @@ export function buildReviewRequest(input: ReviewInput): JsonSchemaRequest {
   }
   const system = [
     REVIEW_PROMPT,
-    input.projectName ? `This session is from the project "${input.projectName}".` : "",
+    input.projectName ? `This chat is from the project "${input.projectName}".` : "",
     input.publicNames.length > 0 ? `These names are public, so never list them: ${input.publicNames.join(", ")}.` : "",
   ]
     .filter(Boolean)
@@ -1156,45 +1156,45 @@ export async function redactWithPiiCore(
   };
 }
 
-/** Session metadata safe to write out: no raw session ids, project ids or file paths. */
-export type RedactedSessionMeta = Pick<
-  SessionMetadata,
-  "sessionHash" | "source" | "synthetic" | "title" | "summary" | "createTime" | "updateTime"
-> & { parentSessionHash?: string; rootSessionHash?: string };
+/** Chat metadata safe to write out: no raw session ids, project ids or file paths. */
+export type RedactedChatMeta = Pick<
+  ChatMetadata,
+  "chatHash" | "source" | "synthetic" | "title" | "summary" | "createTime" | "updateTime"
+> & { parentChatHash?: string; rootChatHash?: string };
 
 /**
- * Redacts a parsed session for output. The agent writes the title and summary from the chat itself,
+ * Redacts a parsed chat for output. The agent writes the title and summary from the chat itself,
  * so they go through the same redaction as the turns; raw conversation ids are replaced by their hashes.
  */
-export async function redactSessionCore(
-  session: ParsedSession,
+export async function redactChatCore(
+  chat: ParsedChat,
   options: RedactOptions & ContextualPiiOptions = {},
-): Promise<ReviewedRedactionResult & { meta: RedactedSessionMeta }> {
-  const { meta } = session;
-  const metaId = (field: string) => `${meta.sessionHash}:meta:${field}`;
+): Promise<ReviewedRedactionResult & { meta: RedactedChatMeta }> {
+  const { meta } = chat;
+  const metaId = (field: string) => `${meta.chatHash}:meta:${field}`;
   const metaTurns: Turn[] = (["title", "summary"] as const).flatMap((field) => {
     const text = meta[field];
     return text
-      ? [{ id: metaId(field), parentId: null, sessionHash: meta.sessionHash, role: "assistant" as const, text, timestamp: "" }]
+      ? [{ id: metaId(field), parentId: null, chatHash: meta.chatHash, role: "assistant" as const, text, timestamp: "" }]
       : [];
   });
 
-  const result = await redactWithPiiCore([...session.turns, ...metaTurns], options);
+  const result = await redactWithPiiCore([...chat.turns, ...metaTurns], options);
   const isMetaId = (id: string) => id.startsWith(metaId(""));
   const title = result.turns.find((t) => t.id === metaId("title"))?.text;
   const summary = result.turns.find((t) => t.id === metaId("summary"))?.text;
 
   return {
     meta: {
-      sessionHash: meta.sessionHash,
+      chatHash: meta.chatHash,
       source: meta.source,
       synthetic: meta.synthetic,
       ...(title ? { title } : {}),
       ...(summary ? { summary } : {}),
       ...(meta.createTime ? { createTime: meta.createTime } : {}),
       ...(meta.updateTime ? { updateTime: meta.updateTime } : {}),
-      ...(meta.parentConversationId ? { parentSessionHash: hashSessionId(meta.parentConversationId) } : {}),
-      ...(meta.rootConversationId ? { rootSessionHash: hashSessionId(meta.rootConversationId) } : {}),
+      ...(meta.parentConversationId ? { parentChatHash: chatHash(meta.source, meta.parentConversationId) } : {}),
+      ...(meta.rootConversationId ? { rootChatHash: chatHash(meta.source, meta.rootConversationId) } : {}),
     },
     turns: result.turns.filter((t) => !isMetaId(t.id)),
     spans: result.spans.filter((s) => !isMetaId(s.turnId)),

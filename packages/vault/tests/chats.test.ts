@@ -7,19 +7,19 @@ import {
   capToolOutput,
   dropThirdPartyOutput,
   DROPPED_THIRD_PARTY,
-  approveTrajectory,
-  checkTrajectoryApproval,
-  exportTrajectory,
-  TrajectoryRefused,
-  writeTrajectoryExport,
-} from "../src/trajectory.ts";
-import { exportTrajectoryCore, sha256Text } from "../src/trajectory-core.ts";
+  approveChats,
+  checkChatsApproval,
+  exportChats,
+  ChatsRefused,
+  writeChatsExport,
+} from "../src/chats.ts";
+import { exportChatsCore, sha256Text } from "../src/chats-core.ts";
 import { runCli } from "../src/cli.ts";
 import { claudeCodeProjectDir } from "../src/discover.ts";
-import type { ParsedSession, Turn } from "../src/types.ts";
+import type { ParsedChat, Turn } from "../src/types.ts";
 
 function turn(id: string, fields: Partial<Turn>): Turn {
-  return { id, parentId: null, sessionHash: "h", role: "assistant", text: "", timestamp: "", ...fields };
+  return { id, parentId: null, chatHash: "h", role: "assistant", text: "", timestamp: "", ...fields };
 }
 
 test("dropThirdPartyOutput keeps only local tool output: web, connector, subagent, session-list and unknown output go", () => {
@@ -88,8 +88,8 @@ function stubModel(fail = false): typeof fetch {
         );
 }
 
-function session(): ParsedSession {
-  const base = { sessionHash: "abcd1234abcd1234", timestamp: "2026-12-05T10:00:00Z" };
+function chat(): ParsedChat {
+  const base = { chatHash: "abcd1234abcd1234", timestamp: "2026-12-05T10:00:00Z" };
   const turns: Turn[] = [
     { ...base, id: "u1", parentId: null, role: "user", text: "Fix the failing test in /Users/demo/repo-other/x.ts" },
     { ...base, id: "a1", parentId: "u1", role: "assistant", text: "Running the tests.", usage: { input: 100, output: 10 } },
@@ -102,13 +102,13 @@ function session(): ParsedSession {
     { ...base, id: "s2", parentId: "s1", role: "assistant", text: "It has three packages.", isSidechain: true },
   ];
   return {
-    meta: { sessionId: "raw-id", sessionHash: base.sessionHash, title: "Fix tests", transcriptPath: "/x.jsonl", source: "claude-code", synthetic: false },
+    meta: { sessionId: "raw-id", chatHash: base.chatHash, title: "Fix tests", transcriptPath: "/x.jsonl", source: "claude-code", synthetic: false },
     turns,
   };
 }
 
-test("exportTrajectory builds one record per chain, in OpenAI chat format, with third-party output dropped and long output capped", async () => {
-  const { records, jsonl } = await exportTrajectory(session(), { apiKey: "test-key", fetchFn: stubModel() });
+test("exportChats builds one record per chain, in OpenAI chat format, with third-party output dropped and long output capped", async () => {
+  const { records, jsonl } = await exportChats(chat(), { apiKey: "test-key", fetchFn: stubModel() });
 
   assert.equal(records.length, 2);
   const [main, side] = records;
@@ -128,15 +128,15 @@ test("exportTrajectory builds one record per chain, in OpenAI chat format, with 
     { ...main!.stats, chars: 0 },
     { turns: 7, toolCalls: 2, droppedThirdParty: 1, truncated: 1, chars: 0, inputTokens: 100, outputTokens: 10 },
   );
-  assert.equal(main!.licence, "buymychat-dataset-v1");
+  assert.equal(main!.licence, "buymychat-chats-v1");
   assert.equal(main!.title, "Fix tests");
   assert.equal(jsonl.trim().split("\n").length, 2);
   assert.equal(jsonl.includes("Somebody else's web page"), false);
   assert.equal(jsonl.includes("raw-id"), false);
 });
 
-test("browser trajectory core exports in memory with an injected model reviewer", async () => {
-  const exported = await exportTrajectoryCore(session(), {
+test("browser chats core exports in memory with an injected model reviewer", async () => {
+  const exported = await exportChatsCore(chat(), {
     modelCall: async () => ({
       finishReason: "stop",
       content: JSON.stringify({ findings: [], tokens: [] }),
@@ -151,44 +151,44 @@ test("browser trajectory core exports in memory with an injected model reviewer"
   assert.equal(sha256Text("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 });
 
-test("exportTrajectory refuses instead of falling back when the model can't review every turn", async () => {
+test("exportChats refuses instead of falling back when the model can't review every turn", async () => {
   await assert.rejects(
-    () => exportTrajectory(session(), { apiKey: "test-key", fetchFn: stubModel(true), maxRetries: 0 }),
-    (error: unknown) => error instanceof TrajectoryRefused && /not reviewed by the model/.test(error.message),
+    () => exportChats(chat(), { apiKey: "test-key", fetchFn: stubModel(true), maxRetries: 0 }),
+    (error: unknown) => error instanceof ChatsRefused && /not reviewed by the model/.test(error.message),
   );
-  await assert.rejects(() => exportTrajectory(session(), { apiKey: "" }), TrajectoryRefused);
+  await assert.rejects(() => exportChats(chat(), { apiKey: "" }), ChatsRefused);
 });
 
-test("the creator's sign-off is bound to the exact file: editing it voids the approval", async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-trajectory-"));
+test("the seller's sign-off is bound to the exact file: editing it voids the approval", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-chats-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const approvalsPath = path.join(dir, "approvals.json");
   const options = { dir, approvalsPath };
 
-  const exported = await exportTrajectory(session(), { apiKey: "test-key", fetchFn: stubModel() });
-  const written = writeTrajectoryExport(exported, dir);
-  assert.equal(written.sessionHash, "abcd1234abcd1234");
+  const exported = await exportChats(chat(), { apiKey: "test-key", fetchFn: stubModel() });
+  const written = writeChatsExport(exported, dir);
+  assert.equal(written.chatHash, "abcd1234abcd1234");
   const review = fs.readFileSync(written.markdownPath, "utf8");
   assert.match(review, /# Training data review: Fix tests/);
   assert.match(review, /\[DROPPED:third_party\]/);
   assert.match(review, /vault trajectory approve abcd1234abcd1234/);
 
-  assert.deepEqual(checkTrajectoryApproval("abcd1234abcd1234", options), { approved: false, reason: "not approved" });
-  assert.throws(() => approveTrajectory("abcd1234abcd1234", [" "], options), /Name everyone/);
+  assert.deepEqual(checkChatsApproval("abcd1234abcd1234", options), { approved: false, reason: "not approved" });
+  assert.throws(() => approveChats("abcd1234abcd1234", [" "], options), /Name everyone/);
 
-  const approval = approveTrajectory("abcd1234abcd1234", ["Kunal", "Tyra"], options);
+  const approval = approveChats("abcd1234abcd1234", ["Kunal", "Tyra"], options);
   assert.equal(approval.sha256, written.sha256);
-  assert.equal(checkTrajectoryApproval("abcd1234abcd1234", options).approved, true);
+  assert.equal(checkChatsApproval("abcd1234abcd1234", options).approved, true);
 
   fs.appendFileSync(written.jsonlPath, "{\"sneaky\":\"edit\"}\n");
-  assert.deepEqual(checkTrajectoryApproval("abcd1234abcd1234", options), {
+  assert.deepEqual(checkChatsApproval("abcd1234abcd1234", options), {
     approved: false,
     reason: "the file changed after it was approved",
   });
 });
 
 test("vault trajectory export writes the JSONL and review copy, and approve signs it off with consent", async (t) => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "vault-trajectory-cli-"));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "vault-chats-cli-"));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const repoRoot = path.join(tmp, "repo");
   fs.mkdirSync(repoRoot, { recursive: true });
@@ -224,9 +224,9 @@ test("vault trajectory export writes the JSONL and review copy, and approve sign
   let hash: string;
   try {
     exportCode = await runCli(["trajectory", "export", "--repo", repoRoot], { fetchFn: stubModel() });
-    const exported = JSON.parse(logs.join("\n")) as { exported: Array<{ sessionHash: string; review: string; jsonl: string }>; refused: number };
+    const exported = JSON.parse(logs.join("\n")) as { exported: Array<{ chatHash: string; review: string; jsonl: string }>; refused: number };
     assert.equal(exported.refused, 0);
-    hash = exported.exported[0]!.sessionHash;
+    hash = exported.exported[0]!.chatHash;
     assert.ok(fs.existsSync(path.join(repoRoot, exported.exported[0]!.review)));
     assert.ok(fs.existsSync(path.join(repoRoot, exported.exported[0]!.jsonl)));
     logs.length = 0;
@@ -236,10 +236,10 @@ test("vault trajectory export writes the JSONL and review copy, and approve sign
   }
   assert.equal(exportCode, 0);
   assert.equal(approveCode, 0);
-  const approvals = JSON.parse(fs.readFileSync(path.join(repoRoot, "data", "trajectory-approvals.json"), "utf8"));
-  assert.deepEqual(approvals.find((a: { sessionHash: string }) => a.sessionHash === hash)?.consent, ["Kunal", "Tyra"]);
+  const approvals = JSON.parse(fs.readFileSync(path.join(repoRoot, "data", "chat-approvals.json"), "utf8"));
+  assert.deepEqual(approvals.find((a: { chatHash: string }) => a.chatHash === hash)?.consent, ["Kunal", "Tyra"]);
   assert.equal(
-    checkTrajectoryApproval(hash, { dir: path.join(repoRoot, "data", "trajectories"), approvalsPath: path.join(repoRoot, "data", "trajectory-approvals.json") }).approved,
+    checkChatsApproval(hash, { dir: path.join(repoRoot, "data", "chats"), approvalsPath: path.join(repoRoot, "data", "chat-approvals.json") }).approved,
     true,
   );
 });

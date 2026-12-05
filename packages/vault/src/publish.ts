@@ -17,6 +17,7 @@ export type PublishBody = {
   synthetic: boolean;
   nodes: Array<{ id: string; type: NodeType; title: string; body: string; data: Record<string, unknown>; createdAt: string }>;
   edges: Array<{ src: string; dst: string; type: EdgeType }>;
+  // Wire names stay until BMC-79 changes the signed Publish message: owner is the seller, sessionHash the chat id.
   provenance: Array<{ nodeId: string; sessionHash: string; messageId: string; quote: string | null }>;
 };
 
@@ -30,14 +31,14 @@ export function isNormalizedEnsName(name: string): boolean {
 }
 
 // A project is any repo, named by an ENS name so it is unique across the whole market. By default it sits
-// under its creator: <package-name>.<owner>. Other creators can publish into it only if the project's
+// under its seller: <package-name>.<seller>. Other sellers can publish into it only if the project's
 // ENS record eth.buymychat.members lists them (checked by the API), so teams of any size share one project.
 export function defaultProjectName(packageName: string, owner: string): string {
   const label = packageName.toLowerCase().replace(/^@/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "project";
   return `${label}.${owner}`;
 }
 
-/** A listing is a subname of its creator, so a creator can only publish under their own name. */
+/** A listing is a subname of its seller, so a seller can only publish under their own name. */
 export function isListingOf(listing: string, owner: string): boolean {
   return listing.length > owner.length + 1 && listing.endsWith(`.${owner}`);
 }
@@ -82,7 +83,7 @@ export function buildPublishBody(
     edges: graph.edges.map((edge) => ({ src: edge.src, dst: edge.dst, type: edge.type })),
     provenance: graph.provenance.map((row) => ({
       nodeId: row.nodeId,
-      sessionHash: row.sessionHash,
+      sessionHash: row.chatHash, // wire name until BMC-79
       messageId: row.messageId,
       // Quotes saved before the fix in db.ts may still end in half an emoji.
       quote: row.quote === null ? null : row.quote.slice(0, QUOTE_MAX_CHARS).toWellFormed(),

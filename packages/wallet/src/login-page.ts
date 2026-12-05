@@ -4,6 +4,8 @@
 
 export type LoginPageConfig = {
   name: string;
+  /** Claim the name first (BMC-59). */
+  claim: boolean;
   device: string;
   code: string;
   fundHbar: number;
@@ -40,11 +42,12 @@ export function loginPage(config: LoginPageConfig): string {
 <body>
 <main>
   <h1>Allow this device?</h1>
-  <p class="muted">A BuyMyChat CLI on this computer wants to publish and pay for <b id="name"></b>. Hedera testnet only.</p>
-  <p>Check that your terminal shows this code: <span class="code" id="code"></span></p>
+  <p class="muted">BuyMyChat on this computer (the CLI or an MCP) wants to publish and pay for <b id="name"></b>. Hedera testnet only.</p>
+  <p>Check that your terminal or agent shows this code: <span class="code" id="code"></span></p>
   <p class="muted">Device <span class="mono" id="device"></span></p>
   <ol>
     <li>Connect MetaMask on Hedera testnet.<br><button id="connect">Connect</button><span class="out" id="connect-out"></span></li>
+    <li id="claim-step">Claim <b id="claim-name"></b> for free. MetaMask asks you to sign; there's no fee. Its ETH address is set to the account you sign with and locked: nobody can change it, and every sale you make pays it.<br><button id="claim" disabled>Claim</button><span class="out" id="claim-out"></span></li>
     <li>Approve the device. MetaMask asks you to sign a message; there's no fee.<br><button id="approve" disabled>Approve</button><span class="out" id="approve-out"></span></li>
     <li>Fund its pocket with <input id="fund" type="number" step="0.1"> HBAR. The device pays for itself from this, and you can take it back at any time.<br>
       <button id="send" disabled>Fund the pocket</button><button class="link" id="skip" disabled>It's already funded</button><span class="out" id="fund-out"></span></li>
@@ -59,6 +62,8 @@ const eth = window.ethereum;
 let me = null;
 const $ = (id) => document.getElementById(id);
 $("name").textContent = config.name;
+$("claim-name").textContent = config.name;
+$("claim-step").hidden = !config.claim;
 $("code").textContent = config.code;
 $("device").textContent = config.device;
 $("fund").value = config.fundHbar;
@@ -108,6 +113,13 @@ step("connect", "connect-out", async () => {
   await eth.request({ method: "wallet_requestPermissions", params: [{ eth_accounts: {} }] }).catch(() => {});
   [me] = await eth.request({ method: "eth_requestAccounts" });
   return "Connected as <span class=mono>" + me + "</span>";
+}, [config.claim ? "claim" : "approve"]);
+step("claim", "claim-out", async () => {
+  const { typedData } = await post("claim", { owner: me });
+  const signature = await eth.request({ method: "eth_signTypedData_v4", params: [me, JSON.stringify(typedData)] });
+  $("claim-out").textContent = "Registering your name on Sepolia (about 30 to 45 seconds)…";
+  const r = await post("claim-signature", { signature });
+  return "Claimed " + r.name + ".";
 }, ["approve"]);
 step("approve", "approve-out", async () => {
   const typedData = { ...config.typedData, message: { ...config.typedData.message, owner: me } };
