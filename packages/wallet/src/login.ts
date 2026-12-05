@@ -131,8 +131,9 @@ export function login(options: LoginOptions): Promise<LoginResult> {
       signClaim(signature);
       const claimed = await claiming;
       log(`Claimed ${claimed.name} (Sepolia transaction ${claimed.txHash}).`);
-      // Approving the device checks the name's ETH address, so wait until ENS shows the new name.
-      for (let i = 0; i < 20 && !(await resolveName(name)); i++) await sleep(3000);
+      // Approving the device checks the name's ETH address, so wait until ENS shows the new name. A failed read is "not yet":
+      // the name is already registered, so the page must not report the claim as failed.
+      for (let i = 0; i < 20 && !(await resolveName(name).catch(() => null)); i++) await sleep(3000);
       return claimed;
     },
     approval: async ({ owner, signature }) => {
