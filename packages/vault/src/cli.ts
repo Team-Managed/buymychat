@@ -258,12 +258,15 @@ async function prepareRedactedSession(
   return { redacted, leakFindings: scanForLeaks(redacted.turns) };
 }
 
+// Escape codes from tool output would garble the terminal, or hide text from the reviewer, so they print as text.
+const visible = (text: string) => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, (c) => JSON.stringify(c).slice(1, -1));
+
 function renderReviewItem({ node, quotes, leaks }: ReviewItem, index: number, total: number): string {
-  const lines = [``, `[${index + 1}/${total}] ${node.type}  ${node.id}${node.synthetic ? "  (synthetic)" : ""}`, `Title: ${node.title}`];
-  if (node.body) lines.push("", node.body);
+  const lines = [``, `[${index + 1}/${total}] ${node.type}  ${node.id}${node.synthetic ? "  (synthetic)" : ""}`, `Title: ${visible(node.title)}`];
+  if (node.body) lines.push("", visible(node.body));
   // The quotes are published with the node, so the reviewer sees each one exactly as it will go out.
   for (const quote of quotes) {
-    lines.push("", `Quote from session ${quote.sessionHash}${quote.marks.length ? ` (redacted: ${quote.marks.join(", ")})` : ""}:`, `  > ${quote.quote ?? "(no quote)"}`);
+    lines.push("", `Quote from session ${quote.sessionHash}${quote.marks.length ? ` (redacted: ${quote.marks.join(", ")})` : ""}:`, `  > ${visible(quote.quote ?? "(no quote)")}`);
   }
   if (leaks.length > 0) {
     lines.push("", `The leak scanner still finds: ${leaks.join("; ")}. This node can only be rejected or skipped.`);
