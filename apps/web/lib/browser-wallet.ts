@@ -1,6 +1,5 @@
 import { getAddress, isAddressEqual, isHex, type Address, type Hex } from "viem";
 import { normalize } from "viem/ens";
-import type { TypedDataSigner } from "@buymychat/vault/core";
 import {
   clearBrowserDevice,
   DEVICE_DOMAIN,
@@ -206,26 +205,4 @@ export async function checkBrowserConnection(device: BrowserDevice | null): Prom
     if (error.status === 410) await clearBrowserDevice();
     return { state: "refused", reason: error.message };
   }
-}
-
-/** Uses the connected MetaMask owner for seller API signatures; no device registration route is involved. */
-export function metaMaskTypedDataSigner(owner: Address): TypedDataSigner {
-  return {
-    async signTypedData(parameters: unknown) {
-      if (await currentMetaMaskAccount().catch(() => null) !== owner) {
-        throw new Error("Reconnect the MetaMask account that controls this ENS name.");
-      }
-      const value = parameters as { domain: unknown; types: Record<string, unknown>; primaryType: string; message: unknown };
-      const types = {
-        EIP712Domain: [{ name: "name", type: "string" }, { name: "version", type: "string" }],
-        ...value.types,
-      };
-      const signature = await getEthereumProvider().request({
-        method: "eth_signTypedData_v4",
-        params: [owner, serializeTypedData({ domain: value.domain, types, primaryType: value.primaryType, message: value.message })],
-      });
-      if (!isHex(signature)) throw new Error("MetaMask did not return a valid request signature.");
-      return signature;
-    },
-  } as TypedDataSigner;
 }

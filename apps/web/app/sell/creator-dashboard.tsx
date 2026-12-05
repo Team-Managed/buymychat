@@ -334,7 +334,7 @@ export default function CreatorDashboard() {
       const approvedDevice = await connectBrowserDevice(walletAddress, cleanName);
       setDevice(approvedDevice);
       setName(approvedDevice.name ?? cleanName);
-      setNotice({ kind: "success", text: `This browser is connected as ${cleanName}. MetaMask signs seller requests.` });
+      setNotice({ kind: "success", text: `This browser is connected as ${cleanName}. It signs your publishes and model calls itself.` });
       const currentPocket = await browserPocketStatus(approvedDevice).catch(() => null);
       setPocket(currentPocket);
     });
@@ -429,7 +429,7 @@ export default function CreatorDashboard() {
                 <span className={approvalCurrent && ownerConnected ? styles.rowIndexDone : styles.rowIndex}>03</span>
                 <div className={styles.rowCopy}>
                   <h2>Connect this browser</h2>
-                  <p>One MetaMask signature connects this browser. MetaMask signs seller requests.</p>
+                  <p>One MetaMask signature connects this browser. After that, it signs your publishes and model calls with its own key.</p>
                 </div>
                 <div className={styles.rowControls}>
                   <button type="button" className={styles.buttonPrimary} onClick={() => void approveDevice()} disabled={!nameVerified || Boolean(busy)}>
