@@ -29,7 +29,9 @@
     "db:migrate": "node --conditions=react-server src/migrate.ts",
     "prehcs:topics": "pnpm --filter \"@buymychat/agents^...\" build",
     "hcs:topics": "node --conditions=react-server --env-file-if-exists=../../.env src/hcs-topics.ts",
-    "ledger": "node --conditions=react-server --env-file-if-exists=../../.env src/ledger-pnl.ts"
+    "ledger": "node --conditions=react-server --env-file-if-exists=../../.env src/ledger-pnl.ts",
+    "preseed:ens": "pnpm --filter \"@buymychat/agents^...\" build",
+    "seed:ens": "node src/seed-ens.ts"
   },
   "dependencies": {
     "@buymychat/vault": "workspace:*",
