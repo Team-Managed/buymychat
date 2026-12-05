@@ -1,7 +1,7 @@
 import "server-only";
 import type { Sql } from "./db.ts";
-import { HttpError, verifyPublish, type VerifyOptions } from "./auth.ts";
-import { countOtherListings, replaceListing } from "./store.ts";
+import { HttpError, verifyPublish, verifyWithdraw, type VerifyOptions } from "./auth.ts";
+import { countOtherListings, replaceListing, withdrawChat, withdrawListing } from "./store.ts";
 
 export type PublishLimits = { maxBytes: number; maxListingsPerSeller: number; maxListingsTotal: number };
 
@@ -69,5 +69,19 @@ export function handlePublish(
     }
     console.log(`publish ok seller=${seller} feature=${signed.featureId} nodes=${signed.nodes.length}`);
     return { ok: true, listing: signed.listing, project: signed.project, nodes: signed.nodes.length, contentHash: signed.contentHash };
+  });
+}
+
+/**
+ * POST /api/withdraw: a seller takes a listing, or one chat of it, off sale (BMC-80). Withdrawing something already
+ * gone returns 200 too. ENS records stay: clients offer clearing them as a separate MetaMask step (BMC-60).
+ */
+export function handleWithdraw(request: unknown, deps: { sql: Sql; verify: VerifyOptions }): Promise<HandlerResult> {
+  return respond("withdraw", async () => {
+    const { seller, listing, chat } = await verifyWithdraw(request, deps.verify);
+    if (chat) await withdrawChat(deps.sql, seller, listing, chat);
+    else await withdrawListing(deps.sql, seller, listing);
+    console.log(`withdraw ok seller=${seller} listing=${listing}${chat ? ` chat=${chat}` : ""}`);
+    return { ok: true, listing, ...(chat ? { chat } : {}) };
   });
 }

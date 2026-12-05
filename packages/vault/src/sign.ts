@@ -24,6 +24,13 @@ export const SIGNED_TYPES = {
     { name: "contentHash", type: "bytes32" },
     { name: "signedAt", type: "uint256" },
   ],
+  // A seller takes a listing, or one chat of it, off sale (BMC-80). An empty chat means the whole listing.
+  Withdraw: [
+    { name: "seller", type: "string" },
+    { name: "listing", type: "string" },
+    { name: "chat", type: "string" },
+    { name: "signedAt", type: "uint256" },
+  ],
   // A buyer's device asks for a Pack or Chats its wallet already bought (BMC-76). No contentHash: a GET has no body.
   Download: [
     { name: "listing", type: "string" },
@@ -119,4 +126,24 @@ export async function signDownload(
     message: { listing: listing.toLowerCase(), product, signedAt: BigInt(signedAt) },
   });
   return { [DOWNLOAD_HEADERS.signedAt]: String(signedAt), [DOWNLOAD_HEADERS.signature]: signature };
+}
+
+/** POST /api/withdraw's body (BMC-80). `chat` is a chat id (its chat hash); empty or missing withdraws the listing. */
+export type WithdrawBody = { seller: string; listing: string; chat?: string };
+export type SignedWithdraw = { seller: string; listing: string; chat: string; signedAt: number; signature: Hex };
+
+/**
+ * The signed body for `POST /api/withdraw`, signed by the seller's wallet or a connected device of it. Withdrawing
+ * a listing deletes it for everyone, earlier buyers included, so clients ask the user to confirm first.
+ */
+export async function signWithdraw(body: WithdrawBody, account: TypedDataSigner, now = new Date()): Promise<SignedWithdraw> {
+  const signedAt = nowSeconds(now);
+  const message = { seller: body.seller, listing: body.listing.toLowerCase(), chat: body.chat ?? "" };
+  const signature = await account.signTypedData({
+    domain: SIGNING_DOMAIN,
+    types: SIGNED_TYPES,
+    primaryType: "Withdraw",
+    message: { ...message, signedAt: BigInt(signedAt) },
+  });
+  return { ...message, signedAt, signature };
 }

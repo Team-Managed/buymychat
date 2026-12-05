@@ -5,7 +5,7 @@ import { HttpError, type MembershipCheck } from "./auth.ts";
 import { PUBLISH_LIMITS, respond, type HandlerResult } from "./publish.ts";
 import { readLedger } from "./ledger.ts";
 import { listSales } from "./sales.ts";
-import { getPreview, listListings, rankListings } from "./store.ts";
+import { getPreview, isWithdrawn, listListings, rankListings } from "./store.ts";
 
 // The free routes (Agent context 7.4, 7.13). They return titles only, never node bodies or quotes.
 
@@ -34,10 +34,15 @@ export function handleListings(sql: Sql, filters: { project?: string; seller?: s
   });
 }
 
+/** The 404 for a name the store doesn't hold: "withdrawn" once its seller withdrew it (BMC-80), else "not published". */
+export async function notPublished(sql: Sql, name: string): Promise<HttpError> {
+  return new HttpError(404, (await isWithdrawn(sql, name.toLowerCase())) ? `${name} is withdrawn` : `${name} is not published`);
+}
+
 export function handlePreview(sql: Sql, name: string): Promise<HandlerResult> {
   return respond("preview", async () => {
     const preview = await getPreview(sql, name.toLowerCase());
-    if (!preview) throw new HttpError(404, `${name} is not published`);
+    if (!preview) throw await notPublished(sql, name);
     return preview;
   });
 }
