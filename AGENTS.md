@@ -46,10 +46,10 @@ Specs, prompts and planning artifacts belong in the repo (`docs/specs/`, BMC-45)
 | --- | --- |
 | `packages/vault` | Transcript parser, redaction, graph extraction, `vault publish` (working graph in `data/graph.sqlite`, gitignored) |
 | `packages/agents` | Knowledge agent, broker, x402, Hedera, HCS ledgers, ENS helpers, the server-only Neon store (`import "server-only"`), hosted model calls |
-| `packages/wallet` | Device keys, pockets, x402 payments and the local login page; a browser entry for the web app is coming (BMC-58) |
+| `packages/wallet` | Device keys, pockets, x402 payments and the local login page; `@buymychat/wallet/browser` is the web app's entry (BMC-58) |
 | `packages/governed` | ParticleCS demo: a Bloxchain account governs a name's ENS records (scripts only, BMC-55) |
 | `packages/mcp` | MCP server: buyer, setup and seller tools (BMC-23, BMC-65; not built yet) |
-| `apps/web` | Next.js on Vercel: pages and the public API under `/api`. The creator flow (`/start`, `/sell`, `/sell/new`, `/wallet`; being built in BMC-43, BMC-62 and BMC-63) runs in the creator's browser; only `/kit` is local |
+| `apps/web` | Next.js on Vercel: three pages (landing `/`, listings `/listings` with each listing's page `/l/<name>`, and sell `/sell`), a wallet panel, and the public API under `/api`. Selling runs in the creator's browser (BMC-22, BMC-39, BMC-43, BMC-63). Only `/kit` and `/kit/browser-check` are local |
 
 The published copy of each listing lives in Neon Postgres, and only `POST /api/publish` writes it. No database credentials ever go on a creator's laptop. Since BMC-47, creators don't need an OpenAI key either; team members may still set one locally for development.
 
