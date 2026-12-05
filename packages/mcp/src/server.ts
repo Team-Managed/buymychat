@@ -167,7 +167,7 @@ server.registerTool(
   ({ nodeIds, to }) => reply(() => seller.reviewMove(nodeIds, to)),
 );
 
-const usd = (product: string) => z.string().optional().describe(`USD per ${product}, like 0.05. Leave it out and ${product} isn't for sale`);
+const usd = (product: string) => z.string().optional().describe(`USD per ${product}, like 0.05. In publish, leave it out and ${product} isn't for sale; in price, leave it out to keep the current price, or pass "" to stop selling it`);
 const prices = { askPrice: usd("Ask (one answered question)"), packPrice: usd("Pack (all nodes as one file)"), chatsPrice: usd("Chats (the redacted full chats)") };
 const extras = {
   github: z.string().optional().describe("The GitHub repo, as owner/repo or its URL"),
@@ -193,7 +193,7 @@ server.registerTool(
 server.registerTool(
   "price",
   {
-    description: "Change a published listing's prices (and its GitHub repo or links) on ENS. Returns the MetaMask link where the seller signs the change. A missing price means that product isn't for sale. There's no payout setting: every sale pays the seller's own name.",
+    description: "Change a published listing's prices (and its GitHub repo or links) on ENS. Returns the local MetaMask link where the seller sends the change on Sepolia; show it to the user. Prices not given keep their current value. There's no payout setting: every sale pays the seller's own name.",
     inputSchema: { listing: label, ...prices, ...extras },
   },
   (input) => reply(() => seller.price(input)),
@@ -205,7 +205,12 @@ server.registerTool(
   "project_create",
   {
     description: "Create a project <label>.<your name>: an ENS name that groups listings from its members. The seller becomes its first member. Show the user the member list and get their yes first. Returns the MetaMask link that writes it. Refuses a name that's already a listing.",
-    inputSchema: { label: z.string().describe("The project's label, like my-app"), members: z.array(member).max(20).optional().describe("Other sellers who may publish into it"), ...extras },
+    inputSchema: {
+      label: z.string().describe("The project's label, like my-app"),
+      description: z.string().max(200).optional().describe("One line about the project. Defaults to its label"),
+      members: z.array(member).max(20).optional().describe("Other sellers who may publish into it"),
+      ...extras,
+    },
   },
   (input) => reply(() => seller.projectCreate(input)),
 );
@@ -222,10 +227,14 @@ server.registerTool(
 server.registerTool(
   "withdraw",
   {
-    description: "Take one of the seller's published listings off sale, or only one chat from its Chats. Nobody can buy or download it again; the sales history stays. Run it only after the user has said yes to withdrawing exactly this.",
-    inputSchema: { listing: label, chat: z.string().optional().describe("Only this chat's id, to remove it from the listing's Chats") },
+    description: "Take one of the seller's published listings off sale, or only one chat from its Chats. Nobody can buy or download it again, earlier buyers included; the sales history stays. Run it only after the user has said yes to withdrawing exactly this.",
+    inputSchema: {
+      listing: label,
+      chat: z.string().optional().describe("Only this chat's id (its hash), to remove it from the listing's Chats"),
+      clearRecords: z.boolean().optional().describe("Also return the MetaMask link that empties the listing's ENS records. Only when the user asks for it"),
+    },
   },
-  ({ listing, chat }) => reply(() => seller.withdraw(listing, chat)),
+  ({ listing, chat, clearRecords }) => reply(() => seller.withdraw(listing, chat, clearRecords)),
 );
 
 server.registerTool(

@@ -3,7 +3,7 @@ import path from "node:path";
 import { confirm, intro, isCancel, log, multiselect, note, outro, select, spinner, text } from "@clack/prompts";
 import { DEFAULT_GRAPH_DB_REL, discoverClaudeCodeChats, listListingReviews, openGraphDb, proposedNodes, setReviewStatus } from "@buymychat/vault";
 import { runCli } from "@buymychat/vault/cli";
-import { cliWords, createSession, defaultContext, safe, type Context } from "./commands.ts";
+import { cliWords, createSession, defaultContext, priceArgv, safe, type Context } from "./commands.ts";
 import { dim, mint, name as ens } from "./ui.ts";
 
 // `buymychat` with no command (BMC-64, Kunal Dec 6): one interactive menu for onboarding, selling, buying and history.
@@ -64,6 +64,24 @@ export async function runTui(base: Context = defaultContext()): Promise<number> 
     if (!listings.length) throw new Error("No listings in this folder yet. Import chats into one first.");
     return ask(select({ message, options: listings.map((l) => ({ value: l.label, label: `${l.label}  ${dim(l.title)}`, hint: `${l.proposed} to review, ${l.approved} approved, ${l.rejected} rejected${l.synthetic ? ", synthetic" : ""}` })) }));
   }
+
+  async function pickPublished(message: string): Promise<string> {
+    printed.length = 0;
+    await session.run(["listings", "--json"]);
+    const listings = (JSON.parse(printed.join("\n")).listings ?? []) as Array<Record<string, unknown>>;
+    if (!listings.length) throw new Error("You have no published listings yet.");
+    return ask(select({ message, options: listings.map((l) => ({ value: String(l.listing), label: `${ens(safe(String(l.listing)))}  ${dim(safe(String(l.title ?? "")))}` })) }));
+  }
+  /** Each product's USD price as --ask/--pack/--chats flags. Empty means not for sale. */
+  async function askPrices(current: Partial<Record<"ask" | "pack" | "chats", string>>): Promise<string[]> {
+    const flags: string[] = [];
+    for (const [product, label] of [["ask", "Ask, one answer"], ["pack", "Pack, every node"], ["chats", "Chats, the full chats"]] as const) {
+      const usd = (await ask(text({ message: `${label}: price in USD (empty: not for sale)`, initialValue: current[product] ?? "", validate: (v) => (!v || /^\d{1,9}(\.\d{1,8})?$/.test(v) ? undefined : "A USD amount like 0.25, or empty.") }))) ?? "";
+      flags.push(`--${product}`, usd);
+    }
+    return flags;
+  }
+  const chunk = (flags: string[]) => flags.flatMap((flag, i) => (i % 2 ? [] : [[flag.slice(2), flags[i + 1]!] as const]));
 
   const flows: Record<string, () => Promise<void>> = {
     async connect() {
@@ -137,9 +155,42 @@ export async function runTui(base: Context = defaultContext()): Promise<number> 
     },
     async publish() {
       const listing = await pickDraft("Which listing?");
-      const project = await ask(text({ message: "Project (optional): a label under your name or a whole name", placeholder: "empty for this repo's project" }));
-      const done = await vault(["publish", listing, ...(project?.trim() ? ["--project", project.trim()] : [])]);
-      note(`${ens(String(done.listing))}\n${done.nodes} nodes in ${done.project}\nPrices come from its ENS records: buymychat price ${listing}`, "Published");
+      const project = (await ask(text({ message: "Project (optional): a label under your name or a whole name. You must be one of its members", placeholder: "empty for none" }))) ?? "";
+      const prices = await askPrices({});
+      const github = (await ask(text({ message: "GitHub repo (optional)", placeholder: "owner/repo" }))) ?? "";
+      log.step("After our API takes the listing, a page opens for MetaMask to write its ENS records on Sepolia.");
+      const flags = [...(project.trim() ? ["--project", project.trim()] : []), ...prices, ...(github.trim() ? ["--github", github.trim()] : [])];
+      const done = await vault(["publish", listing, ...flags], (line) => log.message(mint(line)));
+      note(`${ens(String(done.listing))}\n${done.nodes} nodes${done.project ? ` in ${done.project}` : ""}`, "Published");
+    },
+    async price() {
+      const listing = await pickPublished("Which listing?");
+      const current = await session.buyer.prices(listing);
+      const argv = priceArgv(listing, Object.fromEntries(chunk(await askPrices(current))));
+      if (!argv) return;
+      log.step("A page opens for MetaMask to write the prices on Sepolia.");
+      await vault(argv, (line) => log.message(mint(line)));
+      log.success(`Prices of ${listing} changed.`);
+    },
+    async project() {
+      const action = await ask(select({ message: "Projects", options: [{ value: "create", label: "Create a project under your name" }, { value: "members", label: "See or change a project's members" }] }));
+      const label = await ask(text({ message: action === "create" ? "Project label" : "Project: a label under your name or a whole name", placeholder: "buymychat", validate: (v) => (v?.trim() ? undefined : "Name it.") }));
+      if (action === "create") {
+        const members = (await ask(text({ message: "Other members (optional), comma-separated", placeholder: "tyra.buymychat.eth" }))) ?? "";
+        log.step("A page opens for MetaMask to create the project on Sepolia.");
+        await show(["project", "create", label, ...(members.trim() ? ["--members", members.trim()] : [])], "Project created");
+        return;
+      }
+      await show(["project", "members", label], "Members");
+      const change = (await ask(text({ message: "Add (optional): names, comma-separated" }))) ?? "";
+      const remove = (await ask(text({ message: "Remove (optional): names, comma-separated" }))) ?? "";
+      if (!change.trim() && !remove.trim()) return;
+      log.step("A page opens for MetaMask to write the members on Sepolia.");
+      await show(["project", "members", label, ...(change.trim() ? ["--add", change.trim()] : []), ...(remove.trim() ? ["--remove", remove.trim()] : [])], "Members now");
+    },
+    async withdraw() {
+      const listing = await pickPublished("Which listing do you want to take off sale?");
+      await show(["withdraw", listing], "Withdrawn");
     },
     async listings() {
       await show(["listings"], "My listings");
@@ -184,7 +235,10 @@ export async function runTui(base: Context = defaultContext()): Promise<number> 
         { value: "broker", label: "Buy · Ask the Broker", hint: "one question across all listings" },
         { value: "import", label: "Sell · Import chats into a listing" },
         { value: "review", label: "Sell · Review a listing", hint: "approve or reject its nodes" },
-        { value: "publish", label: "Sell · Publish a listing" },
+        { value: "publish", label: "Sell · Publish a listing", hint: "with its prices and ENS records" },
+        { value: "price", label: "Sell · Change prices" },
+        { value: "project", label: "Sell · Projects and members" },
+        { value: "withdraw", label: "Sell · Withdraw a listing" },
         { value: "listings", label: "History · My listings" },
         { value: "sales", label: "History · My sales" },
         { value: "purchases", label: "History · My purchases" },

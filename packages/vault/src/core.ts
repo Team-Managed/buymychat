@@ -10,6 +10,8 @@ export * from "./codex-core.ts";
 export * from "./api-client.ts";
 export * from "./sign.ts";
 export * from "./model-browser.ts";
+export * from "./redaction-edits.ts";
+export * from "./overwrite.ts";
 export { redactCore as redact, redactChatCore as redactChat, redactWithPiiCore as redactWithPii } from "./redact-core.ts";
 export { extractChatCore as extractChat } from "./extract-core.ts";
 export { exportChatsCore as exportChats } from "./chats-core.ts";

@@ -1,6 +1,23 @@
-import { readDevice } from "@buymychat/wallet";
+import { readDevice, signCalls } from "@buymychat/wallet";
 import {
-  ApiError,
+  checkGithub,
+  checkLabel,
+  checkLinks,
+  clearListingCalls,
+  listingExistsVia,
+  listingRecordCalls,
+  listingTexts,
+  locateName,
+  membersCalls,
+  priceCalls,
+  projectRecordCalls,
+  RECORD_KEYS,
+  setTextsCall,
+  type EnsCall,
+  type EnsChain,
+  type Link,
+} from "@buymychat/wallet/ens-records";
+import {
   buildPublishBody,
   createBrowserModelCaller,
   discoverClaudeCodeChats,
@@ -19,7 +36,7 @@ import {
   ReviewRefused,
   setReviewStatus,
   signPublish,
-  SIGNING_DOMAIN,
+  signWithdraw,
   updateNodeTitleAndBody,
   withTransaction,
   type callModel,
@@ -27,7 +44,9 @@ import {
 import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { createPublicClient, http, type Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { sepolia } from "viem/chains";
 import { normalize } from "viem/ens";
 import { DEVICE, type createBuyer, type Deps } from "./buyer.ts";
 
@@ -38,6 +57,10 @@ import { DEVICE, type createBuyer, type Deps } from "./buyer.ts";
 export type SellerDeps = Deps & {
   /** Runs a model task (redaction, extraction). Defaults to our API's model route, signed by this device. Tests pass their own. */
   modelCall?: typeof callModel;
+  /** Reads ENS's registry and resolvers on Sepolia, for the record builders. Tests pass their own. */
+  ensClient?: EnsChain;
+  /** Serves the local MetaMask page that sends ENS transactions (BMC-60). Tests stand in for it. */
+  sign?: typeof signCalls;
 };
 
 /** How many of the project's chats import lists when none were picked, newest first. */
@@ -45,58 +68,22 @@ const MAX_LISTED_CHATS = 30;
 /** How many proposed nodes review_list shows at once. Reviewed ones drop out, so the next call shows the next ones. */
 const MAX_REVIEW_NODES = 20;
 
-/** A project lists the sellers who may publish into it, comma-separated (Agent context §7.8). */
-const MEMBERS_KEY = "eth.buymychat.members";
-/** A USD price as the ENS records hold it: positive, at most 4 decimal places (BMC-60's rule). */
-const USD_PRICE = /^\d{1,9}(\.\d{1,4})?$/;
-
 export type Prices = { askPrice?: string; packPrice?: string; chatsPrice?: string };
-export type Link = { label: string; url: string };
 /** Optional links on a listing or a project, written as com.github and eth.buymychat.links (Agent context §7.8). */
 export type Extras = { github?: string; links?: Link[] };
 
-/** The prices that are set, checked. A missing price means that product isn't for sale. */
-export function checkPrices({ askPrice, packPrice, chatsPrice }: Prices): Prices {
-  const set = Object.entries({ askPrice, packPrice, chatsPrice }).filter(([, usd]) => usd !== undefined && usd !== "");
-  for (const [key, usd] of set) {
-    if (!USD_PRICE.test(usd!) || Number(usd) <= 0) throw new Error(`${key} must be a USD amount above 0 with at most 4 decimals, like 0.05, not "${usd}".`);
-  }
-  return Object.fromEntries(set);
-}
-
-/** GitHub as https://github.com/<owner>/<repo>, from that URL or plain owner/repo; up to 5 https links, labels of at most 40 characters. */
-export function checkExtras({ github, links }: Extras): Extras {
-  const out: Extras = {};
-  if (github?.trim()) {
-    const match = /^(?:https:\/\/github\.com\/)?([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?$/.exec(github.trim());
-    if (!match) throw new Error(`github must be owner/repo or https://github.com/owner/repo, not "${github}".`);
-    out.github = `https://github.com/${match[1]}/${match[2]}`;
-  }
-  if (links?.length) {
-    if (links.length > 5) throw new Error("At most 5 links.");
-    for (const link of links) {
-      if (!link.label.trim() || link.label.length > 40) throw new Error(`A link's label is 1 to 40 characters: "${link.label}".`);
-      if (!URL.canParse(link.url) || new URL(link.url).protocol !== "https:") throw new Error(`Links must be https URLs: "${link.url}".`);
-    }
-    out.links = links.map((link) => ({ label: link.label.trim(), url: link.url }));
-    if (JSON.stringify(out.links).length > 1024) throw new Error("The links take more than 1 KB together. Shorten them.");
-  }
-  return out;
-}
-
-/** A listing's label: one normalized ENS label, its permanent id, and the first part of <label>.<seller>. */
+/**
+ * A listing's (or project's) label: its permanent id and the first part of <label>.<seller>. Checked with BMC-60's
+ * rule at import, so a label that publish would refuse is never started, and never silently lowercased.
+ */
 export function listingLabel(label: string, what = "listing"): string {
   const given = label.trim();
-  let clean = "";
   try {
-    clean = normalize(given);
+    if (checkLabel(given) === given) return given;
   } catch {
-    // not a valid ENS label: refused below
+    // refused below, in this tool's words
   }
-  if (!clean || clean !== given || clean.includes(".")) {
-    throw new Error(`"${label}" isn't a ${what} label. Use lowercase letters, digits and hyphens, with no dots, like x402-hedera-payments. It becomes <label>.<your name> and can't change later.`);
-  }
-  return clean;
+  throw new Error(`"${label}" isn't a ${what} label. Use lowercase letters, digits and inner hyphens, up to 63, with no dots, like x402-hedera-payments. It becomes <label>.<your name> and can't change later.`);
 }
 
 /** The repo's package name, or its folder name: the project's own name is public, so redaction keeps it (as the CLI does). */
@@ -113,13 +100,17 @@ function projectName(root: string): string {
 export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBuyer>) {
   const repo = deps.dir ?? process.cwd();
   const device = deps.device ?? (() => readDevice({ device: DEVICE }));
+  const ensClient = deps.ensClient ?? createPublicClient({ chain: sepolia, transport: http(deps.env.SEPOLIA_RPC_URL || undefined) });
+  const sign = deps.sign ?? signCalls;
+  const log = deps.log ?? ((line: string) => console.error(line));
 
   /** The connected seller: their name, and this device's key, which signs model calls and publishes. */
   function seller() {
     const file = device();
     if (!file?.approval || !file.name) throw new Error("This MCP isn't connected yet. Call connect first: selling needs your <label>.buymychat.eth name.");
     if (file.approval.expiresAt * 1000 <= Date.now()) throw new Error("This device's approval has expired. Call connect with your name to approve it again.");
-    return { name: file.name, account: privateKeyToAccount(file.privateKey) };
+    // wallet: the MetaMask account that holds the seller's name and signs its ENS records.
+    return { name: file.name, account: privateKeyToAccount(file.privateKey), wallet: file.approval.owner };
   }
 
   /** The draft graph, the same file the CLI uses, so a draft started in either one continues in the other. */
@@ -267,7 +258,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
 
   /** A project's members from ENS, or null when the name has no members record (so it isn't a project). */
   async function members(project: string): Promise<string[] | null> {
-    const record = await deps.ens.text(project, MEMBERS_KEY);
+    const record = await deps.ens.text(project, RECORD_KEYS.members);
     return record === null ? null : record.split(",").map((name) => name.trim().toLowerCase()).filter(Boolean);
   }
 
@@ -284,12 +275,18 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
   }
 
   /**
-   * The MetaMask step that writes ENS records from the seller's own wallet: a listing's prices and links, a new
-   * project, or a project's members. BMC-60 builds the record writer and its local signing page.
-   * shortcut: not available until BMC-60 merges; then open its local page here and return the link.
+   * The MetaMask step that writes ENS records from the seller's own wallet (BMC-60): a local page that sends the calls
+   * on Sepolia. It returns the link at once; the page stays up until the transactions are mined.
    */
-  async function recordsLink(what: string, records: Record<string, unknown>): Promise<string> {
-    return `Writing ${what} to ENS from your wallet isn't available in this version yet, so nothing was written or saved. Call this again once it is. It would write: ${JSON.stringify(records)}`;
+  async function signingLink(title: string, calls: EnsCall[], wallet: Address): Promise<string> {
+    if (calls.length === 0) return `${title}: nothing to change on ENS.`;
+    const url = await new Promise<string>((resolve, reject) => {
+      sign({ title, calls, wallet, onUrl: resolve, log }).then(
+        (hashes) => log(`${title}: done, ${hashes.length} transaction(s) on Sepolia: ${hashes.join(", ")}`),
+        (error: Error) => (reject(error), log(`${title} ended: ${error.message}`)),
+      );
+    });
+    return `${title}: open ${url} in the browser that has MetaMask, on ${wallet}. It sends ${calls.length} transaction(s) on Sepolia, each for a little Sepolia ETH.`;
   }
 
   /**
@@ -298,22 +295,35 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
    */
   async function publish(input: { listing: string; project?: string; tags?: string[]; replace?: boolean } & Prices & Extras) {
     const id = listingLabel(input.listing);
-    const prices = checkPrices(input);
-    const extras = checkExtras(input);
     const tags = (input.tags ?? []).map((tag) => tag.replace(/,/g, " ").trim()).filter(Boolean);
-    const { name, account } = seller();
+    const { name, account, wallet } = seller();
     const listing = `${id}.${name}`;
     if (await members(listing)) throw new Error(`${listing} is a project, so it can't also be a listing. Pick another label.`);
     let project: string | undefined;
     if (input.project?.trim()) {
       project = normalize(input.project.trim());
       const list = await members(project);
-      if (!list) throw new Error(`${project} isn't a project: it has no ${MEMBERS_KEY} record in ENS. Create it with project_create, or publish without a project.`);
+      if (!list) throw new Error(`${project} isn't a project: it has no ${RECORD_KEYS.members} record in ENS. Create it with project_create, or publish without a project.`);
       if (!list.includes(name)) throw new Error(`${name} isn't a member of ${project}. One of its owners must add you with project_members first.`);
     }
     // No project is "" since BMC-60 made the project optional.
     const body = await withDb((db) => buildPublishBody(db, id, { seller: name, project: project ?? "" }));
     const apiUrl = await buyer.api();
+    const records = {
+      seller: name,
+      label: id,
+      title: body.nodes.find((node) => node.id === id)?.title ?? id,
+      askPriceUsd: input.askPrice,
+      packPriceUsd: input.packPrice,
+      chatsPriceUsd: input.chatsPrice,
+      tags,
+      synthetic: body.synthetic,
+      ...(project ? { project } : {}),
+      github: input.github,
+      links: input.links,
+      apiUrl,
+    };
+    listingTexts(records); // checks prices and links before anything is published
     const draft = new Set(body.nodes.map((node) => node.id));
     const lost = (await publishedNodeIds(apiUrl, listing)).filter((nodeId) => !draft.has(nodeId));
     if (lost.length > 0 && !input.replace) {
@@ -326,7 +336,9 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
     }
     const result = await postToApi<Record<string, unknown>>(apiUrl, "/api/publish", await signPublish(body, account), deps.fetchFn);
     // After the API publish, never before: a failed publish must leave ENS untouched (BMC-60).
-    const records = await recordsLink(`${listing}'s records`, { title: body.nodes.find((node) => node.id === id)?.title, ...prices, tags, synthetic: body.synthetic, ...(project ? { project } : {}), ...extras });
+    const ens = await listingRecordCalls(records, { client: ensClient, wallet })
+      .then(({ calls }) => signingLink(`Write ${listing}'s ENS records`, calls, wallet))
+      .catch((error: Error) => `Published, but its ENS records weren't started: ${error.message} Call publish again to retry; the same nodes publish again without a warning.`);
     return {
       listing,
       published: true,
@@ -334,20 +346,33 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
       ...(body.synthetic ? { synthetic: true } : {}),
       page: `${new URL(apiUrl).origin}/l/${listing}`,
       api: result,
-      records,
-      ...(Object.keys(prices).length === 0 ? { note: "No price is set, so nothing is for sale yet. Set prices with price." } : {}),
+      ens,
+      ...(!input.askPrice && !input.packPrice && !input.chatsPrice ? { note: "No price is set, so nothing is for sale yet. Set prices with price." } : {}),
     };
   }
 
-  /** Changes a listing's prices or links on ENS: the MetaMask link, and nothing else (no payout: sales pay the seller's name). */
+  /**
+   * Changes a listing's prices, and its GitHub repo or links, on ENS: the MetaMask link, and nothing else (no payout:
+   * sales pay the seller's name). A price that isn't given keeps its current value; "" takes that product off sale.
+   */
   async function price(input: { listing: string } & Prices & Extras) {
-    const prices = checkPrices(input);
-    const extras = checkExtras(input);
-    if (Object.keys(prices).length + Object.keys(extras).length === 0) throw new Error("Give at least one price (askPrice, packPrice, chatsPrice), github or links.");
-    const listing = `${listingLabel(input.listing)}.${seller().name}`;
-    const published = await deps.fetchFn(`${await buyer.api()}/api/l/${listing}`, { signal: AbortSignal.timeout(30_000) });
-    if (published.status === 404) throw new Error(`${listing} isn't published. Publish it first; publish takes the prices too.`);
-    return recordsLink(`${listing}'s prices`, { ...prices, ...extras });
+    const { name, wallet } = seller();
+    const listing = `${listingLabel(input.listing)}.${name}`;
+    if ([input.askPrice, input.packPrice, input.chatsPrice, input.github, input.links].every((value) => value === undefined)) {
+      throw new Error("Give at least one price (askPrice, packPrice, chatsPrice), github or links.");
+    }
+    const current = await buyer.prices(listing);
+    const calls = await priceCalls(
+      listing,
+      { askPriceUsd: input.askPrice ?? current.ask, packPriceUsd: input.packPrice ?? current.pack, chatsPriceUsd: input.chatsPrice ?? current.chats },
+      { client: ensClient },
+    );
+    const extras = {
+      ...(input.github !== undefined ? { [RECORD_KEYS.github]: checkGithub(input.github) } : {}),
+      ...(input.links !== undefined ? { [RECORD_KEYS.links]: checkLinks(input.links) } : {}),
+    };
+    if (Object.keys(extras).length > 0) calls.push(setTextsCall((await locateName(ensClient, listing)).resolver, listing, extras));
+    return signingLink(`Change ${listing}'s prices`, calls, wallet);
   }
 
   /** Member names, normalized; each must be a seller's <label>.buymychat.eth. */
@@ -360,51 +385,46 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
   }
 
   /** Creates <label>.<seller> as a project, with the seller as its first member. Refuses a name that's already a listing. */
-  async function projectCreate(input: { label: string; members?: string[] } & Extras) {
-    const { name } = seller();
-    const project = `${listingLabel(input.label, "project")}.${name}`;
-    const extras = checkExtras(input);
-    const list = [...new Set([name, ...memberNames(input.members)])];
+  async function projectCreate(input: { label: string; description?: string; members?: string[] } & Extras) {
+    const { name, wallet } = seller();
+    const label = listingLabel(input.label, "project");
+    const project = `${label}.${name}`;
     if (await members(project)) throw new Error(`${project} is already a project. Change its members with project_members.`);
-    const listed = await deps.fetchFn(`${await buyer.api()}/api/l/${project}`, { signal: AbortSignal.timeout(30_000) });
-    if (listed.ok) throw new Error(`${project} is already a listing, so it can't also be a project. Pick another label.`);
-    return recordsLink(`the project ${project}`, { members: list, ...extras });
+    const apiUrl = await buyer.api();
+    const { calls } = await projectRecordCalls(
+      { seller: name, label, description: input.description?.trim() || label, members: memberNames(input.members), github: input.github, links: input.links, apiUrl },
+      { client: ensClient, wallet, isListing: listingExistsVia(apiUrl, deps.fetchFn) },
+    );
+    return signingLink(`Create the project ${project}`, calls, wallet);
   }
 
   /** Rewrites a project's members list. Any owner of the project signs it in MetaMask. */
   async function projectMembers(input: { project: string; add?: string[]; remove?: string[] }) {
     const project = normalize(input.project.trim());
     const current = await members(project);
-    if (!current) throw new Error(`${project} isn't a project: it has no ${MEMBERS_KEY} record in ENS.`);
+    if (!current) throw new Error(`${project} isn't a project: it has no ${RECORD_KEYS.members} record in ENS.`);
     const remove = new Set(memberNames(input.remove));
     const next = [...new Set([...current, ...memberNames(input.add)])].filter((member) => !remove.has(member));
     if (next.length === 0) throw new Error("A project needs at least one member.");
-    return recordsLink(`${project}'s members (${current.join(", ")} → ${next.join(", ")})`, { members: next });
+    // Any owner of the project signs: the seller's wallet is asked, and MetaMask refuses one that can't change it.
+    return signingLink(`Change ${project}'s members (${current.join(", ")} → ${next.join(", ")})`, await membersCalls(project, next, { client: ensClient }), seller().wallet);
   }
 
   /**
-   * Takes a listing, or one chat from its Chats, off sale (BMC-80): signed by this device like a publish, in BMC-80's
-   * Withdraw type. An empty chat means the whole listing.
+   * Takes a listing, or one chat from its Chats, off sale (BMC-80), signed by this device. With clearRecords it also
+   * returns the MetaMask link that empties the listing's ENS records; our API refuses a withdrawn listing either way.
    */
-  async function withdraw(label: string, chat?: string) {
-    const { name, account } = seller();
-    const message = { seller: name, listing: `${listingLabel(label)}.${name}`, chat: chat?.trim() ?? "", signedAt: Math.floor(Date.now() / 1000) };
-    const signature = await account.signTypedData({
-      domain: SIGNING_DOMAIN,
-      types: { Withdraw: [{ name: "seller", type: "string" }, { name: "listing", type: "string" }, { name: "chat", type: "string" }, { name: "signedAt", type: "uint256" }] },
-      primaryType: "Withdraw",
-      message: { ...message, signedAt: BigInt(message.signedAt) },
-    });
-    try {
-      const result = await postToApi<Record<string, unknown>>(await buyer.api(), "/api/withdraw", { ...message, signature }, deps.fetchFn);
-      return { ...result, withdrawn: message.chat ? `chat ${message.chat} of ${message.listing}` : message.listing, note: "Its ENS records stay; our API refuses it either way." };
-    } catch (error) {
-      // shortcut: until BMC-80 merges our API has no withdraw route, so it answers 404 or 405. Remove this branch then.
-      if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
-        return `Withdraw isn't available on our API yet, so nothing was withdrawn: ${message.listing} stays as it is.`;
-      }
-      throw error;
-    }
+  async function withdraw(label: string, chat?: string, clearRecords = false) {
+    const { name, account, wallet } = seller();
+    const listing = `${listingLabel(label)}.${name}`;
+    const result = await postToApi<Record<string, unknown>>(await buyer.api(), "/api/withdraw", await signWithdraw({ seller: name, listing, chat: chat?.trim() }, account), deps.fetchFn);
+    return {
+      ...result,
+      withdrawn: chat?.trim() ? `chat ${chat.trim()} of ${listing}` : listing,
+      ens: clearRecords && !chat?.trim()
+        ? await signingLink(`Clear ${listing}'s ENS records`, await clearListingCalls(listing, { client: ensClient }), wallet)
+        : "Its ENS records stay. Our API refuses it either way.",
+    };
   }
 
   /** The seller's published listings (BMC-61), each with the products it sells at their ENS prices. */
