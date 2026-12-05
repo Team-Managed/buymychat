@@ -131,20 +131,14 @@ export async function readLedgerTopic(topicId: string, fetchFn: typeof fetch = f
   return [...entries.values()];
 }
 
-/**
- * The books' totals in tinybars (the P&L script; BMC-22's panel can share it). Outside revenue leaves out what
- * TEAM_ACCOUNT_IDS paid (Agent context §5), and takes off a refund to an outside buyer, whose payment was never revenue.
- */
-export function ledgerTotals(entries: LedgerEntry[], team: ReadonlySet<string>) {
-  const totals = { earn: 0n, outside: 0n, spend: 0n, offchain_cost: 0n, net: 0n };
+/** The books' totals in tinybars (the P&L script; BMC-22's panel can share it). A refund counts as a spend. */
+export function ledgerTotals(entries: LedgerEntry[]) {
+  const totals = { earn: 0n, spend: 0n, offchain_cost: 0n, net: 0n };
   for (const e of entries) {
     // Amounts have at most 8 decimals, so this is exact in tinybars.
     const tinybars = BigInt(Math.round(Number(e.amount) * 1e8));
     totals[e.kind] += tinybars;
     totals.net += e.kind === "earn" ? tinybars : -tinybars;
-    if (team.has(e.counterparty)) continue;
-    if (e.kind === "earn") totals.outside += tinybars;
-    if (e.kind === "spend" && e.note === REFUND_NOTE) totals.outside -= tinybars;
   }
   return totals;
 }
