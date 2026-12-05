@@ -80,14 +80,13 @@ export default function HomePage() {
             <article className="access-card access-card--cli">
               <span className="access-card-index">02 / CLI</span>
               <h3>CLI</h3>
-              <p>Sell and buy from your terminal.</p>
-              <CopyCommand command="npx buymychat" />
+              <p>Sell and buy from your terminal. Until <code>npx buymychat</code> ships, run the vault CLI from the repo.</p>
+              <CopyCommand command="git clone https://github.com/Team-Managed/buymychat" />
             </article>
             <article className="access-card access-card--mcp">
               <span className="access-card-index">03 / MCP</span>
               <h3>MCP</h3>
-              <p>A one-line config for Claude Code.</p>
-              <CopyCommand command="claude mcp add buymychat -- pnpm dlx @buymychat/mcp" />
+              <p>A one-line config for Claude Code. Coming soon.</p>
             </article>
             <article className="access-card access-card--x402">
               <span className="access-card-index">04 / X402</span>
