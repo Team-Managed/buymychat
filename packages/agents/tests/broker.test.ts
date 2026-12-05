@@ -275,6 +275,7 @@ test("ledger amounts are exact HBAR, and totals cover every entry", async (t) =>
   t.after(() => sql.close());
   assert.equal(hbar(1n), "0.00000001");
   assert.equal(hbar("12345678901"), "123.45678901");
+  assert.equal(hbar(-150_000_000n), "-1.50000000");
   const entry = { v: 1, token: "HBAR", counterparty: "0.0.1", txId: "", listing: BROKER_ENS, note: "", ts: at } as const;
   await recordEntries(sql, [
     { ...entry, kind: "earn", amount: "0.5" },
