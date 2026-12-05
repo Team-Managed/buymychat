@@ -3,5 +3,20 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Buyer MCP server: search, ask, buy_pack, run_panel, with a spend cap (BMC-23)"
+  "description": "Buyer MCP server: connect, search, preview, ask, buy and balance, with a spend cap (BMC-23)",
+  "scripts": {
+    "prestart": "pnpm --filter \"@buymychat/mcp^...\" build",
+    "start": "node src/server.ts",
+    "pretypecheck": "pnpm --filter \"@buymychat/mcp^...\" build",
+    "typecheck": "tsc --noEmit",
+    "pretest": "pnpm --filter \"@buymychat/mcp^...\" build",
+    "test": "node --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@buymychat/wallet": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@x402/core": "~2.33.0",
+    "viem": "^2.58.10",
+    "zod": "^4.6.7"
+  }
 }
