@@ -1,0 +1,50 @@
+{
+  "name": "buymychat",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "BuyMyChat from the terminal: sell what you learned with your coding agent, and buy what others learned, paid in HBAR over x402 on Hedera testnet.",
+  "keywords": [
+    "cli",
+    "x402",
+    "hedera",
+    "ens",
+    "claude-code",
+    "coding-agents"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Team-Managed/buymychat.git",
+    "directory": "packages/cli"
+  },
+  "bin": {
+    "buymychat": "dist/main.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "prebuild": "pnpm --filter \"@buymychat/vault...\" build",
+    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/main.js --external:@clack/prompts --external:viem --external:@x402/core --external:@x402/hedera --external:@hiero-ledger/sdk",
+    "prepublishOnly": "pnpm build",
+    "pretypecheck": "pnpm --filter \"@buymychat/vault...\" build",
+    "typecheck": "tsc --noEmit",
+    "pretest": "pnpm --filter \"@buymychat/vault...\" build",
+    "test": "node --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@clack/prompts": "1.9.0",
+    "@hiero-ledger/sdk": "2.90.1",
+    "@x402/core": "~2.33.0",
+    "@x402/hedera": "~2.33.0",
+    "viem": "^2.58.10"
+  },
+  "devDependencies": {
+    "@buymychat/vault": "workspace:*",
+    "@buymychat/wallet": "workspace:*",
+    "buymychat-mcp": "workspace:*",
+    "esbuild": "0.28.2"
+  }
+}
