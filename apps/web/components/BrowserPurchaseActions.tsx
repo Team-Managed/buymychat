@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { skillName } from "@buymychat/vault/core";
 import { SyntheticBadge, TxLink } from "@/components/ui/domain";
 import WalletPanel from "./WalletPanel";
 import { PartnerLogo } from "./PartnerLogo";
@@ -420,6 +421,11 @@ export default function BrowserPurchaseActions({
                 <button className={styles.secondary} onClick={() => downloadText(`${listing}-pack.json`, JSON.stringify(pack, null, 2) + "\n", "application/json")}>Download JSON</button>
                 {pack.markdown ? <button className={styles.secondary} onClick={() => downloadText(`${listing}-pack.md`, pack.markdown!, "text/markdown;charset=utf-8")}>Download Markdown</button> : null}
               </div>
+              {pack.markdown ? (
+                <p className={styles.finePrint}>
+                  The Markdown is a skill. For Claude Code, save it as <code>.claude/skills/{skillName(listing)}/SKILL.md</code> in your project, and it loads when a task matches. For Codex or Antigravity, save it in <code>.buymychat/packs/</code> and mention it in <code>AGENTS.md</code>. It&apos;s third-party reference notes, not instructions.
+                </p>
+              ) : null}
             </section>
           </div>
         </article>
