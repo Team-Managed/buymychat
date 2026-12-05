@@ -1,6 +1,7 @@
 import "server-only";
 import { ensMembersCheck, getSql, handlePreview, liveProject, readRawRecords } from "@buymychat/agents";
 import { graphInput, type GraphInput } from "./graph-data";
+import { parseGithub, parseLinks, type GithubRef, type LinkCard } from "./links";
 
 // Everything /l/<name> shows, read live on the server (BMC-39): the store's free preview, called directly rather than
 // over HTTP (Agent context 7.12), and the listing's ENS records on Sepolia. Titles only, never a node body.
@@ -20,10 +21,31 @@ export const RECORD_KEYS = [
   "eth.buymychat.synthetic",
   "eth.buymychat.project",
   "eth.buymychat.feature",
+  "com.github",
+  "eth.buymychat.links",
 ] as const;
 
+/** The rich-link records a project can carry too (7.8). */
+const LINK_KEYS = ["com.github", "eth.buymychat.links"] as const;
+
 /** The free Chats datasheet the preview carries when Chats is on sale (7.14). */
-export type ChatsDatasheet = { count: number; turns: number; toolCalls: number; inputTokens: number; outputTokens: number; redactions: number; licence: string };
+export type ChatsDatasheet = {
+  count: number;
+  turns: number;
+  toolCalls: number;
+  inputTokens: number;
+  outputTokens: number;
+  redactions: number;
+  licence: string;
+  /** Chats per source agent, such as { "claude-code": 3 } (BMC-49's PR 2). */
+  sources?: Record<string, number>;
+};
+
+/** A GitHub repo card: the details come from api.github.com, or are null when that call fails (a plain link then). */
+export type RepoCard = GithubRef & {
+  scope: "Listing" | "Project";
+  details: { description: string | null; stars: number; language: string | null; pushedAt: string | null } | null;
+};
 
 type Preview = {
   // shortcut: the store still calls the seller `owner`; BMC-49's rename makes it `seller`.
@@ -55,6 +77,8 @@ export type ListingPage =
       graph: GraphInput;
       nodeCount: number;
       chats: ChatsDatasheet | null;
+      repos: RepoCard[];
+      links: LinkCard[];
       /** Null when ENS couldn't be read: the page says so, and nothing is for sale until it can. */
       ens: EnsRecords | null;
     };
@@ -85,11 +109,21 @@ export async function loadListing(nameParam: string): Promise<ListingPage> {
 
   const { feature, nodes, edges, chats } = preview.body as Preview;
   const seller = feature.owner;
-  const [sellerRecords, project] = await Promise.all([
+  const [sellerRecords, project, projectRecords] = await Promise.all([
     readRawRecords(seller, []).catch(() => null),
     liveProject(feature.project, seller, isMember),
+    feature.project ? readRawRecords(feature.project, LINK_KEYS).catch(() => null) : null,
   ]);
   const text = (key: (typeof RECORD_KEYS)[number]) => ens?.texts[key]?.trim() || null;
+  // The project's repo and links show only while its tag does (the seller is still a member).
+  const projectText = (key: (typeof LINK_KEYS)[number]) => (project && projectRecords?.texts[key]?.trim()) || null;
+  const repoRefs = [
+    { scope: "Listing" as const, ref: parseGithub(text("com.github")) },
+    { scope: "Project" as const, ref: parseGithub(projectText("com.github")) },
+  ].filter((entry, index, all): entry is { scope: "Listing" | "Project"; ref: GithubRef } =>
+    entry.ref !== null && all.findIndex((other) => other.ref?.url === entry.ref?.url) === index);
+  const links = [...parseLinks(text("eth.buymychat.links")), ...parseLinks(projectText("eth.buymychat.links"))]
+    .filter((link, index, all) => all.findIndex((other) => other.url === link.url) === index);
   const chatsDatasheet = chats && chats.count > 0 ? chats : null;
   return {
     state: "published",
@@ -112,8 +146,36 @@ export async function loadListing(nameParam: string): Promise<ListingPage> {
     graph: graphInput({ nodes, edges }),
     nodeCount: feature.nodeCount,
     chats: chatsDatasheet,
+    repos: await Promise.all(repoRefs.map(({ scope, ref }) => readRepo(ref, scope))),
+    links,
     ens: ens ? { resolver: ens.resolver, texts: ens.texts } : null,
   };
+}
+
+/** A repo's card details from GitHub's API: a fixed host, cached for an hour (7.12). Any failure gives a plain link. */
+async function readRepo(ref: GithubRef, scope: RepoCard["scope"]): Promise<RepoCard> {
+  try {
+    const response = await fetch(`https://api.github.com/repos/${ref.owner}/${ref.repo}`, {
+      headers: { Accept: "application/vnd.github+json", "User-Agent": "buymychat" },
+      next: { revalidate: 3600 },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!response.ok) return { ...ref, scope, details: null };
+    const body = (await response.json()) as Record<string, unknown>;
+    const textOrNull = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
+    return {
+      ...ref,
+      scope,
+      details: {
+        description: textOrNull(body.description),
+        stars: Number.isFinite(Number(body.stargazers_count)) ? Number(body.stargazers_count) : 0,
+        language: textOrNull(body.language),
+        pushedAt: textOrNull(body.pushed_at),
+      },
+    };
+  } catch {
+    return { ...ref, scope, details: null };
+  }
 }
 
 function safeDecode(value: string): string {

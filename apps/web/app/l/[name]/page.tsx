@@ -11,6 +11,7 @@ import ListingGraph from "./listing-graph";
 import ListingBuy from "./listing-buy";
 import ListingSnippets from "./listing-snippets";
 import ListingState from "./listing-state";
+import ListingLinks from "./listing-links";
 import { groupByType } from "./graph-data";
 
 // A newly published listing shows up within 30 seconds (Agent context 7.4).
@@ -56,6 +57,7 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
           </div>
           {listing.ens ? null : <p className={styles.empty} role="status">The ENS records couldn&apos;t be read just now, so prices are hidden and nothing is for sale. Reload in a moment.</p>}
           {listing.tags.length ? <div className={styles.tags}>{listing.tags.map((tag) => <span key={tag}>{tag}</span>)}</div> : null}
+          <ListingLinks repos={listing.repos} links={listing.links} />
         </section>
         <ListingBuy listing={listing.name} synthetic={synthetic} prices={prices} maxSpendUsd={maxSpendUsdFromEnvironment()} />
       </div>

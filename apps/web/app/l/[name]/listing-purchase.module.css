@@ -39,6 +39,18 @@
 .tags { display:flex; flex-wrap:wrap; gap:7px; margin:16px 0 0; }
 .tags span { border:1px solid var(--border-strong); border-radius:999px; padding:6px 10px; color:var(--muted); font-size:12px; }
 
+.links { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:10px; margin:18px 0 0; }
+.links a { display:grid; align-content:start; gap:6px; min-width:0; padding:12px 14px; border:1px solid var(--home-line); border-radius:var(--radius-md); background:var(--surface); color:var(--foreground); text-decoration:none; transition:border-color .15s ease; }
+.links a:hover { border-color:var(--accent); }
+.links a:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+.repoCard { grid-column:1 / -1; }
+.linkHead { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.linkHead b,.linkCard b { font-size:14px; overflow-wrap:anywhere; }
+.links small { color:var(--subtle); font-size:12px; overflow-wrap:anywhere; }
+.repoDescription { color:var(--muted); font-size:13px; line-height:1.55; }
+.repoMeta { display:flex; flex-wrap:wrap; gap:14px; color:var(--subtle); font:12px ui-monospace,SFMono-Regular,Consolas,monospace; }
+.linkCard { grid-template-columns:16px minmax(0,1fr); column-gap:9px; }
+.linkCard img { grid-row:span 2; align-self:center; border-radius:3px; }
 .preview { margin-top:34px; padding-top:25px; border-top:1px solid var(--border); }
 .previewColumnHead { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; min-height:55px; margin-bottom:12px; }
 .sectionKicker { margin:0 0 6px; color:var(--accent); font-size:11px; font-weight:800; letter-spacing:.12em; text-transform:uppercase; }
