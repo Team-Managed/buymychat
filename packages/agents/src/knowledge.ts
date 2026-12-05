@@ -143,7 +143,7 @@ export async function packListing(
     edges: preview.edges,
     excerpts,
     // The skill header and the third-party notice (BMC-77) wrap the body; the body itself is unchanged.
-    markdown: withSkillHeader(`${lines.join("\n").trimEnd()}\n`, { listing, title: feature.title, synthetic: options.synthetic }),
+    markdown: withSkillHeader(`${lines.join("\n").trimEnd()}\n`, { listing, title, synthetic: options.synthetic }),
     synthetic: options.synthetic,
   };
 }
