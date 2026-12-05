@@ -1,12 +1,17 @@
 import { getAddress, isAddressEqual, isHex, type Address, type Hex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import { normalize } from "viem/ens";
-import type { TypedDataSigner } from "@buymychat/vault/core";
 import {
+  claimName,
+  ClaimRefused,
+  clearBrowserDevice,
   DEVICE_DOMAIN,
   DEVICE_TYPES,
   loadOrCreateBrowserDevice,
   saveBrowserDevice,
   type BrowserDevice,
+  type ClaimStage,
+  type DeviceApproval,
 } from "@buymychat/wallet/browser";
 
 export type WalletTransaction = { to: Address; data?: Hex; value?: Hex };
@@ -128,49 +133,139 @@ function serializeTypedData(value: unknown): string {
   return JSON.stringify(value, (_key, item: unknown) => typeof item === "bigint" ? item.toString() : item);
 }
 
-/** Stores a local browser approval without registering the buyer or seller device with an API route. */
-export async function approveBrowserDeviceLocally(owner: Address, nameInput: string): Promise<BrowserDevice> {
-  const name = normalize(nameInput.trim());
-  if (!name) throw new Error("Enter the ENS name this browser device will act for.");
-  const device = await loadOrCreateBrowserDevice();
-  const existingOwner = device.approval?.owner ?? device.pocketOwner;
-  if (existingOwner && !isAddressEqual(existingOwner, owner)) {
-    throw new Error("This browser pocket belongs to another MetaMask account.");
+/** POST /api/devices refused this browser's connection (Agent context §7.15, step 2). */
+export class DeviceRefused extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
   }
-  const expiresAt = Math.floor(Date.now() / 1000) + 365 * 24 * 60 * 60;
-  const signature = await getEthereumProvider().request({
-    method: "eth_signTypedData_v4",
-    params: [owner, serializeTypedData(typedData({ owner, device: device.address, expiresAt: String(expiresAt) }))],
-  });
-  if (!isHex(signature)) throw new Error("MetaMask did not return a valid browser approval signature.");
-  const saved: BrowserDevice = {
-    ...device,
-    name,
-    pocketOwner: device.pocketOwner ?? owner,
-    approval: { owner, device: device.address, expiresAt, signature },
-  };
-  await saveBrowserDevice(saved);
-  return saved;
 }
 
-/** Uses the connected MetaMask owner for seller API signatures; no device registration route is involved. */
-export function metaMaskTypedDataSigner(owner: Address): TypedDataSigner {
-  return {
-    async signTypedData(parameters: unknown) {
-      if (await currentMetaMaskAccount().catch(() => null) !== owner) {
-        throw new Error("Reconnect the MetaMask account that controls this ENS name.");
+const REFUSALS: Record<number, string> = {
+  403: "Your ENS name's ETH address isn't this MetaMask account. Use the buymychat name you claimed with it.",
+  409: "This browser is connected to another MetaMask account. Switch to that account, or disconnect this browser with it first.",
+  410: "This browser's key was disconnected. Connect again to make a new one.",
+};
+
+// Same-origin on purpose: the route has no CORS, and the app serves it itself.
+async function registerApproval(approval: DeviceApproval, name: string): Promise<void> {
+  const response = await fetch("/api/devices", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...approval, name }),
+  });
+  if (response.ok) return;
+  const body = await response.json().catch(() => ({})) as { error?: string };
+  throw new DeviceRefused(response.status, REFUSALS[response.status] ?? body.error ?? `Connecting failed (HTTP ${response.status}).`);
+}
+
+/**
+ * Connects this browser as a device: MetaMask signs AuthorizeDevice once, and POST /api/devices registers it for the
+ * buymychat name. A key the server says was disconnected (410) is replaced by a new one, which takes one more signature.
+ */
+export async function connectBrowserDevice(owner: Address, nameInput: string): Promise<BrowserDevice> {
+  const name = normalize(nameInput.trim());
+  if (!/^[a-z0-9-]+\.buymychat\.eth$/.test(name)) throw new Error("Use your <name>.buymychat.eth name.");
+  for (let attempt = 0; ; attempt++) {
+    const device = await loadOrCreateBrowserDevice();
+    if (device.pocketOwner && !isAddressEqual(device.pocketOwner, owner)) throw new DeviceRefused(409, REFUSALS[409]!);
+    const expiresAt = Math.floor(Date.now() / 1000) + 364 * 24 * 60 * 60; // under the server's one-year cap
+    const signature = await getEthereumProvider().request({
+      method: "eth_signTypedData_v4",
+      params: [owner, serializeTypedData(typedData({ owner, device: device.address, expiresAt: String(expiresAt) }))],
+    });
+    if (!isHex(signature)) throw new Error("MetaMask did not return a valid signature.");
+    const approval: DeviceApproval = { owner, device: device.address, expiresAt, signature };
+    try {
+      await registerApproval(approval, name);
+    } catch (error) {
+      if (error instanceof DeviceRefused && error.status === 410 && attempt === 0) {
+        await clearBrowserDevice();
+        continue;
       }
-      const value = parameters as { domain: unknown; types: Record<string, unknown>; primaryType: string; message: unknown };
-      const types = {
-        EIP712Domain: [{ name: "name", type: "string" }, { name: "version", type: "string" }],
-        ...value.types,
-      };
-      const signature = await getEthereumProvider().request({
-        method: "eth_signTypedData_v4",
-        params: [owner, serializeTypedData({ domain: value.domain, types, primaryType: value.primaryType, message: value.message })],
-      });
-      if (!isHex(signature)) throw new Error("MetaMask did not return a valid request signature.");
-      return signature;
-    },
-  } as TypedDataSigner;
+      throw error;
+    }
+    const saved: BrowserDevice = { ...device, name, pocketOwner: device.pocketOwner ?? owner, approval };
+    await saveBrowserDevice(saved);
+    return saved;
+  }
+}
+
+export type ConnectionState = "connected" | "not-connected" | "refused";
+
+/**
+ * There's no device read API, so this re-sends the saved approval: the server answers 200 for the same wallet and
+ * changes nothing, 410 when the key was disconnected and 409 when another wallet holds it.
+ */
+export async function checkBrowserConnection(device: BrowserDevice | null): Promise<{ state: ConnectionState; reason?: string }> {
+  const approval = device?.approval;
+  if (!device?.name || !approval || approval.expiresAt <= Math.floor(Date.now() / 1000) || !isAddressEqual(approval.device, device.address)) {
+    return { state: "not-connected" };
+  }
+  try {
+    await registerApproval(approval, device.name);
+    return { state: "connected" };
+  } catch (error) {
+    if (!(error instanceof DeviceRefused)) throw error;
+    if (error.status === 410) await clearBrowserDevice();
+    return { state: "refused", reason: error.message };
+  }
+}
+
+const CLAIM_REFUSALS: Record<number, string> = {
+  400: "That name can't be claimed. Use 3 or more lowercase letters, numbers or hyphens, and avoid reserved names.",
+  403: "The claim signature was refused. Try again.",
+  409: "That name is taken, or this wallet already has a buymychat name. Use the one you have.",
+  429: "Too many claims right now. Wait a minute and try again.",
+  502: "The name couldn't be registered on Sepolia. Try again.",
+  503: "Free names can't be claimed right now.",
+};
+
+/**
+ * Claims <label>.buymychat.eth for this wallet with one MetaMask signature, through BMC-59's claimName: our server
+ * registers it, pays the gas and locks the name's ETH address to the wallet. It takes about 15 to 30 seconds.
+ */
+export async function claimBuymychatName(label: string, owner: Address, onProgress?: (stage: ClaimStage) => void): Promise<{ name: string; txHash: string }> {
+  try {
+    return await claimName({
+      apiUrl: "", // same origin
+      label,
+      owner,
+      onProgress,
+      sign: async (typedData) => {
+        const signature = await getEthereumProvider().request({ method: "eth_signTypedData_v4", params: [owner, serializeTypedData(typedData)] });
+        if (!isHex(signature)) throw new Error("MetaMask did not return a valid signature.");
+        return signature;
+      },
+    });
+  } catch (error) {
+    if (error instanceof ClaimRefused && CLAIM_REFUSALS[error.status]) throw new Error(CLAIM_REFUSALS[error.status]);
+    throw error;
+  }
+}
+
+/**
+ * Disconnecting, last step: this browser signs RevokeDevice with its own key, the API refuses the key from then on,
+ * and the key is deleted here. The browser version of vault logout's revokeThisDevice, which is Node-only.
+ */
+export async function revokeBrowserDevice(device: BrowserDevice): Promise<void> {
+  if (device.approval) {
+    const revocation = { owner: device.approval.owner, device: device.address, signedAt: Math.floor(Date.now() / 1000) };
+    const signature = await privateKeyToAccount(device.privateKey).signTypedData({
+      domain: DEVICE_DOMAIN,
+      types: DEVICE_TYPES,
+      primaryType: "RevokeDevice",
+      message: { ...revocation, signedAt: BigInt(revocation.signedAt) },
+    });
+    const response = await fetch("/api/devices/revoke", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...revocation, signature }),
+    });
+    // 404: the server never had this device, so there's nothing to revoke.
+    if (!response.ok && response.status !== 404) {
+      const body = await response.json().catch(() => ({})) as { error?: string };
+      throw new Error(body.error ?? `Disconnecting failed (HTTP ${response.status}).`);
+    }
+  }
+  await clearBrowserDevice();
 }
