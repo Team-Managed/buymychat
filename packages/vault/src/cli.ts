@@ -143,6 +143,10 @@ function parseCliArgs(argv: string[]): CliOptions {
           "       vault trajectory export [--conversation <id>] [--file <path>] [--limit <n>]",
           '       vault trajectory approve <sessionHash> --consent "Name One,Name Two"',
           "       vault publish <featureId> --listing <name.your-ens.eth> [--project <project.your-ens.eth>] [--db <data/graph.sqlite>]",
+          "       vault login --name <your-ens.eth> [--fund <hbar>]   approve this computer as a device in MetaMask",
+          "       vault device                                        show this device, its approval and its pocket",
+          "       vault refill <hbar>                                 top up this device's pocket from the owner's refill budget",
+          "       vault logout                                        return the pocket's HBAR to the owner and remove this device",
         ].join("\n"),
       );
       process.exit(0);
@@ -240,7 +244,15 @@ async function prepareRedactedSession(
   return { redacted, leakFindings: scanForLeaks(redacted.turns) };
 }
 
+// Handled by device-cli.ts, which is loaded only for these, so the rest of the vault never loads the Hedera SDK.
+const DEVICE_COMMANDS = new Set(["login", "device", "refill", "logout"]);
+
 export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): Promise<number> {
+  if (DEVICE_COMMANDS.has(argv[0] ?? "")) {
+    loadRepoEnv(process.cwd());
+    const { runDeviceCli } = await import("./device-cli.ts");
+    return runDeviceCli(argv, runtime);
+  }
   const opts = parseCliArgs(argv);
   loadRepoEnv(opts.repoRoot);
   const trajectoryFiles = {

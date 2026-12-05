@@ -1,0 +1,185 @@
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import http from "node:http";
+import { createPublicClient, getAddress, http as rpc, isAddress, isAddressEqual, isHex, type Address } from "viem";
+import { sepolia } from "viem/chains";
+import { privateKeyToAccount } from "viem/accounts";
+import { normalize } from "viem/ens";
+import { approvalSigner, DEVICE_DOMAIN, DEVICE_TYPES, type DeviceApproval } from "./approval.ts";
+import { loadOrCreateDevice, retireDevice, saveDevice, type DeviceFile } from "./device.ts";
+import { HASHSCAN_URL, setupPocket, type FetchFn, type SetupOptions } from "./pocket.ts";
+import { loginPage } from "./login-page.ts";
+import { budgetCall } from "./owner-calls.ts";
+
+// vault login (BMC-54, Agent context §7.15). The device asks its owner for approval in MetaMask, on a page this
+// process serves on 127.0.0.1 until BMC-43's dashboard exists. The owner signs AuthorizeDevice and funds the
+// pocket. The device registers the approval with our API, then grants the owner a recovery allowance as its
+// first transaction. No wallet key is ever typed, pasted or written to .env.
+
+export const APPROVAL_DAYS = 30;
+/** Creating the pocket's recovery allowance costs about 1.1 testnet HBAR, so less than this leaves little to spend. */
+export const MIN_FUND_HBAR = 2;
+
+export type LoginOptions = SetupOptions & {
+  /** The ENS name this device will act for. Its ETH address record must be the MetaMask account that approves. */
+  name: string;
+  apiUrl: string;
+  fundHbar?: number;
+  openBrowser?: boolean;
+  /** Resolves the name's ETH address. Defaults to ENS on Sepolia. */
+  resolveName?: (name: string) => Promise<Address | null>;
+  log?: (line: string) => void;
+  timeoutMs?: number;
+};
+
+export type LoginResult = { name: string; device: Address; owner: Address; pocket: string; recoveryTx: string | null };
+
+export function ensResolver(rpcUrl = process.env.SEPOLIA_RPC_URL || undefined) {
+  const client = createPublicClient({ chain: sepolia, transport: rpc(rpcUrl) });
+  return (name: string) => client.getEnsAddress({ name: normalize(name) });
+}
+
+function openInBrowser(url: string): void {
+  const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
+  spawn(command, [url], { stdio: "ignore", detached: true }).on("error", () => {}).unref();
+}
+
+async function readBody(request: http.IncomingMessage): Promise<Record<string, unknown>> {
+  let body = "";
+  for await (const chunk of request) {
+    body += chunk;
+    if (body.length > 10_000) throw new Error("Request too large");
+  }
+  return body ? (JSON.parse(body) as Record<string, unknown>) : {};
+}
+
+class ApiRefused extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function postJson<T>(fetchFn: FetchFn, url: string, body: unknown, refusal: string): Promise<T> {
+  const response = await fetchFn(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const reply = (await response.json().catch(() => ({}))) as T & { error?: string };
+  if (!response.ok) throw new ApiRefused(response.status, `${refusal}: ${reply.error ?? `HTTP ${response.status}`}`);
+  return reply;
+}
+
+/** The device removes itself (vault logout): it signs RevokeDevice, and our API refuses its key from then on. */
+export async function revokeThisDevice(device: DeviceFile, apiUrl: string, fetchFn: FetchFn = fetch) {
+  if (!device.approval) throw new Error("This device was never approved.");
+  const revocation = { owner: device.approval.owner, device: device.address, signedAt: Math.floor(Date.now() / 1000) };
+  const signature = await privateKeyToAccount(device.privateKey).signTypedData({
+    domain: DEVICE_DOMAIN,
+    types: DEVICE_TYPES,
+    primaryType: "RevokeDevice",
+    message: { ...revocation, signedAt: BigInt(revocation.signedAt) },
+  });
+  return postJson<{ device: Address; revokedAt: string }>(fetchFn, `${apiUrl}/api/devices/revoke`, { ...revocation, signature }, "The API refused to remove the device");
+}
+
+export function login(options: LoginOptions): Promise<LoginResult> {
+  const name = normalize(options.name); // the API accepts only the normalized form
+  const log = options.log ?? console.log;
+  const resolveName = options.resolveName ?? ensResolver();
+  const fetchFn: FetchFn = options.fetchFn ?? fetch;
+  let device: DeviceFile = loadOrCreateDevice(options);
+  // The token keeps other local pages and processes off this server; its start is the code the owner compares.
+  const token = randomBytes(16).toString("hex");
+  const code = token.slice(0, 6).toUpperCase();
+  const expiresAt = Math.floor(Date.now() / 1000) + APPROVAL_DAYS * 86400;
+  const typedData = {
+    domain: DEVICE_DOMAIN,
+    types: { EIP712Domain: [{ name: "name", type: "string" }, { name: "version", type: "string" }], AuthorizeDevice: DEVICE_TYPES.AuthorizeDevice },
+    primaryType: "AuthorizeDevice",
+    message: { owner: null, device: device.address, expiresAt: String(expiresAt) },
+  };
+  let recoveryTx: string | null = null;
+  let fatal: Error | null = null; // ends the login: the page can't go on with this key
+
+  const routes: Record<string, (body: Record<string, unknown>) => Promise<Record<string, unknown>>> = {
+    approval: async ({ owner, signature }) => {
+      if (typeof owner !== "string" || !isAddress(owner) || !isHex(signature)) throw new Error("Expected { owner, signature }");
+      const approval: DeviceApproval = { owner: getAddress(owner), device: device.address, expiresAt, signature };
+      const signer = await approvalSigner(approval);
+      if (!signer || !isAddressEqual(signer, approval.owner)) throw new Error("The signature doesn't match the connected account.");
+      const ensAddress = await resolveName(name);
+      if (!ensAddress || !isAddressEqual(ensAddress, approval.owner)) {
+        throw new Error(`${name}'s ETH address is ${ensAddress ?? "not set"}, but you approved as ${approval.owner}. Switch to that account in MetaMask, or log in with a name you control.`);
+      }
+      try {
+        await postJson(fetchFn, `${options.apiUrl}/api/devices`, { ...approval, name }, "The API refused the approval");
+      } catch (error) {
+        if (!(error instanceof ApiRefused) || error.status !== 410) throw error;
+        // The owner removed this device; its key is never accepted again. Set it aside so the next login makes a new one.
+        retireDevice(options);
+        fatal = new Error("This device key was removed by its owner. It has been set aside: run vault login again to make a new one.");
+        throw fatal;
+      }
+      device = { ...device, name, approval };
+      saveDevice(device, options);
+      log(`Approved by ${approval.owner} for ${name}, until ${new Date(expiresAt * 1000).toISOString()}.`);
+      return { ok: true };
+    },
+    funded: async () => {
+      log("Waiting for the pocket on Hedera…");
+      const setup = await setupPocket(device, options);
+      device = setup.device;
+      recoveryTx = setup.recoveryTx ?? recoveryTx;
+      log(`Pocket ${setup.pocket} is ready.${setup.recoveryTx ? ` Recovery allowance: ${HASHSCAN_URL}/transaction/${setup.recoveryTx}` : ""}`);
+      return {
+        pocket: setup.pocket,
+        pocketUrl: `${HASHSCAN_URL}/account/${setup.pocket}`,
+        recoveryUrl: setup.recoveryTx ? `${HASHSCAN_URL}/transaction/${setup.recoveryTx}` : null,
+      };
+    },
+    budget: async ({ hbar }) => {
+      if (!device.approval) throw new Error("Approve the device first.");
+      if (typeof hbar !== "number" || !(hbar > 0) || hbar > 1000) throw new Error("Choose a budget between 0 and 1000 HBAR.");
+      return budgetCall(device.approval.owner, device.address, hbar);
+    },
+    done: async () => {
+      if (!device.approval || !device.pocket) throw new Error("Approve the device and fund its pocket first.");
+      return { ok: true };
+    },
+  };
+
+  return new Promise((resolve, reject) => {
+    const server = http.createServer(async (request, response) => {
+      const [, pathToken, route] = (request.url ?? "").split("?")[0]!.split("/");
+      const send = (status: number, body: unknown, type = "application/json") => {
+        response.writeHead(status, { "Content-Type": type, "Cache-Control": "no-store" });
+        response.end(type === "application/json" ? JSON.stringify(body) : body);
+      };
+      if (pathToken !== token) return send(404, { error: "Not found" });
+      try {
+        if (request.method === "GET" && !route) {
+          return send(200, loginPage({ name, device: device.address, code, fundHbar: options.fundHbar ?? MIN_FUND_HBAR, minFundHbar: MIN_FUND_HBAR, typedData }), "text/html; charset=utf-8");
+        }
+        const handler = request.method === "POST" && route ? routes[route] : undefined;
+        if (!handler) return send(404, { error: "Not found" });
+        send(200, await handler(await readBody(request)));
+        if (route === "done") finish();
+      } catch (error) {
+        send(400, { error: error instanceof Error ? error.message : "Unknown error" });
+        if (fatal) finish(fatal);
+      }
+    });
+    const timer = setTimeout(() => finish(new Error("Login timed out. Run vault login again.")), options.timeoutMs ?? 15 * 60_000);
+    function finish(error?: Error) {
+      clearTimeout(timer);
+      server.close();
+      if (error) return reject(error);
+      resolve({ name, device: device.address, owner: device.approval!.owner, pocket: device.pocket!, recoveryTx });
+    }
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as { port: number };
+      const url = `http://127.0.0.1:${port}/${token}`;
+      log(`Approve this device in MetaMask: ${url}\nThe page should show the code ${code}.`);
+      if (options.openBrowser !== false) openInBrowser(url);
+    });
+  });
+}

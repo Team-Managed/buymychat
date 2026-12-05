@@ -3,22 +3,12 @@ import assert from "node:assert/strict";
 import { redactWithPii } from "../src/redact.ts";
 import type { SignedModelCall } from "../src/sign.ts";
 import type { Turn } from "../src/types.ts";
+import { withTestDevice } from "./device-env.ts";
 
 const KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"; // Hardhat account 0, test only
 const turn: Turn = { id: "t1", parentId: null, sessionHash: "h", role: "user", text: "Ask Priya about the deploy", timestamp: "" };
 
-function withCreatorEnv(t: test.TestContext): void {
-  const names = ["OPENAI_API_KEY", "BUYMYCHAT_API_URL", "CREATOR_ENS_NAME", "CREATOR_EVM_PRIVATE_KEY"] as const;
-  const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]));
-  t.after(() => {
-    for (const name of names) {
-      if (saved[name] === undefined) delete process.env[name];
-      else process.env[name] = saved[name];
-    }
-  });
-  delete process.env.OPENAI_API_KEY;
-  Object.assign(process.env, { BUYMYCHAT_API_URL: "https://api.test", CREATOR_ENS_NAME: "kunal.buymychat.eth", CREATOR_EVM_PRIVATE_KEY: KEY });
-}
+const withCreatorEnv = (t: test.TestContext) => withTestDevice(t, KEY, { BUYMYCHAT_API_URL: "https://api.test" });
 
 test("with no local OpenAI key, the review goes to our API as signed data, without the prompt", async (t) => {
   withCreatorEnv(t);

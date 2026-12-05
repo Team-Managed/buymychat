@@ -10,6 +10,7 @@ import { runCli } from "../src/cli.ts";
 import { buildPublishBody, defaultProjectName } from "../src/publish.ts";
 import { SIGNED_TYPES, SIGNING_DOMAIN, type SignedPublish } from "../src/sign.ts";
 import type { NodeStatus, NodeType } from "../src/types.ts";
+import { withTestDevice } from "./device-env.ts";
 
 test("the publish body holds approved nodes, edges between them and their quotes, and no other field", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-publish-"));
@@ -69,7 +70,7 @@ test("project names are ENS names under the creator, whatever the package is cal
   assert.equal(defaultProjectName("@Acme/Web App", "alice.eth"), "acme-web-app.alice.eth");
 });
 
-test("vault publish signs the approved feature with the creator's key and posts it to the API", async (t) => {
+test("vault publish signs the approved feature with the device key and posts it to the API", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-publish-cli-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "buymychat" }));
@@ -80,14 +81,8 @@ test("vault publish signs the approved feature with the creator's key and posts 
   db.close();
 
   const KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"; // Hardhat account 0, test only
-  const saved = { ...process.env };
-  t.after(() => {
-    for (const name of ["BUYMYCHAT_API_URL", "CREATOR_ENS_NAME", "CREATOR_EVM_PRIVATE_KEY"]) {
-      if (saved[name] === undefined) delete process.env[name];
-      else process.env[name] = saved[name];
-    }
-  });
-  Object.assign(process.env, { BUYMYCHAT_API_URL: "https://api.test/", CREATOR_ENS_NAME: "Kunal.buymychat.eth", CREATOR_EVM_PRIVATE_KEY: KEY });
+  // The name comes from CREATOR_ENS_NAME when set, lowercased.
+  withTestDevice(t, KEY, { BUYMYCHAT_API_URL: "https://api.test/", CREATOR_ENS_NAME: "Kunal.buymychat.eth" });
 
   let sent: { url: string; body: SignedPublish } | undefined;
   const fetchFn = (async (url: string, init: RequestInit) => {
