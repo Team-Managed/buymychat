@@ -47,3 +47,13 @@ export function setReviewStatus(db: DatabaseSync, featureId: string, nodeId: str
   }
   setNodeStatus(db, nodeId, status);
 }
+
+/** Approves every proposed node of the feature, without prompts (scripts and the MCP). Returns their IDs. */
+export function approveAll(db: DatabaseSync, featureId: string): string[] {
+  const approved: string[] = [];
+  for (const { node } of proposedNodes(db, featureId)) {
+    setReviewStatus(db, featureId, node.id, "approved");
+    approved.push(node.id);
+  }
+  return approved;
+}

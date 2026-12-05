@@ -13,7 +13,7 @@ import { creatorCredentials, postToApi } from "./api.ts";
 import { ingestSessionToDb } from "./extract.ts";
 import { parseSessionWithMeta } from "./parse.ts";
 import { buildPublishBody, defaultProjectName } from "./publish.ts";
-import { listFeatureReviews, proposedNodes, setReviewStatus, type ReviewItem } from "./review.ts";
+import { approveAll, listFeatureReviews, proposedNodes, setReviewStatus, type ReviewItem } from "./review.ts";
 import { signPublish } from "./sign.ts";
 import {
   loadKeepList,
@@ -63,6 +63,8 @@ type CliOptions = {
   consent: string[];
   listing?: string;
   project?: string;
+  approveAll: boolean;
+  reject: string[];
 };
 
 type ProcessedSessionReport = {
@@ -92,6 +94,8 @@ function parseCliArgs(argv: string[]): CliOptions {
     conversationIds: [],
     files: [],
     consent: [],
+    approveAll: false,
+    reject: [],
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -110,6 +114,10 @@ function parseCliArgs(argv: string[]): CliOptions {
       opts.listing = argv[++i]!.toLowerCase();
     } else if (arg === "--project" && argv[i + 1]) {
       opts.project = argv[++i]!.toLowerCase();
+    } else if (arg === "--approve-all") {
+      opts.approveAll = true;
+    } else if (arg === "--reject" && argv[i + 1]) {
+      opts.reject.push(argv[++i]!);
     } else if (arg === "--consent" && argv[i + 1]) {
       opts.consent.push(...argv[++i]!.split(","));
     } else if (arg === "--source" && argv[i + 1]) {
@@ -147,6 +155,7 @@ function parseCliArgs(argv: string[]): CliOptions {
           '       vault trajectory approve <sessionHash> --consent "Name One,Name Two"',
           "       vault review [--db <data/graph.sqlite>]               list features with their proposed, approved and rejected node counts",
           "       vault review <featureId>                              approve or reject the feature's proposed nodes one at a time",
+          "       vault review <featureId> [--reject <nodeId>]... [--approve-all]   no prompts: reject those nodes, then approve the rest",
           "       vault publish <featureId> --listing <name.your-ens.eth> [--project <project.your-ens.eth>] [--db <data/graph.sqlite>]",
           "       vault login --name <your-ens.eth> [--fund <hbar>]   approve this computer as a device in MetaMask",
           "       vault device                                        show this device, its approval and its pocket",
@@ -309,10 +318,27 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
   };
 
   if (opts.command === "review") {
+    if (!opts.featureId && (opts.approveAll || opts.reject.length > 0)) {
+      throw new Error("Name the feature: vault review <featureId> --approve-all");
+    }
     const db = openGraphDb(opts.dbPath, opts.repoRoot);
     try {
       if (!opts.featureId) {
         console.log(JSON.stringify({ command: "review", features: listFeatureReviews(db) }, null, 2));
+        return 0;
+      }
+      if (opts.approveAll || opts.reject.length > 0) {
+        const featureId = opts.featureId;
+        // Rejections go first, so "--reject a --approve-all" approves everything except a.
+        for (const nodeId of opts.reject) setReviewStatus(db, featureId, nodeId, "rejected");
+        const approved = opts.approveAll ? approveAll(db, featureId) : [];
+        console.log(
+          JSON.stringify(
+            { command: "review", featureId, rejected: opts.reject, approved, next: `vault publish ${featureId} --listing <name.your-ens.eth>` },
+            null,
+            2,
+          ),
+        );
         return 0;
       }
       await reviewInteractively(db, opts.featureId);
