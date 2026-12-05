@@ -1,38 +1,32 @@
 import type { Metadata } from "next";
+import { sellerParam } from "@buymychat/agents";
 import ListingGrid from "./listing-grid";
-import BrokerLedgerPanel from "./broker-ledger-panel";
 import styles from "./listing.module.css";
+import "../home-palette.css";
 import { PixelMarginArt } from "@/components/PixelMarginArt";
-import { publicApiUrl } from "@/lib/public-api";
+import { loadListings } from "./listings-data";
 
 export const metadata: Metadata = {
   title: "Listings · BuyMyChat",
   description: "Browse listings and buy an Ask, a Pack or the Chats from their sellers.",
 };
 
-export const revalidate = 30;
-
-type ListingCardData = { listing: string; seller: string; project: string; title: string | null; synthetic: boolean; nodeCount: number };
-
-export default async function ListingsPage() {
-  let listings: ListingCardData[] = [];
-  let loadError = "";
-
-  try {
-    const response = await fetch(publicApiUrl("/api/listings"), { next: { revalidate: 30 } });
-    if (!response.ok) throw new Error("The listings service returned an error.");
-    const body = await response.json() as { listings?: ListingCardData[] };
-    if (!Array.isArray(body.listings)) throw new Error("The listings response is incomplete.");
-    listings = body.listings.map(({ listing, seller, project, title, synthetic, nodeCount }) => ({ listing, seller, project, title, synthetic, nodeCount }));
-  } catch {
-    loadError = "Listings are unavailable right now. Try again shortly.";
-  }
+// ?q= searches node titles, ?seller= (or ?owner=, its other name) and ?project= filter, the same as GET /api/listings.
+export default async function ListingsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const raw = await searchParams;
+  const params = new URLSearchParams(Object.entries(raw).flatMap(([key, value]) => (typeof value === "string" ? [[key, value]] : Array.isArray(value) && value[0] ? [[key, value[0]]] : [])));
+  const filters = {
+    q: params.get("q")?.trim() || undefined,
+    seller: sellerParam(params)?.trim().toLowerCase() || undefined,
+    project: params.get("project")?.trim().toLowerCase() || undefined,
+  };
+  const page = await loadListings(filters);
 
   return (
     <>
       <PixelMarginArt side="left" layout="listing" />
       <PixelMarginArt side="right" layout="listing" />
-      <main className={styles.page}>
+      <main className={`home-page ${styles.page}`}>
         <header className={styles.header}>
           <div>
             <p className={styles.kicker}>LISTINGS</p>
@@ -43,8 +37,7 @@ export default async function ListingsPage() {
         </header>
 
         <section className={styles.listingLayout} aria-label="Listings">
-          <ListingGrid initialListings={listings} initialError={loadError} />
-          <BrokerLedgerPanel />
+          <ListingGrid page={page} filters={filters} />
         </section>
       </main>
     </>
