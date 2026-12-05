@@ -7,4 +7,3 @@ export * from "./ledger.ts";
 export * from "./model.ts";
 export * from "./publish.ts";
 export * from "./store.ts";
-export * from "./ens.ts";

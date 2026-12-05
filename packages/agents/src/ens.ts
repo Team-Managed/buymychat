@@ -1,4 +1,4 @@
-import { slugifyPackName, type GraphNode } from "@buymychat/vault";
+import type { GraphNode } from "@buymychat/vault";
 import {
   bytesToHex,
   createPublicClient,
@@ -465,6 +465,12 @@ export function parseUsdDecimalString(raw: string | null | undefined): number | 
     throw new Error(`Invalid USD decimal price: "${raw}"`);
   }
   return value;
+}
+
+// A feature title as an ENS label: lowercase letters, digits and dashes, at most 64 characters.
+function slugifyPackName(title: string): string {
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
+  return slug || "feature-pack";
 }
 
 function cleanText(value: string | null | undefined): string | null {
