@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 560" fill="none">
+  <defs>
+    <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".7" fill="#D5F2E3" fill-opacity=".17"/></pattern>
+    <marker id="arrow-mint" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M1 1 6 4 1 7" stroke="#D5F2E3" stroke-width="1.2"/></marker>
+    <marker id="arrow-coral" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M1 1 6 4 1 7" stroke="#EF233C" stroke-width="1.2"/></marker>
+    <marker id="arrow-green" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M1 1 6 4 1 7" stroke="#73BA9B" stroke-width="1.2"/></marker>
+  </defs>
+  <path fill="url(#dots)" d="M0 0h900v560H0z"/>
+  <g stroke-linecap="square" stroke-dasharray="12 4" stroke-width="11">
+    <path d="M-35 128h90l45 45 42 42h94l44 45 47 48h72l54-54 46-46 42-42h84l46 46 45 45h150" stroke="#D5F2E3" marker-mid="url(#arrow-mint)"/>
+    <path d="M-35 248h135l45 45h82l45-45h88l43-43h80l45 45h88l45 45h82l45-45h132" stroke="#EF233C" marker-mid="url(#arrow-coral)"/>
+    <path d="M-35 340h84l45-45h84l45 45h92l44 44h74l46-46h87l46-46h88l45 45h160" stroke="#73BA9B" marker-mid="url(#arrow-green)"/>
+    <path d="M-35 447h145l44-44h92l44 44h95l44-44h88l44 44h92l45-45h91l46 45h118" stroke="#D5F2E3" marker-mid="url(#arrow-mint)"/>
+  </g>
+  <g stroke-linecap="square" stroke-dasharray="12 4" stroke-width="11" opacity=".78">
+    <path d="M-35 198h62l43 43h79l44 44h82l44-44h92l45-45h86l44 44h95l44 44h90l45-45h135" stroke="#003E1F"/>
+    <path d="M-35 389h95l45-45h88l44 44h91l45 45h89l44-44h94l45-45h78l44 44h160" stroke="#D90429"/>
+  </g>
+</svg>
