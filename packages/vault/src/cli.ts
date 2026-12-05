@@ -95,14 +95,14 @@ function parseCliArgs(argv: string[]): CliOptions {
     const arg = argv[i];
     if (arg === "ingest" || arg === "ingest-parse") {
       opts.command = arg;
-    } else if (arg === "trajectory" && (argv[i + 1] === "export" || argv[i + 1] === "approve")) {
-      opts.command = argv[++i] === "export" ? "trajectory-export" : "trajectory-approve";
-      if (opts.command === "trajectory-approve" && argv[i + 1] && !argv[i + 1]!.startsWith("--")) {
-        opts.sessionHash = argv[++i]!;
+    } else if (arg === "trajectory") {
+      const sub = argv[++i];
+      if (sub !== "export" && sub !== "approve") {
+        throw new Error("Usage: vault trajectory <export|approve>. Run vault --help.");
       }
-    } else if (arg === "publish" && argv[i + 1] && !argv[i + 1]!.startsWith("--")) {
+      opts.command = sub === "export" ? "trajectory-export" : "trajectory-approve";
+    } else if (arg === "publish") {
       opts.command = "publish";
-      opts.featureId = argv[++i]!;
     } else if (arg === "--listing" && argv[i + 1]) {
       opts.listing = argv[++i]!.toLowerCase();
     } else if (arg === "--project" && argv[i + 1]) {
@@ -146,6 +146,13 @@ function parseCliArgs(argv: string[]): CliOptions {
         ].join("\n"),
       );
       process.exit(0);
+    } else if (!arg!.startsWith("-") && opts.command === "publish" && !opts.featureId) {
+      opts.featureId = arg;
+    } else if (!arg!.startsWith("-") && opts.command === "trajectory-approve" && !opts.sessionHash) {
+      opts.sessionHash = arg;
+    } else {
+      // Never fall back to the default command: a mistyped publish must not start a paid ingest.
+      throw new Error(`Unknown argument "${arg}". Run vault --help.`);
     }
   }
   return opts;

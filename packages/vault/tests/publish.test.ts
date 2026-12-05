@@ -101,7 +101,8 @@ test("vault publish signs the approved feature with the creator's key and posts 
   const origLog = console.log;
   console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
   try {
-    assert.equal(await runCli(["publish", "feat", "--listing", "x402.kunal.buymychat.eth", "--repo", dir], { fetchFn }), 0);
+    // The feature ID may come after the flags.
+    assert.equal(await runCli(["publish", "--listing", "x402.kunal.buymychat.eth", "--repo", dir, "feat"], { fetchFn }), 0);
   } finally {
     console.log = origLog;
   }
@@ -120,4 +121,12 @@ test("vault publish signs the approved feature with the creator's key and posts 
   });
   assert.equal(signer, privateKeyToAccount(KEY).address);
   assert.match(logs.join("\n"), /"ok": true/);
+});
+
+test("a mistyped command stops with an error instead of falling back to a paid ingest", async () => {
+  await assert.rejects(runCli(["publish"]), /Usage: vault publish/);
+  await assert.rejects(runCli(["trajectory"]), /Usage: vault trajectory/);
+  await assert.rejects(runCli(["trajectory", "exprot"]), /Usage: vault trajectory/);
+  await assert.rejects(runCli(["ingest", "oops"]), /Unknown argument "oops"/);
+  await assert.rejects(runCli(["publish", "feat", "extra"]), /Unknown argument "extra"/);
 });
