@@ -1,5 +1,6 @@
 import readline from "node:readline/promises";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
+import { postToApi, sellerCredentials, signWithdraw } from "@buymychat/vault";
 import { createPayment, HASHSCAN_URL, readDevice, type DeviceFile } from "@buymychat/wallet";
 import { createBuyer, sepoliaEns, type Ens, type Product } from "buymychat-mcp/buyer";
 import { parseLinks } from "./records.ts";
@@ -194,8 +195,16 @@ export function createSession(ctx: Context) {
       options: { chat: { type: "string" } },
       positionals: [1, 1],
       usage: "withdraw <label> [--chat <chatHash>]",
-      run: async () => {
-        throw notYet("Withdraw", "BMC-80");
+      run: async ({ values, positionals }) => {
+        const creds = sellerCredentials(ctx.env);
+        const listing = underMe(positionals[0]!);
+        const chat = values.chat ? String(values.chat) : undefined;
+        const question = chat
+          ? `Take chat ${chat} out of ${listing}'s Chats? It comes off sale, and earlier buyers can't download it again.`
+          : `Withdraw ${listing}? It comes off sale for everyone, and earlier buyers can't download it again.`;
+        if (!yes && !(await ctx.confirm(question))) throw new Error("Nothing was withdrawn.");
+        const signed = await signWithdraw({ seller: creds.seller, listing, ...(chat ? { chat } : {}) }, creds.account);
+        return postToApi<Row>(creds.apiUrl, "/api/withdraw", signed, ctx.fetchFn);
       },
     },
   };
@@ -282,6 +291,8 @@ export function render(command: string, reply: Row): string[] {
       ];
     case "price":
       return [`${ens(String(r.listing))}  ${priceLine(r.pricesUsd as Partial<Record<Product, string>>)}`];
+    case "withdraw":
+      return [mint(`Withdrawn: ${r.chat ? `chat ${r.chat} of ` : ""}${r.listing}`), dim(JSON.stringify(r))];
     case "project":
       return [`${ens(String(r.project))} members:`, ...((r.members as string[]).length ? (r.members as string[]).map((m) => `  ${ens(m)}`) : [dim("  none listed: only the project's owner can publish into it")])];
     default:
