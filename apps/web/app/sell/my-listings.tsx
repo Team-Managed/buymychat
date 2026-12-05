@@ -10,13 +10,14 @@ import { Price, SyntheticBadge, TxLink } from "@/components/ui/domain";
 import { PartnerLogo } from "@/components/PartnerLogo";
 import type { BrowserDevice } from "@buymychat/wallet/browser";
 import { readAskPrice } from "@/lib/listing-ens";
-import { publicApiUrl } from "@/lib/public-api";
+import { publicApiBase, publicApiUrl } from "@/lib/public-api";
 import { shortenAddress } from "@/lib/format-address";
 import { getEthereumProvider } from "@/lib/browser-wallet";
 import { parseGithub } from "@/lib/github";
 import { withdraw } from "@/lib/sell-deps";
 import { loadDrafts, type DraftChat, type ListingDraft } from "@/lib/sell-drafts";
-import { checkListingRecords, writeListingEnsRecords, type ListingRecordInput } from "@/lib/sell-ens";
+import { clearListingCalls, listingRecordCalls, priceCalls } from "@buymychat/wallet/ens-records";
+import { recordProblem, sendEnsCalls, sepoliaChain, type ListingRecordInput } from "@/lib/sell-ens";
 import styles from "./seller-dashboard.module.css";
 
 type Listing = {
@@ -166,22 +167,31 @@ function ListingEditor({ listing, seller, onDone }: { listing: ListingRow; selle
   });
   const ref = parseGithub(github);
   const input: ListingRecordInput = {
-    owner: seller,
+    seller,
     label: listing.listing.slice(0, -(seller.length + 1)),
     title: listing.title ?? listing.listing,
     project: listing.project && listing.project !== seller ? listing.project : "",
-    askPrice, packPrice, chatsPrice,
+    askPriceUsd: askPrice,
+    packPriceUsd: packPrice,
+    chatsPriceUsd: chatsPrice,
     tags: listing.tags,
     synthetic: listing.synthetic,
-    github: ref ? `${ref.owner}/${ref.repo}` : "",
+    github: ref ? `${ref.owner}/${ref.repo}` : undefined,
     links,
+    apiUrl: publicApiBase,
   };
-  const problem = github && !ref ? "The GitHub repo should look like owner/repo." : checkListingRecords(input);
+  const problem = github && !ref ? "The GitHub repo should look like owner/repo." : recordProblem(input);
+  const onlyPrices = (ref ? `${ref.owner}/${ref.repo}` : "") === listing.github && JSON.stringify(links) === JSON.stringify(listing.links);
 
   async function save() {
     setBusy(true);
     try {
-      await writeListingEnsRecords(await walletAccount(), input);
+      const chain = await sepoliaChain(await walletAccount());
+      // Prices alone: BMC-60's priceCalls rewrites only the three price records. Repo or links too: every record.
+      const calls = onlyPrices
+        ? await priceCalls(listing.listing, { askPriceUsd: askPrice, packPriceUsd: packPrice, chatsPriceUsd: chatsPrice }, { client: chain.client })
+        : (await listingRecordCalls(input, { client: chain.client, wallet: chain.account })).calls;
+      await sendEnsCalls(chain, calls);
       onDone(`${listing.listing}'s records are updated.`, true);
     } catch (error) {
       onDone(error instanceof Error ? error.message : "The ENS write failed.", false);
@@ -201,7 +211,7 @@ function ListingEditor({ listing, seller, onDone }: { listing: ListingRow; selle
       <label><span>Links · one per line, Label = https://…</span><textarea className={styles.input} rows={3} value={linksText} onChange={(event) => setLinksText(event.target.value)} /></label>
       <div className={styles.editorActions}>
         <button type="button" className={styles.buttonPrimary} disabled={busy || Boolean(problem)} onClick={() => void save()}>{busy ? "Waiting for MetaMask…" : "Save to ENS"}</button>
-        <span className={problem ? styles.errorText : styles.muted}>{problem ?? "Rewrites this listing's records in one Sepolia transaction. An empty price means not for sale."}</span>
+        <span className={problem ? styles.errorText : styles.muted}>{problem ?? (onlyPrices ? "Rewrites the three price records in one Sepolia transaction. An empty price means not for sale." : "Rewrites this listing's records in one Sepolia transaction.")}</span>
       </div>
     </div>
   );
@@ -209,6 +219,7 @@ function ListingEditor({ listing, seller, onDone }: { listing: ListingRow; selle
 
 export default function MyListings({ seller, device }: { seller: string; device: BrowserDevice }) {
   const [editing, setEditing] = useState("");
+  const [withdrawn, setWithdrawn] = useState("");
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
   const [drafts, setDrafts] = useState<{ listings: ListingDraft[]; chats: DraftChat[] }>({ listings: [], chats: [] });
   const [listings, setListings] = useState<ListingRow[]>([]);
@@ -253,8 +264,21 @@ export default function MyListings({ seller, device }: { seller: string; device:
     if (!window.confirm(`Withdraw ${what}? Nobody can buy it or download it again, including earlier buyers. Sales history stays.`)) return;
     try {
       await withdraw(device, { seller, listing, chat: chat?.chatHash });
-      setMessage({ text: `Withdrew ${what}. Its ENS records stay until you clear them.`, ok: true });
+      setMessage({ text: `Withdrew ${what}.${chat ? "" : " Its ENS records stay until you clear them."}`, ok: true });
+      if (!chat) setWithdrawn(listing);
       setRefreshKey((key) => key + 1);
+    } catch (error) {
+      setMessage({ text: errorText(error), ok: false });
+    }
+  }
+
+  /** "Also clear the ENS records" after a withdraw: BMC-60's clearListingCalls, one MetaMask transaction. */
+  async function clearRecords(listing: string) {
+    try {
+      const chain = await sepoliaChain(await walletAccount());
+      await sendEnsCalls(chain, await clearListingCalls(listing, { client: chain.client }));
+      setMessage({ text: `${listing}'s ENS records are cleared.`, ok: true });
+      setWithdrawn("");
     } catch (error) {
       setMessage({ text: errorText(error), ok: false });
     }
@@ -328,6 +352,7 @@ export default function MyListings({ seller, device }: { seller: string; device:
           <EmptyState title="No published listings yet" description="Import chats into a listing above, review it and publish. It shows up here." />
         )}
         {message ? <p className={message.ok ? styles.successText : styles.errorText} role={message.ok ? "status" : "alert"}>{message.text}</p> : null}
+        {withdrawn ? <button type="button" className={styles.buttonSecondary} onClick={() => void clearRecords(withdrawn)}>Also clear the ENS records of {withdrawn}</button> : null}
         {unpublished.length ? (
           <ul className={styles.draftList} aria-label="Drafts in this browser">
             {unpublished.map((draft) => (

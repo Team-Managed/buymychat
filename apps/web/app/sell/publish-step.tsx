@@ -11,9 +11,10 @@ import { PartnerLogo } from "@/components/PartnerLogo";
 import { getEthereumProvider } from "@/lib/browser-wallet";
 import { parseGithub } from "@/lib/github";
 import { publicApiBase, publicApiUrl } from "@/lib/public-api";
-import { READY, publishProject, uploadChat } from "@/lib/sell-deps";
+import { uploadChat } from "@/lib/sell-deps";
 import { publishBody, type DraftChat, type ListingDraft, type PublishSettings } from "@/lib/sell-drafts";
-import { checkListingRecords, listingRecordValues, writeListingEnsRecords, type ListingRecordInput } from "@/lib/sell-ens";
+import { listingRecordCalls } from "@buymychat/wallet/ens-records";
+import { previewTexts, recordProblem, sendEnsCalls, sepoliaChain, type ListingRecordInput } from "@/lib/sell-ens";
 import { LinkCard, RepoCard } from "./rich-links";
 import type { Notice } from "./sell-workbench";
 import styles from "./sell.module.css";
@@ -70,20 +71,23 @@ export default function PublishStep({ draft, chats, seller, device, onSettings, 
     return () => { active = false; };
   }, [seller]);
 
+  // A project is optional (BMC-60): empty means none. Older drafts may hold the seller's own name, which is never a project.
+  const project = settings.project.trim() === seller ? "" : settings.project.trim();
   const records: ListingRecordInput = {
-    owner: seller,
+    seller,
     label: draft.label,
     title: draft.title.trim(),
-    project: settings.project,
-    askPrice: settings.askPrice,
-    packPrice: settings.packPrice,
-    chatsPrice: settings.chatsPrice,
+    project,
+    askPriceUsd: settings.askPrice,
+    packPriceUsd: settings.packPrice,
+    chatsPriceUsd: settings.chatsPrice,
     tags: settings.tags,
+    apiUrl: publicApiBase,
     synthetic: draft.nodes.some((node) => node.synthetic),
-    github: github ?? "",
+    github: github ?? undefined,
     links: settings.links.filter((link) => link.label.trim() || link.url.trim()),
   };
-  const body = useMemo(() => publishBody(draft, seller, listing, publishProject(draft.settings.project, seller)), [draft, seller, listing]);
+  const body = useMemo(() => publishBody(draft, seller, listing, project), [draft, seller, listing, project]);
   const bodyBytes = new TextEncoder().encode(JSON.stringify(body)).length;
   const root = draft.nodes.find((node) => node.id === draft.rootId);
   const approvedKnowledge = draft.nodes.filter((node) => node.status === "approved" && node.id !== draft.rootId && node.type !== "chat").length;
@@ -92,13 +96,14 @@ export default function PublishStep({ draft, chats, seller, device, onSettings, 
     approvedKnowledge === 0 ? "Approve at least one node in step 3." :
     settings.github && !github ? "The GitHub repo should look like owner/repo." :
     bodyBytes > MAX_PUBLISH_BYTES ? `This listing is ${Math.ceil(bodyBytes / 1024)} KB; one publish takes 512 KB. Move some nodes to another listing, or reject some.` :
-    checkListingRecords(records);
+    recordProblem(records);
 
   async function writeRecords(account: Address) {
     setBusy("records");
     onNotice({ kind: "info", text: "Confirm the ENS record transactions in MetaMask (Sepolia)…" });
-    const written = await writeListingEnsRecords(account, records);
-    return written.listing;
+    const chain = await sepoliaChain(account);
+    const { calls } = await listingRecordCalls(records, { client: chain.client, wallet: chain.account });
+    await sendEnsCalls(chain, calls);
   }
 
   async function publish(confirmed = false) {
@@ -170,7 +175,7 @@ export default function PublishStep({ draft, chats, seller, device, onSettings, 
 
   const setLink = (index: number, patch: Partial<{ label: string; url: string }>) =>
     onSettings({ links: settings.links.map((link, i) => i === index ? { ...link, ...patch } : link) });
-  const validLinks = records.links.filter((link) => { try { return new URL(link.url).protocol === "https:" && link.label.trim(); } catch { return false; } });
+  const validLinks = (records.links ?? []).filter((link) => { try { return new URL(link.url).protocol === "https:" && link.label.trim(); } catch { return false; } });
 
   return (
     <article className={styles.panel} id="sell-publish">
@@ -207,7 +212,7 @@ export default function PublishStep({ draft, chats, seller, device, onSettings, 
           </select>
           <small className={styles.fieldHint}>
             {projects === null ? "Looking for projects that list you as a member…" : projects.length ? "Only projects that list you as a member are offered." : "No project lists you as a member yet."}
-            {" "}{READY.members ? null : <span className={styles.comingSoon}>Create a project · coming soon</span>}
+            {" "}Create one under My listings → Members.
           </small>
         </label>
         <label className={styles.field}>
@@ -246,7 +251,7 @@ export default function PublishStep({ draft, chats, seller, device, onSettings, 
       <div className={styles.ensPreview}>
         <p className={styles.kicker}><PartnerLogo name="ens" size={13} decorative /> ENS records MetaMask will write</p>
         <strong>{listing}</strong>
-        {listingRecordValues(records, listing).map(([key, value]) => (
+        {previewTexts(records).map(([key, value]) => (
           <div key={key}><code>{key}</code><span>{value || <em>empty: not set</em>}</span></div>
         ))}
       </div>

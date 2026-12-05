@@ -173,7 +173,6 @@
 .chatCards { display: grid; gap: 10px; }
 .chatCard { display: grid; gap: 10px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
 .chatCard b { font-size: 14px; font-weight: 600; }
-.comingSoon { padding: 5px 9px; border: 1px dashed var(--border-strong); border-radius: var(--radius-pill); color: var(--subtle); font-size: 12px; }
 .fullChatOn { display: inline-flex; align-items: center; gap: 6px; color: var(--mint); font-size: 13px; }
 .fullChatBox { flex-basis: 100%; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--warning) 50%, transparent); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--warning) 6%, transparent); }
 .fullChatBox p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }

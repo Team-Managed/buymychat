@@ -3,17 +3,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import type { BrowserDevice } from "@buymychat/wallet/browser";
 import { publicApiUrl } from "@/lib/public-api";
 
-// /sell's calls into other tickets' contracts (Agent context), one function each. Work that hasn't landed yet stays
-// behind its flag, and the page says "coming soon", until its ticket merges to main.
-export const READY = {
-  /** BMC-60: projectRecordCalls, membersCalls and clearListingCalls in @buymychat/wallet/ens-records. */
-  members: false,
-};
-
-/** BMC-60 makes a listing's project optional. Until then the publish body needs one, and the seller's own name passes. */
-export function publishProject(project: string, seller: string): string {
-  return project.trim() || seller;
-}
+// /sell's calls into other tickets' API contracts (Agent context), one function each.
 
 async function post(route: string, body: unknown): Promise<Record<string, unknown>> {
   const response = await fetch(publicApiUrl(route), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
