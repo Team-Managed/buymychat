@@ -476,7 +476,7 @@ export default function CreatorDashboard() {
               <div>
                 <p className={styles.stepLabel}>OPTIONAL / BUYING FROM THIS BROWSER</p>
                 <h2>Top up your browser pocket</h2>
-                <p>Publishing doesn&apos;t need a pocket. Top up at least 2 HBAR of testnet HBAR only if this browser should also buy; it goes to your own device address.</p>
+                <p>Publishing doesn&apos;t need a pocket. Top up at least 2 testnet HBAR only if this browser should also buy; it goes to your own device address.</p>
                 <a href="https://portal.hedera.com/faucet" target="_blank" rel="noreferrer">Get free testnet HBAR ↗</a>
                 {lastTx ? <p className={styles.txRow}>Top-up transaction <TxLink txId={lastTx} /></p> : null}
               </div>
