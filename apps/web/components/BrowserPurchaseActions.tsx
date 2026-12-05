@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { SyntheticBadge, TxLink } from "@/components/ui/domain";
+import BrowserBuyerSetup from "./BrowserBuyerSetup";
+import { publicApiUrl } from "@/lib/public-api";
 import styles from "./browser-purchase.module.css";
 
 type CreatePayment = typeof import("@buymychat/wallet/browser").createPayment;
@@ -37,6 +39,12 @@ type FeaturePack = {
   synthetic?: boolean;
 };
 
+type SavedPurchaseReceipt = {
+  mode: "ask" | "pack";
+  txId: string | null;
+  purchasedAt: string;
+};
+
 function decodeBase64Json<T>(encoded: string): T {
   const normalized = encoded.replace(/-/g, "+").replace(/_/g, "/");
   const binary = atob(normalized);
@@ -61,6 +69,22 @@ function transactionFrom(value: unknown): string | null {
 }
 
 const SESSION_SPEND_KEY = "buymychat:buyer-spend-usd";
+const PURCHASE_RECEIPT_PREFIX = "buymychat:purchase-receipt:v1:";
+
+function purchaseReceiptKey(listing: string, deviceAddress: string) {
+  return `${PURCHASE_RECEIPT_PREFIX}${encodeURIComponent(listing.toLowerCase())}:${deviceAddress.toLowerCase()}`;
+}
+
+function parseSavedPurchaseReceipt(value: string | null): SavedPurchaseReceipt | null {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value) as Partial<SavedPurchaseReceipt>;
+    if ((parsed.mode !== "ask" && parsed.mode !== "pack") || typeof parsed.purchasedAt !== "string" || !Number.isFinite(Date.parse(parsed.purchasedAt))) return null;
+    return { mode: parsed.mode, txId: typeof parsed.txId === "string" && parsed.txId ? parsed.txId : null, purchasedAt: parsed.purchasedAt };
+  } catch {
+    return null;
+  }
+}
 
 function readSessionSpendUsd() {
   try {
@@ -124,13 +148,33 @@ export default function BrowserPurchaseActions({
   const [answer, setAnswer] = useState<PurchaseAnswer | null>(null);
   const [pack, setPack] = useState<FeaturePack | null>(null);
   const [transaction, setTransaction] = useState("");
+  const [savedReceipt, setSavedReceipt] = useState<SavedPurchaseReceipt | null>(null);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [spentUsd, setSpentUsd] = useState(0);
+  const [setupIntent, setSetupIntent] = useState<PendingPurchase["mode"] | null>(null);
+  const [setupRequiredHbar, setSetupRequiredHbar] = useState<number | null>(null);
 
   useEffect(() => {
     setSpentUsd(readSessionSpendUsd());
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    setSavedReceipt(null);
+    void (async () => {
+      try {
+        const { readBrowserDevice } = await import("@buymychat/wallet/browser");
+        const device = await readBrowserDevice();
+        if (!device) return;
+        const receipt = parseSavedPurchaseReceipt(localStorage.getItem(purchaseReceiptKey(listing, device.address)));
+        if (active) setSavedReceipt(receipt);
+      } catch {
+        // Receipt recovery is best-effort when browser storage is unavailable.
+      }
+    })();
+    return () => { active = false; };
+  }, [listing]);
 
   async function prepare(mode: PendingPurchase["mode"]) {
     setBusy("quote");
@@ -140,7 +184,17 @@ export default function BrowserPurchaseActions({
     setTransaction("");
     try {
       if (mode === "ask" && !question.trim()) throw new Error("Enter a question first.");
-      const url = `/api/l/${encodeURIComponent(listing)}/${mode === "ask" ? "ask" : "pack"}`;
+      const { browserPocketStatus, readBrowserDevice } = await import("@buymychat/wallet/browser");
+      const savedDevice = await readBrowserDevice();
+      const pocket = savedDevice ? await browserPocketStatus(savedDevice).catch(() => null) : null;
+      const approval = savedDevice?.approval;
+      const approvalIsValid = Boolean(savedDevice?.name && approval && approval.device.toLowerCase() === savedDevice.address.toLowerCase() && approval.expiresAt > Math.floor(Date.now() / 1000));
+      if (!savedDevice?.pocket || !pocket?.pocket || !approvalIsValid || (pocket.recoveryHbar ?? 0) <= 0) {
+        setSetupIntent(mode);
+        setSetupRequiredHbar(null);
+        return;
+      }
+      const url = publicApiUrl(`/api/l/${encodeURIComponent(listing)}/${mode === "ask" ? "ask" : "pack"}`);
       const method = mode === "ask" ? "POST" : "GET";
       const response = await fetch(url, {
         method,
@@ -169,6 +223,12 @@ export default function BrowserPurchaseActions({
       const description = resource.description ?? required.description ?? `${mode} from ${listing}`;
       const priceUsd = usdPriceFromDescription(description);
       if (!Number.isFinite(priceUsd)) throw new Error("The listing did not include its USD price with the HBAR quote.");
+      const priceHbar = amount / 1e8;
+      if (pocket.balanceHbar + 1e-8 < priceHbar) {
+        setSetupIntent(mode);
+        setSetupRequiredHbar(priceHbar);
+        return;
+      }
       setPending({
         mode,
         method,
@@ -176,7 +236,7 @@ export default function BrowserPurchaseActions({
         ...(mode === "ask" ? { body: { question: question.trim() } } : {}),
         requirement,
         resource,
-        priceHbar: amount / 1e8,
+        priceHbar,
         priceUsd,
         description,
       });
@@ -214,6 +274,16 @@ export default function BrowserPurchaseActions({
 
     const txId = withTransaction(response.headers.get("PAYMENT-RESPONSE"));
     setTransaction(txId ?? "");
+    const receipt: SavedPurchaseReceipt = { mode: purchase.mode, txId, purchasedAt: new Date().toISOString() };
+    setSavedReceipt(receipt);
+    try {
+      const { readBrowserDevice } = await import("@buymychat/wallet/browser");
+      const device = await readBrowserDevice();
+      if (device) localStorage.setItem(purchaseReceiptKey(listing, device.address), JSON.stringify(receipt));
+    } catch {
+      // Keep the current-page receipt visible even if it cannot be saved for a later visit.
+    }
+    window.dispatchEvent(new CustomEvent("buymychat:sale-completed", { detail: { listing, txId } }));
     const nextSpentUsd = Math.round((Math.max(readSessionSpendUsd(), spentUsd) + purchase.priceUsd) * 100) / 100;
     try { sessionStorage.setItem(SESSION_SPEND_KEY, String(nextSpentUsd)); } catch { /* Keep the in-memory cap for this page if storage is unavailable. */ }
     setSpentUsd(nextSpentUsd);
@@ -229,7 +299,7 @@ export default function BrowserPurchaseActions({
       }
     }
     setPending(null);
-    setNotice(purchase.mode === "ask" ? "Paid answer received." : "Pack purchased. JSON and Markdown downloads have started.");
+    setNotice(purchase.mode === "ask" ? "Paid answer received." : "Pack purchased. Downloads started.");
   }
 
   async function confirmPurchase() {
@@ -241,8 +311,10 @@ export default function BrowserPurchaseActions({
       if (!paymentHeader) {
         const { browserPocketStatus, createPayment, readBrowserDevice, saveBrowserDevice } = await import("@buymychat/wallet/browser");
         let device: BrowserDevice | null = await readBrowserDevice();
-        if (!device?.approval || !device.name) throw new Error("Approve this browser device in the wallet before buying.");
-        if (device.approval.expiresAt <= Math.floor(Date.now() / 1000)) throw new Error("This browser approval expired. Approve it again in the wallet.");
+        if (!device) throw new Error("Set up a browser pocket on this listing before buying.");
+        if (!device.name || !device.approval || device.approval.device.toLowerCase() !== device.address.toLowerCase() || device.approval.expiresAt <= Math.floor(Date.now() / 1000)) {
+          throw new Error("Approve this browser with an ENS name on the listing before buying.");
+        }
         const pocket = await browserPocketStatus(device);
         if (!pocket.pocket) throw new Error("Fund this browser's pocket in the wallet before buying.");
         if ((pocket.recoveryHbar ?? 0) <= 0) throw new Error("The pocket has no recovery allowance yet. Open the wallet to finish setup.");
@@ -273,7 +345,7 @@ export default function BrowserPurchaseActions({
     <section className={styles.panel} aria-label="Buy from this listing">
       <p className={styles.kicker}>BUY FROM THE BROWSER</p>
       <h2>Ask or get the pack</h2>
-      <p className={styles.intro}>The exact HBAR price comes from the paid route. Nothing is signed or paid until you confirm the quoted price. <a href="/buy">Set up buying ↗</a></p>
+      <p className={styles.intro}>The exact HBAR price comes from the paid route. First-time wallet setup stays here; nothing is paid until you confirm the quoted price.</p>
       <label className={styles.label} htmlFor="buyer-question">Ask this listing</label>
       <textarea id="buyer-question" className={styles.question} maxLength={2000} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="What do you need to know?" />
       <div className={styles.actions}>
@@ -282,8 +354,28 @@ export default function BrowserPurchaseActions({
       </div>
       <p className={styles.cap}>Browser session spend · ${spentUsd.toFixed(2)} of ${maxSpendUsd.toFixed(2)} USD used · ${Math.max(0, maxSpendUsd - spentUsd).toFixed(2)} remaining</p>
 
+      {setupIntent ? (
+        <div className={styles.backdrop} role="presentation">
+          <section className={styles.setupDialog} role="dialog" aria-modal="true" aria-labelledby="buyer-setup-title">
+            <BrowserBuyerSetup
+              requiredHbar={setupRequiredHbar}
+              onCancel={() => { setSetupIntent(null); setSetupRequiredHbar(null); }}
+              onReady={() => { const intent = setupIntent; setSetupIntent(null); setSetupRequiredHbar(null); void prepare(intent); }}
+            />
+          </section>
+        </div>
+      ) : null}
+
       {notice ? <p className={styles.notice} role="status">{notice}</p> : null}
-      {transaction ? <p className={styles.tx}>HashScan receipt <TxLink txId={transaction} /></p> : null}
+      {transaction && !pack ? <p className={styles.tx}>HashScan receipt <TxLink txId={transaction} /></p> : null}
+
+      {savedReceipt && !pending && !busy && !answer && !pack && !transaction ? (
+        <article className={styles.result} aria-label="Previous purchase receipt">
+          <div className={styles.resultHead}><strong>Previous purchase</strong><span>{savedReceipt.mode === "pack" ? "Feature pack" : "Paid answer"}</span></div>
+          <p className={styles.finePrint}>Purchased {new Date(savedReceipt.purchasedAt).toLocaleString()}</p>
+          {savedReceipt.txId ? <p className={styles.tx}>HashScan receipt <TxLink txId={savedReceipt.txId} /></p> : <p className={styles.finePrint}>Payment confirmed.</p>}
+        </article>
+      ) : null}
 
       {answer ? (
         <article className={styles.result}>
@@ -296,11 +388,29 @@ export default function BrowserPurchaseActions({
       {pack ? (
         <article className={styles.result}>
           <div className={styles.resultHead}><strong>{pack.feature?.title ?? "Feature pack"}</strong>{resultSynthetic ? <SyntheticBadge /> : null}</div>
-          <p className={styles.intro}>{pack.nodes?.length ?? 0} nodes · {pack.excerpts?.length ?? 0} redacted excerpts</p>
-          {pack.excerpts?.length ? <ul className={styles.excerpts}>{pack.excerpts.slice(0, 5).map((excerpt) => <li key={`${excerpt.nodeId}-${excerpt.sessionHash}`}><span>Session {excerpt.sessionHash}</span><p>{excerpt.text}</p></li>)}</ul> : null}
-          <div className={styles.actions}>
-            <button className={styles.secondary} onClick={() => downloadText(`${listing}-pack.json`, JSON.stringify(pack, null, 2) + "\n", "application/json")}>Download JSON</button>
-            {pack.markdown ? <button className={styles.secondary} onClick={() => downloadText(`${listing}-pack.md`, pack.markdown!, "text/markdown;charset=utf-8")}>Download Markdown</button> : null}
+          <div className={styles.resultColumns}>
+            <section className={styles.dataColumn} aria-labelledby="pack-data-title">
+              <h3 id="pack-data-title">Data</h3>
+              <p className={styles.intro}>{pack.nodes?.length ?? 0} nodes · {pack.excerpts?.length ?? 0} redacted excerpts</p>
+              {pack.excerpts?.length ? (
+                <ul className={styles.excerptSamples} aria-label="Pack excerpt samples">
+                  {pack.excerpts.slice(0, 4).map((excerpt, index) => (
+                    <li key={`${excerpt.nodeId}-${excerpt.sessionHash}`}>
+                      <span>Sample {index + 1}</span>
+                      <p>{excerpt.text}</p>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </section>
+            <section className={styles.receiptColumn} aria-labelledby="pack-receipt-title">
+              <h3 id="pack-receipt-title">Receipt</h3>
+              {transaction ? <p className={styles.tx}>HashScan <TxLink txId={transaction} /></p> : <p className={styles.finePrint}>Payment confirmed.</p>}
+              <div className={styles.actions}>
+                <button className={styles.secondary} onClick={() => downloadText(`${listing}-pack.json`, JSON.stringify(pack, null, 2) + "\n", "application/json")}>Download JSON</button>
+                {pack.markdown ? <button className={styles.secondary} onClick={() => downloadText(`${listing}-pack.md`, pack.markdown!, "text/markdown;charset=utf-8")}>Download Markdown</button> : null}
+              </div>
+            </section>
           </div>
         </article>
       ) : null}
