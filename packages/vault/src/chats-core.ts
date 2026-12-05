@@ -82,6 +82,9 @@ export function capToolOutput(turns: Turn[], cap: number = TOOL_OUTPUT_CAP): { t
 
 export const CHATS_FORMAT = "buymychat-chats-v1";
 export const CHATS_LICENCE = "buymychat-chats-v1";
+/** Shown wherever a seller approves a chat for sale: the web, the CLI and the MCP. */
+export const WHOLE_CHAT_WARNING =
+  "This sells the whole chat. If it also covers other work, such as another listing or a client's project, that is sold too.";
 
 type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 
@@ -254,7 +257,7 @@ export function renderReviewMarkdown(records: ChatsRecord[]): string {
     "",
     "Read every message below before you approve. Redactions show as `[REDACTED:*]`, dropped third-party output as `[DROPPED:third_party]`, and trimmed output as `[TRUNCATED n chars]`. Approve only when nothing private is left:",
     "",
-    `    vault trajectory approve ${main?.id ?? "<chatHash>"} --consent "Name One,Name Two"`,
+    `    vault chats approve ${main?.id ?? "<chatHash>"} --consent "Name One,Name Two"`,
   ];
   for (const [index, record] of records.entries()) {
     const s = record.stats;

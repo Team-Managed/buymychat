@@ -27,6 +27,7 @@ import {
   DEFAULT_CHATS_DIR,
   exportChats,
   ChatsRefused,
+  WHOLE_CHAT_WARNING,
   writeChatsExport,
 } from "./chats.ts";
 import type { DatabaseSync } from "node:sqlite";
@@ -40,7 +41,7 @@ import type {
   Turn,
 } from "./types.ts";
 
-type CliCommand = "ingest" | "ingest-parse" | "trajectory-export" | "trajectory-approve" | "publish" | "review";
+type CliCommand = "ingest" | "ingest-parse" | "chats-export" | "chats-approve" | "publish" | "review";
 
 export type CliRuntimeOptions = {
   fetchFn?: typeof fetch;
@@ -102,12 +103,12 @@ function parseCliArgs(argv: string[]): CliOptions {
     const arg = argv[i];
     if (arg === "ingest" || arg === "ingest-parse") {
       opts.command = arg;
-    } else if (arg === "trajectory") {
+    } else if (arg === "chats") {
       const sub = argv[++i];
       if (sub !== "export" && sub !== "approve") {
-        throw new Error("Usage: vault trajectory <export|approve>. Run vault --help.");
+        throw new Error("Usage: vault chats <export|approve>. Run vault --help.");
       }
-      opts.command = sub === "export" ? "trajectory-export" : "trajectory-approve";
+      opts.command = sub === "export" ? "chats-export" : "chats-approve";
     } else if (arg === "publish" || arg === "review") {
       opts.command = arg;
     } else if (arg === "--listing" && argv[i + 1]) {
@@ -153,8 +154,8 @@ function parseCliArgs(argv: string[]): CliOptions {
       console.log(
         [
           "Usage: vault <ingest|ingest-parse> [--source claude-code|local-agent] [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--feature-id <id> [--feature-title <title>]] [--conversation <id>] [--file <path>] [--limit <n>] [--out <data/out.json>]",
-          "       vault trajectory export [--conversation <id>] [--file <path>] [--limit <n>]",
-          '       vault trajectory approve <chatHash> --consent "Name One,Name Two"',
+          "       vault chats export [--conversation <id>] [--file <path>] [--limit <n>]",
+          '       vault chats approve <chatHash> --consent "Name One,Name Two"    sells the whole chat, so name everyone in it',
           "       vault review [--db <data/graph.sqlite>]               list features with their proposed, approved and rejected node counts",
           "       vault review <featureId>                              approve or reject the feature's proposed nodes one at a time",
           "       vault review <featureId> [--reject <nodeId>]... [--approve-all]   no prompts: reject those nodes, then approve the rest",
@@ -168,7 +169,7 @@ function parseCliArgs(argv: string[]): CliOptions {
       process.exit(0);
     } else if (!arg!.startsWith("-") && (opts.command === "publish" || opts.command === "review") && !opts.featureId) {
       opts.featureId = arg;
-    } else if (!arg!.startsWith("-") && opts.command === "trajectory-approve" && !opts.chatHash) {
+    } else if (!arg!.startsWith("-") && opts.command === "chats-approve" && !opts.chatHash) {
       opts.chatHash = arg;
     } else {
       // Never fall back to the default command: a mistyped publish must not start a paid import.
@@ -390,12 +391,13 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
     return 0;
   }
 
-  if (opts.command === "trajectory-approve") {
+  if (opts.command === "chats-approve") {
     if (!opts.chatHash) {
-      throw new Error('Name the chat: vault trajectory approve <chatHash> --consent "Name One,Name Two"');
+      throw new Error('Name the chat: vault chats approve <chatHash> --consent "Name One,Name Two"');
     }
     const approval = approveChats(opts.chatHash, opts.consent, chatsFiles);
-    console.log(JSON.stringify({ command: "trajectory approve", ...approval }, null, 2));
+    console.error(WHOLE_CHAT_WARNING);
+    console.log(JSON.stringify({ command: "chats approve", ...approval, warning: WHOLE_CHAT_WARNING }, null, 2));
     return 0;
   }
 
@@ -421,7 +423,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
     keepTerms: loadKeepList(path.join(opts.repoRoot, "data", "keep.json")),
   };
 
-  if (opts.command === "trajectory-export") {
+  if (opts.command === "chats-export") {
     const exported: Array<Record<string, unknown>> = [];
     let refused = 0;
     for (const chat of targetChats) {
@@ -440,7 +442,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
           review: path.relative(opts.repoRoot, written.markdownPath),
           jsonl: path.relative(opts.repoRoot, written.jsonlPath),
           sha256: written.sha256,
-          next: `vault trajectory approve ${written.chatHash} --consent "Name One,Name Two"`,
+          next: `vault chats approve ${written.chatHash} --consent "Name One,Name Two"`,
         });
       } catch (error) {
         if (!(error instanceof ChatsRefused)) throw error;
@@ -448,7 +450,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
         console.error(`Refused chat ${chat.sessionId.slice(0, 8)}…: ${error.message}`);
       }
     }
-    console.log(JSON.stringify({ command: "trajectory export", exported, refused }, null, 2));
+    console.log(JSON.stringify({ command: "chats export", exported, refused }, null, 2));
     return refused > 0 ? 1 : 0;
   }
 

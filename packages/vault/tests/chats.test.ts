@@ -171,7 +171,7 @@ test("the seller's sign-off is bound to the exact file: editing it voids the app
   const review = fs.readFileSync(written.markdownPath, "utf8");
   assert.match(review, /# Training data review: Fix tests/);
   assert.match(review, /\[DROPPED:third_party\]/);
-  assert.match(review, /vault trajectory approve abcd1234abcd1234/);
+  assert.match(review, /vault chats approve abcd1234abcd1234/);
 
   assert.deepEqual(checkChatsApproval("abcd1234abcd1234", options), { approved: false, reason: "not approved" });
   assert.throws(() => approveChats("abcd1234abcd1234", [" "], options), /Name everyone/);
@@ -187,7 +187,7 @@ test("the seller's sign-off is bound to the exact file: editing it voids the app
   });
 });
 
-test("vault trajectory export writes the JSONL and review copy, and approve signs it off with consent", async (t) => {
+test("vault chats export writes the JSONL and review copy, and approve signs it off with consent", async (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "vault-chats-cli-"));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const repoRoot = path.join(tmp, "repo");
@@ -223,19 +223,20 @@ test("vault trajectory export writes the JSONL and review copy, and approve sign
   let approveCode: number;
   let hash: string;
   try {
-    exportCode = await runCli(["trajectory", "export", "--repo", repoRoot], { fetchFn: stubModel() });
+    exportCode = await runCli(["chats", "export", "--repo", repoRoot], { fetchFn: stubModel() });
     const exported = JSON.parse(logs.join("\n")) as { exported: Array<{ chatHash: string; review: string; jsonl: string }>; refused: number };
     assert.equal(exported.refused, 0);
     hash = exported.exported[0]!.chatHash;
     assert.ok(fs.existsSync(path.join(repoRoot, exported.exported[0]!.review)));
     assert.ok(fs.existsSync(path.join(repoRoot, exported.exported[0]!.jsonl)));
     logs.length = 0;
-    approveCode = await runCli(["trajectory", "approve", hash, "--consent", "Kunal,Tyra", "--repo", repoRoot]);
+    approveCode = await runCli(["chats", "approve", hash, "--consent", "Kunal,Tyra", "--repo", repoRoot]);
   } finally {
     console.log = origLog;
   }
   assert.equal(exportCode, 0);
   assert.equal(approveCode, 0);
+  assert.match(logs.join("\n"), /sells the whole chat/, "approving warns that the whole chat is sold");
   const approvals = JSON.parse(fs.readFileSync(path.join(repoRoot, "data", "chat-approvals.json"), "utf8"));
   assert.deepEqual(approvals.find((a: { chatHash: string }) => a.chatHash === hash)?.consent, ["Kunal", "Tyra"]);
   assert.equal(
