@@ -8,7 +8,8 @@ import type { Sql } from "./db.ts";
 export type ListingRows = {
   seller: string;
   featureId: string;
-  project: string;
+  /** Empty or missing when the listing names no project; stored as NULL. */
+  project?: string | null;
   listing: string;
   synthetic: boolean;
   contentHash: string;
@@ -21,7 +22,7 @@ export type ListingSummary = {
   listing: string;
   seller: string;
   featureId: string;
-  project: string;
+  project: string | null;
   title: string | null;
   synthetic: boolean;
   nodeCount: number;
@@ -40,7 +41,7 @@ export async function replaceListing(sql: Sql, rows: ListingRows, publishedAt = 
     ["DELETE FROM withdrawn_listings WHERE listing = $1", [rows.listing]],
     [
       "INSERT INTO listings (seller, feature_id, project, listing, synthetic, content_hash, published_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-      [...key, rows.project, rows.listing, rows.synthetic, rows.contentHash, publishedAt.toISOString()],
+      [...key, rows.project || null, rows.listing, rows.synthetic, rows.contentHash, publishedAt.toISOString()],
     ],
     [
       `INSERT INTO nodes (seller, feature_id, id, type, title, body, synthetic, data, created_at)
@@ -117,7 +118,7 @@ function toSummary(row: Record<string, unknown>): ListingSummary {
     listing: String(row.listing),
     seller: String(row.seller),
     featureId: String(row.feature_id),
-    project: String(row.project),
+    project: row.project == null ? null : String(row.project),
     title: row.title == null ? null : String(row.title),
     synthetic: Boolean(row.synthetic),
     nodeCount: Number(row.node_count),

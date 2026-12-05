@@ -4,6 +4,7 @@ import { EnsName } from "@/components/ui/ens-name";
 import { PartnerLogo, type PartnerName } from "@/components/PartnerLogo";
 import { Table } from "@/components/ui/components";
 import { shortenAddress } from "@/lib/format-address";
+import { maxSpendUsd } from "@/lib/api";
 import RecentListingSales from "./recent-sales";
 import styles from "./listing-purchase.module.css";
 import "../../home-palette.css";
@@ -25,11 +26,6 @@ const SOURCES: Record<string, [string, PartnerName]> = {
   antigravity: ["Antigravity", "antigravity"],
   "local-agent": ["Antigravity", "antigravity"],
 };
-
-function maxSpendUsdFromEnvironment() {
-  const value = Number(process.env.BUYMYCHAT_MAX_SPEND ?? "0.50");
-  return Number.isFinite(value) && value >= 0 ? value : 0.5;
-}
 
 export default async function ListingPurchasePage({ params }: { params: Promise<{ name: string }> }) {
   const listing = await loadListing((await params).name);
@@ -68,7 +64,7 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
           {listing.tags.length ? <div className={styles.tags}>{listing.tags.map((tag) => <span key={tag}>{tag}</span>)}</div> : null}
           <ListingLinks repos={listing.repos} links={listing.links} />
         </section>
-        <ListingBuy listing={listing.name} synthetic={synthetic} prices={prices} maxSpendUsd={maxSpendUsdFromEnvironment()} />
+        <ListingBuy listing={listing.name} synthetic={synthetic} prices={prices} maxSpendUsd={maxSpendUsd()} />
       </div>
       <div className={styles.wide}>
         <section className={styles.preview} aria-labelledby="graph-title">

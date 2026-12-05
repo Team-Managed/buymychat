@@ -11,7 +11,8 @@ import {
 import { sellerCredentials, postToApi } from "./api.ts";
 import { importChatToDb } from "./extract-node.ts";
 import { parseChatFileWithMeta } from "./parse.ts";
-import { buildPublishBody, defaultProjectName } from "./publish.ts";
+import { buildPublishBody } from "./publish.ts";
+import { checkListingRecords, parseLinks, writeListingRecords, writePrices, type RecordsRuntime } from "./records-cli.ts";
 import { approveAll, listFeatureReviews, proposedNodes, rejectNodes, ReviewRefused, setReviewStatus, type ReviewItem } from "./review.ts";
 import { signPublish } from "./sign.ts";
 import {
@@ -42,10 +43,12 @@ import type {
   Turn,
 } from "./types.ts";
 
-type CliCommand = "import" | "ingest-parse" | "chats-export" | "chats-approve" | "publish" | "review";
+type CliCommand = "import" | "ingest-parse" | "chats-export" | "chats-approve" | "publish" | "review" | "price";
 
 export type CliRuntimeOptions = {
   fetchFn?: typeof fetch;
+  /** Tests stand in for Sepolia and the signing page. */
+  records?: RecordsRuntime;
 };
 
 type CliOptions = {
@@ -68,6 +71,14 @@ type CliOptions = {
   approveAll: boolean;
   yes: boolean;
   reject: string[];
+  /** ENS records (BMC-60): USD prices, tags, GitHub repo and links. */
+  ask?: string;
+  pack?: string;
+  chats?: string;
+  tags?: string;
+  github?: string;
+  links: string[];
+  recordsOnly: boolean;
 };
 
 type ProcessedChatReport = {
@@ -100,6 +111,8 @@ function parseCliArgs(argv: string[]): CliOptions {
     approveAll: false,
     yes: false,
     reject: [],
+    links: [],
+    recordsOnly: false,
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -112,8 +125,14 @@ function parseCliArgs(argv: string[]): CliOptions {
         throw new Error("Usage: buymychat chats <export|approve>. Run buymychat --help.");
       }
       opts.command = sub === "export" ? "chats-export" : "chats-approve";
-    } else if (i === 0 && (arg === "publish" || arg === "review")) {
+    } else if (i === 0 && (arg === "publish" || arg === "review" || arg === "price")) {
       opts.command = arg;
+    } else if ((arg === "--ask" || arg === "--pack" || arg === "--chats" || arg === "--tags" || arg === "--github") && argv[i + 1] !== undefined) {
+      opts[arg.slice(2) as "ask" | "pack" | "chats" | "tags" | "github"] = argv[++i]!;
+    } else if (arg === "--link" && argv[i + 1]) {
+      opts.links.push(argv[++i]!);
+    } else if (arg === "--records-only") {
+      opts.recordsOnly = true;
     } else if (arg === "--listing" && argv[i + 1] && opts.command === "import") {
       opts.featureId = argv[++i]!; // the label fills featureId until BMC-79
     } else if (arg === "--listing" && argv[i + 1]) {
@@ -158,7 +177,7 @@ function parseCliArgs(argv: string[]): CliOptions {
       }
     } else if (arg === "--api-url" && argv[i + 1]) {
       opts.apiUrl = argv[++i]!;
-    } else if (!arg!.startsWith("-") && (opts.command === "publish" || opts.command === "review") && !opts.featureId) {
+    } else if (!arg!.startsWith("-") && (opts.command === "publish" || opts.command === "review" || opts.command === "price") && !opts.featureId) {
       opts.featureId = arg;
     } else if (!arg!.startsWith("-") && opts.command === "chats-approve" && !opts.chatHash) {
       opts.chatHash = arg;
@@ -341,7 +360,7 @@ export const OLD_COMMAND_NAMES: Record<string, string> = {
 export async function runCli(givenArgv: string[], runtime: CliRuntimeOptions = {}): Promise<number> {
   const argv = givenArgv[0] && OLD_COMMAND_NAMES[givenArgv[0]] ? [OLD_COMMAND_NAMES[givenArgv[0]]!, ...givenArgv.slice(1)] : givenArgv;
   // The command comes first, always: `buymychat --json` must never fall through to an import that calls the model.
-  if (!["import", "ingest-parse", "chats", "publish", "review", ...DEVICE_COMMANDS].includes(argv[0] ?? "")) {
+  if (!["import", "ingest-parse", "chats", "publish", "review", "price", ...DEVICE_COMMANDS].includes(argv[0] ?? "")) {
     throw new Error(argv[0] ? `Unknown command "${argv[0]}". Run buymychat --help.` : "Name a command first. Run buymychat --help.");
   }
   if (DEVICE_COMMANDS.has(argv[0] ?? "")) {
@@ -404,47 +423,85 @@ export async function runCli(givenArgv: string[], runtime: CliRuntimeOptions = {
       body = buildPublishBody(db, opts.featureId, {
         owner: creds.seller,
         listing: opts.listing ?? underSeller(opts.featureId.toLowerCase()),
-        // Without --project, the repo's own project under the seller's name, as before BMC-64.
-        project: opts.project ? underSeller(opts.project) : defaultProjectName(readProjectName(opts.repoRoot), creds.seller),
+        // A project is optional (BMC-60): name one only when you are in its eth.buymychat.members.
+        project: opts.project ? underSeller(opts.project) : "",
       });
     } finally {
       db.close();
     }
-    const removed = await publishWouldRemove(creds.apiUrl, body.listing, body.nodes.map((node) => node.id), runtime.fetchFn);
-    if (removed.length > 0 && !opts.yes) {
-      const list = removed.map((node) => `  ${node.id} ${node.type}: ${visible(node.title)}`).join("\n");
-      const warning = `${body.listing} is published with ${removed.length} node(s) your local draft doesn't have. Publishing replaces the whole listing, so these go:\n${list}`;
-      if (!process.stdin.isTTY) throw new Error(`${warning}\nRun again with --yes to publish anyway.`);
-      console.error(warning);
-      const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
-      const answer = await rl.question("Publish anyway? [y/N] ").catch(() => "");
-      rl.close();
-      if (answer.trim().toLowerCase() !== "y") {
-        console.error("Not published.");
-        return 1;
-      }
-    }
-    const signed = await signPublish(body, creds.account);
-    const reply = await postToApi<Record<string, unknown>>(creds.apiUrl, "/api/publish", signed, runtime.fetchFn);
-    // Then the listing's Chats: every approved chat its nodes quote, one signed request each (Agent context 7.14).
-    // Chats is opt-in, so an unapproved chat is skipped; a changed or failed one is reported and the nodes stay.
+    const records = {
+      seller: creds.seller,
+      label: body.listing.slice(0, -creds.seller.length - 1),
+      title: body.nodes.find((node) => node.id === body.featureId)!.title,
+      askPriceUsd: opts.ask,
+      packPriceUsd: opts.pack,
+      chatsPriceUsd: opts.chats,
+      tags: opts.tags,
+      synthetic: body.synthetic,
+      project: body.project,
+      github: opts.github,
+      links: parseLinks(opts.links),
+      apiUrl: creds.apiUrl,
+    };
+    checkListingRecords(records); // a bad price stops here, before anything is published
+    // Our API first: if it refuses, nothing is written to ENS (BMC-60). --records-only retries just the ENS step.
+    let reply: Record<string, unknown> = { listing: body.listing, recordsOnly: true };
     const chats: Array<Record<string, unknown>> = [];
-    for (const chatHash of new Set(body.provenance.map((row) => row.sessionHash))) {
-      const check = checkChatsApproval(chatHash, chatsFiles);
-      if (!check.approved) {
-        chats.push({ chatHash, uploaded: false, reason: check.reason });
-        continue;
+    if (!opts.recordsOnly) {
+      const removed = await publishWouldRemove(creds.apiUrl, body.listing, body.nodes.map((node) => node.id), runtime.fetchFn);
+      if (removed.length > 0 && !opts.yes) {
+        const list = removed.map((node) => `  ${node.id} ${node.type}: ${visible(node.title)}`).join("\n");
+        const warning = `${body.listing} is published with ${removed.length} node(s) your local draft doesn't have. Publishing replaces the whole listing, so these go:\n${list}`;
+        if (!process.stdin.isTTY) throw new Error(`${warning}\nRun again with --yes to publish anyway.`);
+        console.error(warning);
+        const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
+        const answer = await rl.question("Publish anyway? [y/N] ").catch(() => "");
+        rl.close();
+        if (answer.trim().toLowerCase() !== "y") {
+          console.error("Not published.");
+          return 1;
+        }
       }
-      const jsonl = fs.readFileSync(path.join(chatsFiles.dir, `${chatHash}.jsonl`), "utf8");
-      const chat = { seller: creds.seller, listing: body.listing, chatHash, sha256: check.approval.sha256, jsonl };
-      try {
-        chats.push({ ...(await publishChat(creds.apiUrl, chat, creds.account, runtime.fetchFn)), chatHash, uploaded: true });
-      } catch (error) {
-        chats.push({ chatHash, uploaded: false, reason: error instanceof Error ? error.message : "upload failed" });
+      const signed = await signPublish(body, creds.account);
+      reply = await postToApi<Record<string, unknown>>(creds.apiUrl, "/api/publish", signed, runtime.fetchFn);
+      // Then the listing's Chats: every approved chat its nodes quote, one signed request each (Agent context 7.14).
+      // Chats is opt-in, so an unapproved chat is skipped; a changed or failed one is reported and the nodes stay.
+      for (const chatHash of new Set(body.provenance.map((row) => row.sessionHash))) {
+        const check = checkChatsApproval(chatHash, chatsFiles);
+        if (!check.approved) {
+          chats.push({ chatHash, uploaded: false, reason: check.reason });
+          continue;
+        }
+        const jsonl = fs.readFileSync(path.join(chatsFiles.dir, `${chatHash}.jsonl`), "utf8");
+        const chat = { seller: creds.seller, listing: body.listing, chatHash, sha256: check.approval.sha256, jsonl };
+        try {
+          chats.push({ ...(await publishChat(creds.apiUrl, chat, creds.account, runtime.fetchFn)), chatHash, uploaded: true });
+        } catch (error) {
+          chats.push({ chatHash, uploaded: false, reason: error instanceof Error ? error.message : "upload failed" });
+        }
       }
     }
-    console.log(JSON.stringify({ command: "publish", ...reply, chats }, null, 2));
+    // Last, the listing's ENS records from the seller's wallet: its prices make it buyable.
+    let written;
+    try {
+      written = await writeListingRecords(records, creds.wallet, runtime.records);
+    } catch (error) {
+      console.log(JSON.stringify({ command: "publish", ...reply, chats, records: "not written" }, null, 2));
+      const retry = `buymychat publish ${opts.featureId} --records-only`;
+      throw new Error(`${body.listing} is published but not priced: ${error instanceof Error ? error.message : String(error)}\nRetry the ENS step with: ${retry} (and the same prices)`);
+    }
+    console.log(JSON.stringify({ command: "publish", ...reply, chats, records: written.transactions }, null, 2));
     return chats.some((chat) => !chat.uploaded && chat.reason !== "not approved") ? 1 : 0;
+  }
+
+  if (opts.command === "price") {
+    if (!opts.featureId) throw new Error("Usage: buymychat price <label> [--ask <usd>] [--pack <usd>] [--chats <usd>]");
+    const creds = sellerCredentials();
+    const label = opts.featureId.toLowerCase();
+    const listing = label.includes(".") ? label : `${label}.${creds.seller}`;
+    const written = await writePrices(listing, { askPriceUsd: opts.ask, packPriceUsd: opts.pack, chatsPriceUsd: opts.chats }, creds.wallet, runtime.records);
+    console.log(JSON.stringify({ command: "price", listing, records: written.transactions }, null, 2));
+    return 0;
   }
 
   if (opts.command === "chats-approve") {

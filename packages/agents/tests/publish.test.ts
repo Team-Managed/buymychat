@@ -30,7 +30,7 @@ const body: PublishBody = {
 test("POST /api/publish stores a signed feature, and refuses strangers and dangling edges", async (t) => {
   const sql = await testSql();
   t.after(() => sql.close());
-  const deps = { sql, verify: { isController } };
+  const deps = { sql, verify: { isController, isMember: async () => true } };
 
   const ok = await handlePublish(await signPublish(body, SELLER_KEY), deps);
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
@@ -52,7 +52,7 @@ test("publish limits: request size, listings per seller and listings in the stor
   const sql = await testSql();
   t.after(() => sql.close());
   const limits = { maxBytes: 4_000, maxListingsPerSeller: 1, maxListingsTotal: 2 };
-  const deps = { sql, verify: { isController }, limits };
+  const deps = { sql, verify: { isController, isMember: async () => true }, limits };
   assert.equal((await handlePublish(await signPublish(body, SELLER_KEY), deps)).status, 200);
   assert.equal((await handlePublish(await signPublish({ ...body, synthetic: true }, SELLER_KEY), deps)).status, 200); // republish
   const second = { ...body, featureId: "second", listing: "second.kunal.buymychat.eth", nodes: body.nodes.slice(0, 1), edges: [], provenance: [] };
@@ -67,7 +67,7 @@ test("publish limits: request size, listings per seller and listings in the stor
 test("a malformed node, edge or quote gets a 400 that names it, not a 500", async (t) => {
   const sql = await testSql();
   t.after(() => sql.close());
-  const deps = { sql, verify: { isController } };
+  const deps = { sql, verify: { isController, isMember: async () => true } };
   const [feat, dec] = body.nodes as [PublishBody["nodes"][0], PublishBody["nodes"][0]];
   const cases: Array<[string, Partial<PublishBody>, RegExp]> = [
     ["node without data", { nodes: [feat, { ...dec, data: undefined as never }] }, /nodes\[1\]\.data/],
