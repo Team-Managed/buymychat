@@ -8,10 +8,7 @@ export function SiteNav() {
           <span>buymychat<span className="home-brand-dot">.</span></span>
         </a>
         <nav aria-label="Main navigation">
-          <a href="/#features">Features</a>
-          <a href="/#how-it-works">How it works</a>
-          <a href="/market">Cloud store</a>
-          <a href="/buy">Buy</a>
+          <a href="/listing">Listing</a>
           <a href="/sell">Sell</a>
         </nav>
     </header>
@@ -33,16 +30,13 @@ export function SiteFooter() {
             </div>
             <div className="footer-col">
               <span className="footer-col-title">Product</span>
-              <a href="/#features">Features</a>
-              <a href="/#how-it-works">How it works</a>
               <a href="/sell">Sell</a>
-              <a href="/market">Cloud store</a>
-              <a href="/buy">Buy</a>
+              <a href="/listing">Listing</a>
             </div>
           </div>
           <div className="footer-bottom">
             <span>© {new Date().getFullYear()} BuyMyChat · Built from our own project chats</span>
-            <a href="/market">Explore Cloud store <span>↗</span></a>
+            <a href="/listing">Explore <span>↗</span></a>
           </div>
         </div>
         <HeroPixelBridge side="right" />

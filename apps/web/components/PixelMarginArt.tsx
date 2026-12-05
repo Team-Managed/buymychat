@@ -1,7 +1,7 @@
 import styles from "./pixel-margin-art.module.css";
 
 type PixelSide = "left" | "right";
-type PageLayout = "buy" | "sell";
+type PageLayout = "buy" | "listing" | "sell";
 
 const strands = [
   { color: "#FDFCDC", amplitude: 0.62, phase: 0.0 },

@@ -1,11 +1,11 @@
 .home-nav.sharedHomeNav {
   position: relative;
   z-index: 1;
-  width: min(1160px, calc(100% - 48px));
+  width: 100%;
   height: 76px;
   min-height: 0;
-  margin: 0 auto;
-  padding: 0;
+  margin: 0;
+  padding: 0 max(24px, calc((100vw - 1240px) / 2));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -60,12 +60,12 @@
 }
 
 @media (max-width: 700px) {
-  .home-nav.sharedHomeNav { width: min(100% - 36px, 480px); height: 66px; min-height: 0; margin: 0 auto; padding: 0; gap: 12px; border-radius: 0; }
+  .home-nav.sharedHomeNav { width: 100%; height: 66px; min-height: 0; margin: 0; padding: 0 14px; gap: 12px; border-radius: 0; }
   .sharedHomeNav .home-brand { gap: 8px; font-size: 15px; }
   .sharedHomeNav .home-brand img { width: 26px; height: 26px; }
   .sharedHomeNav nav { gap: 16px; }
   .sharedHomeNav nav a { font-size: 13px; }
-  .sharedHomeNav nav a:first-child { display: none; }
+  .home-nav.sharedHomeNav nav a:first-child { display: inline; }
   .home-footer.sharedHomeFooter { padding: 18px 0 14px; }
   .sharedHomeFooter .footer-stage { width: calc(100% - 28px); display: block; }
   .sharedHomeFooter .hero-bridge-canvas { display: none; }
