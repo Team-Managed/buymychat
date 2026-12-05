@@ -26,11 +26,14 @@
     "typecheck": "tsc --noEmit",
     "pretest": "pnpm --filter \"@buymychat/agents^...\" build",
     "test": "node --conditions=react-server --test tests/*.test.ts",
-    "db:migrate": "node --conditions=react-server src/migrate.ts"
+    "db:migrate": "node --conditions=react-server src/migrate.ts",
+    "prehcs:topics": "pnpm --filter \"@buymychat/agents^...\" build",
+    "hcs:topics": "node --conditions=react-server --env-file-if-exists=../../.env src/hcs-topics.ts"
   },
   "dependencies": {
     "@buymychat/vault": "workspace:*",
     "@buymychat/wallet": "workspace:*",
+    "@hiero-ledger/sdk": "2.90.1",
     "@neondatabase/serverless": "^1.2.2",
     "@x402/core": "~2.33.0",
     "@x402/hedera": "~2.33.0",
