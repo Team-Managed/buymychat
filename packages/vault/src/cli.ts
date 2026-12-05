@@ -3,7 +3,7 @@ import path from "node:path";
 import readline from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
-import { DEFAULT_GRAPH_DB_REL, openGraphDb } from "./db.ts";
+import { DEFAULT_GRAPH_DB_REL, getNodeById, openGraphDb } from "./db.ts";
 import {
   discoverClaudeCodeSessions,
   discoverProjectSessions,
@@ -54,6 +54,7 @@ type CliOptions = {
   dbPath: string;
   projectId?: string;
   featureId?: string;
+  featureTitle?: string;
   conversationIds: string[];
   files: string[];
   outPath?: string;
@@ -134,6 +135,8 @@ function parseCliArgs(argv: string[]): CliOptions {
       opts.projectId = argv[++i]!;
     } else if (arg === "--feature-id" && argv[i + 1]) {
       opts.featureId = argv[++i]!;
+    } else if (arg === "--feature-title" && argv[i + 1]) {
+      opts.featureTitle = argv[++i]!;
     } else if (arg === "--conversation" && argv[i + 1]) {
       opts.conversationIds.push(argv[++i]!);
     } else if (arg === "--file" && argv[i + 1]) {
@@ -150,7 +153,7 @@ function parseCliArgs(argv: string[]): CliOptions {
     } else if (arg === "--help" || arg === "-h") {
       console.log(
         [
-          "Usage: vault <ingest|ingest-parse> [--source claude-code|local-agent] [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--feature-id <id>] [--conversation <id>] [--file <path>] [--limit <n>] [--out <data/out.json>]",
+          "Usage: vault <ingest|ingest-parse> [--source claude-code|local-agent] [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--feature-id <id> [--feature-title <title>]] [--conversation <id>] [--file <path>] [--limit <n>] [--out <data/out.json>]",
           "       vault trajectory export [--conversation <id>] [--file <path>] [--limit <n>]",
           '       vault trajectory approve <sessionHash> --consent "Name One,Name Two"',
           "       vault review [--db <data/graph.sqlite>]               list features with their proposed, approved and rejected node counts",
@@ -325,6 +328,9 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
     return runDeviceCli(argv, runtime);
   }
   const opts = parseCliArgs(argv);
+  if (opts.featureTitle && !opts.featureId) {
+    throw new Error('--feature-title names a new feature, so it needs an ID too: --feature-id <id> --feature-title "<title>"');
+  }
   loadRepoEnv(opts.repoRoot);
   const trajectoryFiles = {
     dir: path.join(opts.repoRoot, DEFAULT_TRAJECTORY_DIR),
@@ -450,6 +456,10 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
   if (opts.command === "ingest") {
     const db = openGraphDb(opts.dbPath, opts.repoRoot);
     try {
+      // Checked before the loop: redaction already calls the model, and a mistyped ID must cost nothing.
+      if (opts.featureId && !opts.featureTitle?.trim() && !getNodeById(db, opts.featureId)) {
+        throw new Error(`Feature node not found: ${opts.featureId}. Add --feature-title "<title>" to create it.`);
+      }
       const sessionSummaries: Array<Record<string, unknown>> = [];
       let totalNodes = 0;
       let totalEdges = 0;
@@ -471,6 +481,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
           prepared.redacted,
           {
             ...(opts.featureId ? { featureId: opts.featureId } : {}),
+            ...(opts.featureTitle ? { featureTitle: opts.featureTitle } : {}),
             ...(opts.apiUrl ? { apiUrl: opts.apiUrl } : {}),
             ...(runtime.fetchFn ? { fetchFn: runtime.fetchFn } : {}),
           },
