@@ -49,6 +49,12 @@ import { respond, type HandlerResult } from "./publish.ts";
 /** The name every user's name sits under. */
 export const NAMES_PARENT = process.env.ENS_PARENT_NAME?.trim() || DEFAULT_ENS_PARENT_NAME;
 
+/** Is this a user's own name, exactly one label under NAMES_PARENT? Expects a normalized name. */
+export function isFreeName(name: string): boolean {
+  const label = name.endsWith(`.${NAMES_PARENT}`) ? name.slice(0, -NAMES_PARENT.length - 1) : "";
+  return label !== "" && !label.includes(".");
+}
+
 /** On the name's own resolver the wallet may set text records, and let others (its devices) do so. Nothing else. */
 export const FREE_NAME_RESOLVER_ROLES = RESOLVER_ROLES.ROLE_SET_TEXT | RESOLVER_ROLES.ROLE_SET_TEXT_ADMIN;
 

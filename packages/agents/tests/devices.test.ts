@@ -27,9 +27,9 @@ async function approve(signer = OWNER, owner = OWNER.address, expiresAt = inDays
   return { owner, device: DEVICE.address, expiresAt, signature, name };
 }
 
-// Stands in for ENS: the owner controls kunal.buymychat.eth, and the stranger controls mallory.eth.
+// Stands in for ENS: the owner controls kunal.buymychat.eth, and the stranger controls mallory.buymychat.eth.
 const ens: ControllerCheck = async (name, signer) =>
-  (name === "kunal.buymychat.eth" && isAddressEqual(signer, OWNER.address)) || (name === "mallory.eth" && isAddressEqual(signer, STRANGER.address));
+  (name === "kunal.buymychat.eth" && isAddressEqual(signer, OWNER.address)) || (name === "mallory.buymychat.eth" && isAddressEqual(signer, STRANGER.address));
 const register = (sql: Parameters<typeof registerDevice>[0], request: unknown) => registerDevice(sql, request, ens);
 
 const body: PublishBody = {
@@ -64,7 +64,7 @@ test("a device approved by someone who doesn't control the name gets 403", async
   // Refused at registration: the stranger doesn't control kunal.buymychat.eth.
   await assert.rejects(register(sql, await approve(STRANGER, STRANGER.address)), status(403));
   // Registered for a name the stranger does control, the device still can't sign for kunal.buymychat.eth.
-  await register(sql, await approve(STRANGER, STRANGER.address, inDays(30), "mallory.eth"));
+  await register(sql, await approve(STRANGER, STRANGER.address, inDays(30), "mallory.buymychat.eth"));
   await assert.rejects(verifyPublish(await signPublish(body, DEVICE), { isController: withDevices(ens, () => sql) }), status(403));
   await sql.close();
 });
@@ -72,7 +72,7 @@ test("a device approved by someone who doesn't control the name gets 403", async
 test("nobody can take over a registered device by signing a newer approval for its address", async () => {
   const sql = await testSql();
   await register(sql, await approve());
-  await assert.rejects(register(sql, await approve(STRANGER, STRANGER.address, inDays(365), "mallory.eth")), status(409));
+  await assert.rejects(register(sql, await approve(STRANGER, STRANGER.address, inDays(365), "mallory.buymychat.eth")), status(409));
   assert.equal(await approvedOwner(sql, DEVICE.address), OWNER.address);
   assert.equal((await verifyPublish(await signPublish(body, DEVICE), { isController: withDevices(ens, () => sql) })).featureId, "feat");
   await sql.close();
@@ -85,6 +85,10 @@ test("registration refuses forged, expired, too-long and malformed approvals", a
   await assert.rejects(register(sql, await approve(OWNER, OWNER.address, inDays(400))), status(400));
   await assert.rejects(register(sql, { owner: OWNER.address }), status(400));
   await assert.rejects(register(sql, { ...(await approve()), name: "Not A Name" }), status(400));
+  // Only a user's own <label>.buymychat.eth: not names from elsewhere, not listings, not the parent itself.
+  for (const name of ["alice.eth", "x402.kunal.buymychat.eth", "buymychat.eth"]) {
+    await assert.rejects(register(sql, { ...(await approve()), name }), status(400), name);
+  }
   const reply = await handleRegisterDevice({ ...(await approve()), device: "not an address" }, { sql, isController: ens });
   assert.equal(reply.status, 400);
   assert.equal(await approvedOwner(sql, DEVICE.address), null);
