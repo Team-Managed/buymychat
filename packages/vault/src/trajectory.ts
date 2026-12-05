@@ -8,14 +8,21 @@ import type { ParsedSession, RedactionSpan, Turn } from "./types.ts";
 
 // Output from these tools comes from outside the session (web pages, connectors such as Linear, Gmail or
 // Slack, the browser), so it never goes into training data. The tool call itself stays.
-const THIRD_PARTY_TOOL = /^(WebFetch|WebSearch|mcp__|call_mcp_tool|read_url_content|search_web|browser_)/;
+// Output is kept only from tools that work on the creator's own machine: terminal, files, todos, and the
+// user's own answers. Everything else is dropped: web, browser, connectors, subagent reports (they summarize
+// web pages), artifact reads, skills, session listings, and any tool we don't know.
+const LOCAL_TOOLS = new Set([
+  // Claude Code
+  "Bash", "BashOutput", "Read", "Edit", "MultiEdit", "Write", "NotebookEdit", "NotebookRead",
+  "Glob", "Grep", "LS", "TodoWrite", "AskUserQuestion",
+  // Antigravity (local-agent)
+  "run_command", "command_status", "read_file", "view_file", "view_file_outline", "write_to_file",
+  "replace_file_content", "multi_replace_file_content", "list_dir", "find_by_name", "grep_search",
+]);
 export const DROPPED_THIRD_PARTY = "[DROPPED:third_party]";
 export const TOOL_OUTPUT_CAP = 2_000;
 
-/**
- * Replaces the output of third-party tools with a placeholder. Output whose tool can't be identified is
- * dropped too, because we can't show it's the creator's own.
- */
+/** Replaces the output of every tool that isn't a known local tool with a placeholder. The call itself stays. */
 export function dropThirdPartyOutput(turns: Turn[]): { turns: Turn[]; dropped: number; spans: RedactionSpan[] } {
   const toolNameById = new Map<string, string>();
   for (const turn of turns) {
@@ -26,14 +33,14 @@ export function dropThirdPartyOutput(turns: Turn[]): { turns: Turn[]; dropped: n
   const out = turns.map((turn) => {
     if (turn.role !== "tool_result") return turn;
     const tool = turn.parentId ? toolNameById.get(turn.parentId) : undefined;
-    if (tool && !THIRD_PARTY_TOOL.test(tool)) return turn;
+    if (tool && LOCAL_TOOLS.has(tool)) return turn;
     dropped++;
     spans.push({
       turnId: turn.id,
       start: 0,
       end: DROPPED_THIRD_PARTY.length,
       kind: "dropped_tool_result",
-      reason: tool ? `Dropped third-party output from ${tool}` : "Dropped output from an unknown tool",
+      reason: tool ? `Dropped output from ${tool}, which isn't a local tool` : "Dropped output from an unknown tool",
     });
     return { ...turn, text: DROPPED_THIRD_PARTY };
   });

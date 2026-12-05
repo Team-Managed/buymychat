@@ -21,7 +21,7 @@ function turn(id: string, fields: Partial<Turn>): Turn {
   return { id, parentId: null, sessionHash: "h", role: "assistant", text: "", timestamp: "", ...fields };
 }
 
-test("dropThirdPartyOutput drops web, connector and unknown-tool output but keeps the calls and local output", () => {
+test("dropThirdPartyOutput keeps only local tool output: web, connector, subagent, session-list and unknown output go", () => {
   const turns = [
     turn("c1", { toolName: "WebFetch", toolInput: { url: "https://example.com" } }),
     turn("r1", { role: "tool_result", parentId: "c1", text: "a whole web page" }),
@@ -30,18 +30,26 @@ test("dropThirdPartyOutput drops web, connector and unknown-tool output but keep
     turn("c3", { toolName: "Bash", toolInput: { command: "pnpm test" } }),
     turn("r3", { role: "tool_result", parentId: "c3", text: "tests passed" }),
     turn("r4", { role: "tool_result", parentId: "missing", text: "output of an unknown tool" }),
+    turn("c5", { toolName: "ListAgents", toolInput: {} }),
+    turn("r5", { role: "tool_result", parentId: "c5", text: "Private client call notes [abc123] · Remote Control" }),
+    turn("c6", { toolName: "Agent", toolInput: { prompt: "read this page" } }),
+    turn("r6", { role: "tool_result", parentId: "c6", text: "Summary of somebody's web page" }),
+    turn("c7", { toolName: "ReadMcpResourceTool", toolInput: { uri: "linear://issue" } }),
+    turn("r7", { role: "tool_result", parentId: "c7", text: "a connector resource" }),
+    turn("c8", { toolName: "Edit", toolInput: { file_path: "src/x.ts" } }),
+    turn("r8", { role: "tool_result", parentId: "c8", text: "file updated" }),
   ];
 
   const { turns: out, dropped, spans } = dropThirdPartyOutput(turns);
 
-  assert.equal(dropped, 3);
-  assert.deepEqual(out.map((t) => t.text), ["", DROPPED_THIRD_PARTY, "", DROPPED_THIRD_PARTY, "", "tests passed", DROPPED_THIRD_PARTY]);
-  assert.deepEqual(out[0]?.toolInput, { url: "https://example.com" }); // the call stays
-  assert.deepEqual(spans.map((s) => [s.turnId, s.kind]), [
-    ["r1", "dropped_tool_result"],
-    ["r2", "dropped_tool_result"],
-    ["r4", "dropped_tool_result"],
+  assert.equal(dropped, 6);
+  assert.deepEqual(out.filter((t) => t.role === "tool_result").map((t) => t.text), [
+    DROPPED_THIRD_PARTY, DROPPED_THIRD_PARTY, "tests passed", DROPPED_THIRD_PARTY,
+    DROPPED_THIRD_PARTY, DROPPED_THIRD_PARTY, DROPPED_THIRD_PARTY, "file updated",
   ]);
+  assert.deepEqual(out[0]?.toolInput, { url: "https://example.com" }); // the call stays
+  assert.deepEqual(spans.map((s) => s.turnId), ["r1", "r2", "r4", "r5", "r6", "r7"]);
+  assert.ok(spans.every((s) => s.kind === "dropped_tool_result"));
   assert.match(spans[1]!.reason, /mcp__linear-buymychat__get_issue/);
 });
 
