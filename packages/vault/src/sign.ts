@@ -27,6 +27,7 @@ export const SIGNED_TYPES = {
 } as const;
 
 export type ModelTask = "redact" | "extract";
+export type TypedDataSigner = Pick<LocalAccount, "signTypedData">;
 
 export type Signed = { contentHash: Hex; signedAt: number; signature: Hex };
 export type SignedPublish = PublishBody & Signed;
@@ -58,7 +59,7 @@ function nowSeconds(now: Date): number {
   return Math.floor(now.getTime() / 1000);
 }
 
-export async function signPublish(body: PublishBody, account: LocalAccount, now = new Date()): Promise<SignedPublish> {
+export async function signPublish(body: PublishBody, account: TypedDataSigner, now = new Date()): Promise<SignedPublish> {
   const hash = contentHash(body);
   const signedAt = nowSeconds(now);
   const signature = await account.signTypedData({
@@ -74,7 +75,7 @@ export async function signModelCall(
   owner: string,
   task: ModelTask,
   input: unknown,
-  account: LocalAccount,
+  account: TypedDataSigner,
   now = new Date(),
 ): Promise<SignedModelCall> {
   const hash = contentHash(input);
