@@ -1,11 +1,12 @@
 import "server-only";
+import { callOpenAiJson } from "@buymychat/vault";
 import type { DeviceFile } from "@buymychat/wallet/device";
 import { createPayment, HBAR_ASSET, X402_NETWORK } from "@buymychat/wallet/x402";
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import type { Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { HttpError } from "./auth.ts";
-import { MAX_QUESTION_CHARS } from "./knowledge.ts";
+import { ANSWER_MODEL, ANSWER_SCHEMA, MAX_QUESTION_CHARS } from "./knowledge.ts";
 import { LISTING_KEYS, offerFor, sell, type Offer, type PaidDeps } from "./paid.ts";
 import { respond } from "./publish.ts";
 import { rankListings } from "./store.ts";
@@ -19,6 +20,12 @@ import { rankListings } from "./store.ts";
 /** The broker's ENS name. Its eth.buymychat.price is what a buyer pays; its payout record must be the broker's own account. */
 export const BROKER_ENS = "broker.buymychat.eth";
 export const MAX_SLICES = 3;
+
+const MERGE_SYSTEM = `You merge the answers that knowledge agents sold about one question into a single answer.
+- Use only what the answers say. Never add outside knowledge, and never invent APIs, file paths or results.
+- Keep each citation exactly as written, [node:<id>], next to the fact it supports.
+- If the answers disagree, say so. If none of them covers the question, say that in one sentence.
+- Stay under about 300 words.`;
 
 export type BrokerDeps = PaidDeps & {
   /** The broker's own Hedera account, in the shape the wallet's x402 client pays from. Null when it isn't set. */
@@ -108,6 +115,34 @@ async function buySlices(origin: string, question: string, listings: string[], p
   return bought.filter((slice) => slice !== null);
 }
 
+/** The slices' answers merged by the model, with its token use, or null if the model failed. */
+async function merge(question: string, slices: Slice[], deps: BrokerDeps): Promise<{ text: string | null; tokens: { input: number; output: number } } | null> {
+  let reply;
+  try {
+    reply = await callOpenAiJson(
+      {
+        name: "answer",
+        schema: ANSWER_SCHEMA,
+        system: MERGE_SYSTEM,
+        user: JSON.stringify({ question, answers: slices.map((s) => ({ listing: s.listing, answer: s.answer })) }),
+        maxTokens: 2_000,
+      },
+      { model: ANSWER_MODEL, maxRetries: 1, ...deps.openAi },
+    );
+  } catch (error) {
+    // OpenAI's error text can name our organization, so only the status is logged. The question never is.
+    console.error(`broker merge failed status=${/HTTP (\d{3})/.exec(error instanceof Error ? error.message : "")?.[1] ?? "network"}`);
+    return null;
+  }
+  let text: unknown;
+  try {
+    text = reply.finishReason === "stop" && reply.content ? (JSON.parse(reply.content) as { answer?: unknown }).answer : undefined;
+  } catch {
+    text = undefined;
+  }
+  return { text: typeof text === "string" && text.trim() ? text.trim() : null, tokens: { input: reply.inputTokens, output: reply.outputTokens } };
+}
+
 /** POST /api/broker/ask (7.5): free checks, then the 402 or the paid answer. */
 export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promise<Response> {
   const body = (await request.json().catch(() => null)) as { question?: unknown; maxSlices?: unknown } | null;
@@ -138,13 +173,17 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
       const slices = await buySlices(origin, question, listings, payer, deps);
       const answered = slices.filter((s) => s.answer);
       if (answered.length === 0) throw new HttpError(503, "No listing could sell an answer right now. You were not charged; try again shortly.");
-      let answer = answered.map((s) => `From ${s.listing}:\n${s.answer}`).join("\n\n");
+      const merged = await merge(question, answered, deps);
+      // If the model fails, the buyer still gets what the broker bought, as it was sold.
+      let answer = merged?.text ?? answered.map((s) => `From ${s.listing}:\n${s.answer}`).join("\n\n");
       const synthetic = answered.some((s) => s.synthetic);
       if (synthetic && !answer.startsWith("[Synthetic]")) answer = `[Synthetic] ${answer}`;
-      const citations = answered.flatMap((s) => s.citations.map((c) => ({ listing: s.listing, nodeId: c.nodeId, title: c.title })));
+      // Only nodes a seller cited count, so an invented id never reaches the buyer.
+      const sources = new Map(answered.flatMap((s) => s.citations.map((c) => [c.nodeId, { listing: s.listing, nodeId: c.nodeId, title: c.title }] as const)));
+      const cited = [...new Set([...answer.matchAll(/\[node:([^\]\s]+)\]/g)].map((m) => m[1]!))].flatMap((id) => sources.get(id) ?? []);
       const spent = slices.map((s) => ({ listing: s.listing, amount: (Number(s.amount) / 1e8).toString(), txId: s.txId }));
-      console.log(`broker ok slices=${answered.length}/${listings.length}`);
-      return { answer, citations, spent, synthetic };
+      console.log(`broker ok slices=${answered.length}/${listings.length} cited=${cited.length} in=${merged?.tokens.input ?? 0} out=${merged?.tokens.output ?? 0}`);
+      return { answer, citations: cited, spent, synthetic };
     });
   return sell(request, offer, deliver, deps.seller);
 }

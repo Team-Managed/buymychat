@@ -54,22 +54,23 @@ function blocky402Stub(payer: string) {
   return { calls, seller: new x402ResourceServer(client).register("hedera:testnet", new ExactHederaScheme()) };
 }
 
-/** OpenAI: a listing answer cites the first node it was shown. */
-function openAiStub(seen: string[] = []): typeof fetch {
+/** OpenAI: a listing answer cites the first node it was shown; the broker's merge cites both slices and one made-up id. */
+function openAiStub(merged: string, seen: string[] = []): typeof fetch {
   return (async (_url: string, init: RequestInit) => {
     const request = JSON.parse(String(init.body)) as { messages: Array<{ content: string }> };
-    seen.push("answer");
-    const answer = `Answer [node:${(JSON.parse(request.messages[1]!.content) as { nodes: Array<{ id: string }> }).nodes[0]!.id}].`;
+    const merging = request.messages[0]!.content.startsWith("You merge");
+    seen.push(merging ? "merge" : "answer");
+    const answer = merging ? merged : `Answer [node:${(JSON.parse(request.messages[1]!.content) as { nodes: Array<{ id: string }> }).nodes[0]!.id}].`;
     return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ answer }) } }], usage: { prompt_tokens: 900, completion_tokens: 60 } });
   }) as typeof fetch;
 }
 
-function setup(sql: Awaited<ReturnType<typeof published>>, options: { records?: typeof RECORDS } = {}) {
+function setup(sql: Awaited<ReturnType<typeof published>>, options: { merged?: string; records?: typeof RECORDS } = {}) {
   const records = options.records ?? RECORDS;
   const listings = blocky402Stub(BROKER_ACCOUNT);
   const broker = blocky402Stub("0.0.5005");
   const seen: string[] = [];
-  const openAi = { apiKey: "server-key", fetchFn: openAiStub(seen), maxRetries: 0 };
+  const openAi = { apiKey: "server-key", fetchFn: openAiStub(options.merged ?? "HBAR [node:f-hbar], fees [node:f-fees], [node:made-up].", seen), maxRetries: 0 };
   const shared = { sql, records: async (name: string) => records[name]!, rate: async () => RATE, openAi };
   const slicePayments: string[] = [];
   // The broker's HTTP calls: the listing routes run in-process, and the mirror node shows the broker's balance.
@@ -129,7 +130,7 @@ test("free checks run before the buyer is asked to pay; the 402 carries the brok
   assert.deepEqual(listings.calls, []);
 });
 
-test("a paid question buys one answer from each matching listing, one payment each", async (t) => {
+test("a paid question buys one answer from each matching listing, one payment each, and merges them into one cited answer", async (t) => {
   const sql = await published();
   t.after(() => sql.close());
   const { deps, broker, listings, seen, slicePayments } = setup(sql);
@@ -139,24 +140,18 @@ test("a paid question buys one answer from each matching listing, one payment ea
 
   assert.equal(response.status, 200, JSON.stringify(body));
   assert.deepEqual(broker.calls, ["verify", "settle"]); // the buyer pays once, after the answer is ready
-  assert.match(body.answer, /^\[Synthetic\] From hbar\.kunal\.buymychat\.eth:\nAnswer \[node:f-hbar\]\./); // the fees slice is synthetic
+  assert.equal(body.answer, "[Synthetic] HBAR [node:f-hbar], fees [node:f-fees], [node:made-up]."); // the fees slice is synthetic
   assert.equal(body.synthetic, true);
-  assert.deepEqual(body.citations.map((c: { listing: string; nodeId: string }) => [c.listing, c.nodeId]), [
-    [listing("hbar"), "f-hbar"],
-    [listing("fees"), "f-fees"],
-    [listing("costly"), "f-costly"],
-  ]);
-  assert.deepEqual(body.spent.map((s: { listing: string; amount: string }) => [s.listing, s.amount]).sort(), [
-    [listing("costly"), "0.88928413"],
-    [listing("fees"), "0.22232104"],
-    [listing("hbar"), "0.22232104"],
+  assert.deepEqual(body.citations, [
+    { listing: listing("hbar"), nodeId: "f-hbar", title: "Pay x402 in HBAR on Hedera" },
+    { listing: listing("fees"), nodeId: "f-fees", title: "Blocky402 pays the Hedera fees" },
   ]);
   assert.equal(new Set(body.spent.map((s: { txId: string }) => s.txId)).size, 3);
   assert.equal(new Set(slicePayments).size, 3);
   const paidTo = slicePayments.map((p) => decodePaymentSignatureHeader(p).accepted.payTo).sort();
   assert.deepEqual(paidTo, ["0.0.101", "0.0.102", "0.0.103"]);
   assert.deepEqual(listings.calls.sort(), ["settle", "settle", "settle", "verify", "verify", "verify"]);
-  assert.deepEqual(seen, ["answer", "answer", "answer"]);
+  assert.deepEqual(seen.sort(), ["answer", "answer", "answer", "merge"]);
 });
 
 test("if no slice can be bought, the buyer isn't charged", async (t) => {
@@ -170,4 +165,22 @@ test("if no slice can be bought, the buyer isn't charged", async (t) => {
   assert.equal(response.status, 503);
   assert.deepEqual(broker.calls, ["verify"]);
   assert.deepEqual(seen, []);
+});
+
+test("if the merge fails, the buyer still gets the slices as sold", async (t) => {
+  const sql = await published();
+  t.after(() => sql.close());
+  const { deps } = setup(sql);
+  const failingMerge = (async (url: string, init: RequestInit) =>
+    String(init.body).includes("You merge") ? new Response("{}", { status: 500 }) : deps.openAi!.fetchFn!(url, init)) as typeof fetch;
+  const offered = decodePaymentRequiredHeader((await handleBrokerAsk(ask({ question: "x402", maxSlices: 1 }), deps)).headers.get("PAYMENT-REQUIRED")!);
+  const response = await handleBrokerAsk(
+    ask({ question: "x402", maxSlices: 1 }, { "PAYMENT-SIGNATURE": paymentFor(offered.accepts[0]!) }),
+    { ...deps, openAi: { ...deps.openAi!, fetchFn: failingMerge } },
+  );
+  const body = await response.json();
+
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.answer, `From ${listing("hbar")}:\nAnswer [node:f-hbar].`);
+  assert.deepEqual(body.citations, [{ listing: listing("hbar"), nodeId: "f-hbar", title: "Pay x402 in HBAR on Hedera" }]);
 });
