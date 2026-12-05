@@ -150,3 +150,19 @@ export async function getNodes(
     quotes: (typeof r.quotes === "string" ? JSON.parse(r.quotes) : r.quotes) as Array<{ sessionHash: string; messageId: string; quote: string | null }>,
   }));
 }
+
+/** Tokens a creator has used today. Only counts are stored, never the text. */
+export async function getModelUsage(sql: Sql, owner: string, day: string): Promise<{ inputTokens: number; outputTokens: number }> {
+  const [row] = await sql.query("SELECT input_tokens, output_tokens FROM model_usage WHERE owner = $1 AND day = $2", [owner, day]);
+  return { inputTokens: Number(row?.input_tokens ?? 0), outputTokens: Number(row?.output_tokens ?? 0) };
+}
+
+export async function addModelUsage(sql: Sql, owner: string, day: string, inputTokens: number, outputTokens: number): Promise<void> {
+  await sql.query(
+    `INSERT INTO model_usage (owner, day, input_tokens, output_tokens) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (owner, day) DO UPDATE SET
+       input_tokens = model_usage.input_tokens + excluded.input_tokens,
+       output_tokens = model_usage.output_tokens + excluded.output_tokens`,
+    [owner, day, inputTokens, outputTokens],
+  );
+}
