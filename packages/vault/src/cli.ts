@@ -12,6 +12,7 @@ import { creatorCredentials, postToApi } from "./api.ts";
 import { ingestSessionToDb } from "./extract.ts";
 import { parseSessionWithMeta } from "./parse.ts";
 import { buildPublishBody, defaultProjectName } from "./publish.ts";
+import { listFeatureReviews } from "./review.ts";
 import { signPublish } from "./sign.ts";
 import {
   loadKeepList,
@@ -38,7 +39,7 @@ import type {
   Turn,
 } from "./types.ts";
 
-type CliCommand = "ingest" | "ingest-parse" | "trajectory-export" | "trajectory-approve" | "publish";
+type CliCommand = "ingest" | "ingest-parse" | "trajectory-export" | "trajectory-approve" | "publish" | "review";
 
 export type CliRuntimeOptions = {
   fetchFn?: typeof fetch;
@@ -101,8 +102,8 @@ function parseCliArgs(argv: string[]): CliOptions {
         throw new Error("Usage: vault trajectory <export|approve>. Run vault --help.");
       }
       opts.command = sub === "export" ? "trajectory-export" : "trajectory-approve";
-    } else if (arg === "publish") {
-      opts.command = "publish";
+    } else if (arg === "publish" || arg === "review") {
+      opts.command = arg;
     } else if (arg === "--listing" && argv[i + 1]) {
       opts.listing = argv[++i]!.toLowerCase();
     } else if (arg === "--project" && argv[i + 1]) {
@@ -142,6 +143,7 @@ function parseCliArgs(argv: string[]): CliOptions {
           "Usage: vault <ingest|ingest-parse> [--source claude-code|local-agent] [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--feature-id <id>] [--conversation <id>] [--file <path>] [--limit <n>] [--out <data/out.json>]",
           "       vault trajectory export [--conversation <id>] [--file <path>] [--limit <n>]",
           '       vault trajectory approve <sessionHash> --consent "Name One,Name Two"',
+          "       vault review [--db <data/graph.sqlite>]               list features with their proposed, approved and rejected node counts",
           "       vault publish <featureId> --listing <name.your-ens.eth> [--project <project.your-ens.eth>] [--db <data/graph.sqlite>]",
           "       vault login --name <your-ens.eth> [--fund <hbar>]   approve this computer as a device in MetaMask",
           "       vault device                                        show this device, its approval and its pocket",
@@ -259,6 +261,16 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
     dir: path.join(opts.repoRoot, DEFAULT_TRAJECTORY_DIR),
     approvalsPath: path.join(opts.repoRoot, DEFAULT_APPROVALS_FILE),
   };
+
+  if (opts.command === "review") {
+    const db = openGraphDb(opts.dbPath, opts.repoRoot);
+    try {
+      console.log(JSON.stringify({ command: "review", features: listFeatureReviews(db) }, null, 2));
+    } finally {
+      db.close();
+    }
+    return 0;
+  }
 
   if (opts.command === "publish") {
     if (!opts.featureId || !opts.listing) {
