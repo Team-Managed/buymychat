@@ -472,3 +472,27 @@ test("EAC delegation helpers encode least-privilege resolver setters, resources,
   assert.equal((rootGrant.args[0] & RESOLVER_ROLES.ROLE_SET_DATA) !== 0n, true);
   assert.equal((rootGrant.args[0] & RESOLVER_ROLES.ROLE_SET_TEXT_ADMIN) === 0n, true);
 });
+
+test("seeded and listing URLs point at the hosted app, with no made-up endpoints", () => {
+  const before = process.env.BUYMYCHAT_API_URL;
+  process.env.BUYMYCHAT_API_URL = "https://app.example/";
+  try {
+    const plan = buildSeedTreePlan({
+      parentName: "buymychat.eth",
+      listings: [
+        { id: "f1", type: "feature", title: "Stitcher tests", body: "", status: "approved", synthetic: false, data: {} },
+      ],
+      listingOverrides: { priceUsd: "0.01" },
+    });
+    const byEns = new Map(plan.agents.map((a) => [a.ens, a]));
+    const broker = byEns.get("broker.buymychat.eth")!;
+    assert.equal(broker.texts[ENS_TEXT_KEYS.url], "https://app.example/api/broker");
+    assert.equal(broker.texts[ENS_TEXT_KEYS.mcpEndpoint], undefined);
+    assert.equal(broker.texts[ENS_TEXT_KEYS.agentContext], undefined);
+    assert.equal(byEns.get("kunal.buymychat.eth")!.texts[ENS_TEXT_KEYS.url], "https://app.example/a/kunal.buymychat.eth");
+    assert.equal(plan.listings[0]!.texts[ENS_TEXT_KEYS.url], "https://app.example/api/l/stitcher-tests.kunal.buymychat.eth");
+  } finally {
+    if (before === undefined) delete process.env.BUYMYCHAT_API_URL;
+    else process.env.BUYMYCHAT_API_URL = before;
+  }
+});

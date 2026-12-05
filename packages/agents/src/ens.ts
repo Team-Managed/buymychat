@@ -473,6 +473,11 @@ function slugifyPackName(title: string): string {
   return slug || "feature-pack";
 }
 
+// Where our hosted app lives. Every URL the seed or publishListing writes points here, never at a made-up host.
+function hostedAppUrl(): string {
+  return (cleanText(process.env.BUYMYCHAT_API_URL) ?? "https://buymychat.vercel.app").replace(/\/+$/, "");
+}
+
 function cleanText(value: string | null | undefined): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
@@ -1412,7 +1417,7 @@ export type PublishListingInput = {
   label?: string;
   priceUsd: string;
   packPriceUsd?: string | null;
-  url: string;
+  url?: string | null;
   agentContext?: string | null;
   mcpEndpoint?: string | null;
   a2aEndpoint?: string | null;
@@ -1589,9 +1594,6 @@ export function listingInputFromFeatureNode(
     cleanText(overrides.url) ??
     dataStringField(feature.data, "url") ??
     cleanText(process.env.BUYMYCHAT_AGENT_PUBLIC_URL);
-  if (!url) {
-    throw new Error(`Listing url is required for feature "${featureId}".`);
-  }
 
   const agentEns =
     cleanText(overrides.agentEns) ??
@@ -1683,7 +1685,7 @@ export function buildListingRecordsPreview(input: PublishListingInput): ListingR
     parseUsdDecimalString(packPriceRaw);
   }
 
-  const url = validateHttpUrl(input.url, "listing url");
+  const url = validateHttpUrl(cleanText(input.url) ?? `${hostedAppUrl()}/api/l/${ens}`, "listing url");
   const description = cleanText(input.summary) ?? (cleanText(input.title) || featureId);
 
   const texts: Record<string, string> = {
@@ -2221,25 +2223,25 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
   );
   const paymentChainId = options.paymentChainId ?? HEDERA_TESTNET_EVM_CHAIN_ID;
 
+  const app = hostedAppUrl();
   const brokerUrl =
     cleanText(options.brokerUrl) ??
     cleanText(process.env.BUYMYCHAT_BROKER_URL) ??
-    `https://broker.${parentName}`;
+    `${app}/api/broker`;
   const kunalUrl =
     cleanText(options.kunalUrl) ??
     cleanText(process.env.BUYMYCHAT_KUNAL_URL) ??
-    cleanText(process.env.BUYMYCHAT_AGENT_PUBLIC_URL) ??
-    `https://kunal.${parentName}`;
+    `${app}/a/kunal.${parentName}`;
   const tyraUrl =
     cleanText(options.tyraUrl) ??
     cleanText(process.env.BUYMYCHAT_TYRA_URL) ??
-    `https://tyra.${parentName}`;
+    `${app}/a/tyra.${parentName}`;
   const minalUrl =
     cleanText(options.minalUrl) ??
     cleanText(process.env.BUYMYCHAT_MINAL_URL) ??
-    `https://minal.${parentName}`;
+    `${app}/a/minal.${parentName}`;
   const reviewerUrl =
-    cleanText(options.reviewerUrl) ?? `https://reviewer.${parentName}`;
+    cleanText(options.reviewerUrl) ?? `${app}/a/reviewer.${parentName}`;
 
   const brokerHederaAccountId =
     options.brokerHederaAccountId !== undefined
@@ -2266,12 +2268,8 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
       description:
         "BuyMyChat discovery and escrow broker coordinator on Hedera testnet",
       url: brokerUrl,
-      agentContext:
-        cleanText(options.brokerAgentContext) ?? `${brokerUrl.replace(/\/+$/, "")}/agent-context.json`,
-      mcpEndpoint:
-        cleanText(options.mcpEndpoint) ??
-        cleanText(process.env.BUYMYCHAT_MCP_ENDPOINT) ??
-        `${brokerUrl.replace(/\/+$/, "")}/mcp`,
+      agentContext: cleanText(options.brokerAgentContext),
+      mcpEndpoint: cleanText(options.mcpEndpoint) ?? cleanText(process.env.BUYMYCHAT_MCP_ENDPOINT),
       synthetic: false,
       dedicatedResolver: true,
       createSubregistry: false,
@@ -2285,9 +2283,7 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
       description:
         "Knowledge agent serving Tyra's approved engineering sessions and feature packs",
       url: tyraUrl,
-      agentContext:
-        cleanText(options.tyraAgentContext) ??
-        `${tyraUrl.replace(/\/+$/, "")}/agent-context.json`,
+      agentContext: cleanText(options.tyraAgentContext),
       synthetic: false,
       dedicatedResolver: true,
       createSubregistry: true,
@@ -2301,8 +2297,7 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
       description:
         "Knowledge agent serving Kunal's approved engineering sessions and feature packs",
       url: kunalUrl,
-      agentContext:
-        cleanText(options.kunalAgentContext) ?? `${kunalUrl.replace(/\/+$/, "")}/agent-context.json`,
+      agentContext: cleanText(options.kunalAgentContext),
       synthetic: false,
       dedicatedResolver: true,
       createSubregistry: true,
@@ -2316,9 +2311,7 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
       description:
         "[SYNTHETIC] Demo knowledge agent seeded from synthetic hackathon fixtures",
       url: minalUrl,
-      agentContext:
-        cleanText(options.minalAgentContext) ??
-        `${minalUrl.replace(/\/+$/, "")}/agent-context.json`,
+      agentContext: cleanText(options.minalAgentContext),
       synthetic: true,
       dedicatedResolver: true,
       createSubregistry: true,
@@ -2347,7 +2340,6 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
     const input = isFeatureNodeLike(item)
       ? listingInputFromFeatureNode(item, {
           agentEns: kunalEns,
-          url: kunalUrl,
           hederaAccountId: kunalHederaAccountId ?? undefined,
           ...options.listingOverrides,
         })
