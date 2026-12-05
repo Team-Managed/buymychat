@@ -120,6 +120,7 @@ export default function ImportStep({
   }
 
   function toggle(hash: string) {
+    if (chats.some((c) => c.chatHash === hash)) return;
     setSelected((current) => {
       const next = new Set(current);
       if (next.has(hash)) next.delete(hash); else next.add(hash);
@@ -190,10 +191,10 @@ export default function ImportStep({
                 const already = chats.find((c) => c.chatHash === chat.chatHash);
                 return (
                   <tr key={chat.chatHash} className={selected.has(chat.chatHash) ? styles.chatRowOn : undefined} onClick={() => toggle(chat.chatHash)}>
-                    <td><input type="checkbox" checked={selected.has(chat.chatHash)} onChange={() => toggle(chat.chatHash)} onClick={(event) => event.stopPropagation()} aria-label={`Import ${chat.title}`} /></td>
+                    <td><input type="checkbox" checked={selected.has(chat.chatHash)} disabled={Boolean(already)} onChange={() => toggle(chat.chatHash)} onClick={(event) => event.stopPropagation()} aria-label={`Import ${chat.title}`} /></td>
                     <td>
                       <span className={styles.chatTitle}><PartnerLogo name="claude" size={14} /> {chat.title}</span>
-                      <small className={styles.chatFile}>{chat.fileName}{already ? ` · already in ${already.listing}` : ""}</small>
+                      <small className={styles.chatFile}>{chat.fileName}{already ? ` · already imported into ${already.listing}; move its nodes in step 3 instead` : ""}</small>
                       {chat.synthetic ? <span className={styles.synthetic}>SYNTHETIC</span> : null}
                     </td>
                     <td>{formatDay(chat.startedAt)}</td>

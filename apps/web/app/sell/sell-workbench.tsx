@@ -99,7 +99,10 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
     return createBrowserModelCaller({ apiUrl: publicApiBase, owner: device.name!, account: privateKeyToAccount(device.privateKey) });
   }
 
-  async function importChats(picked: ReadChat[], target: ImportTarget) {
+  async function importChats(chosen: ReadChat[], target: ImportTarget) {
+    // A chat is imported once: importing it again would overwrite its redaction edits, nodes and full-chat approval.
+    const picked = chosen.filter((chat) => !chats.some((c) => c.chatHash === chat.chatHash));
+    if (!picked.length) return;
     setBusy("import");
     try {
       const now = new Date().toISOString();
