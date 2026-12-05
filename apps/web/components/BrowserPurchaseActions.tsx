@@ -138,10 +138,13 @@ export default function BrowserPurchaseActions({
   listing,
   synthetic = false,
   maxSpendUsd = 0.5,
+  products = { ask: true, pack: true },
 }: {
   listing: string;
   synthetic?: boolean;
   maxSpendUsd?: number;
+  /** Only the products that have a price on ENS (Agent context 7.8). */
+  products?: { ask: boolean; pack: boolean };
 }) {
   const [question, setQuestion] = useState("");
   const [pending, setPending] = useState<PendingPurchase | null>(null);
@@ -344,13 +347,15 @@ export default function BrowserPurchaseActions({
   return (
     <section className={styles.panel} aria-label="Buy from this listing">
       <p className={styles.kicker}>BUY FROM THE BROWSER</p>
-      <h2>Ask, or buy the Pack</h2>
+      <h2>{products.ask && products.pack ? "Ask, or buy the Pack" : products.ask ? "Ask this listing" : "Buy the Pack"}</h2>
       <p className={styles.intro}>The exact HBAR price comes from the paid route. First-time wallet setup stays here; nothing is paid until you confirm the quoted price.</p>
-      <label className={styles.label} htmlFor="buyer-question">Ask this listing</label>
-      <textarea id="buyer-question" className={styles.question} maxLength={2000} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="What do you need to know?" />
+      {products.ask ? <>
+        <label className={styles.label} htmlFor="buyer-question">Ask this listing</label>
+        <textarea id="buyer-question" className={styles.question} maxLength={2000} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="What do you need to know?" />
+      </> : null}
       <div className={styles.actions}>
-        <button className={styles.primary} onClick={() => void prepare("ask")} disabled={Boolean(busy) || !question.trim()}>{busy === "quote" ? "Getting price…" : "Get the Ask price"}</button>
-        <button className={styles.secondary} onClick={() => void prepare("pack")} disabled={Boolean(busy)}>{busy === "quote" ? "Getting price…" : "Get the Pack price"}</button>
+        {products.ask ? <button className={styles.primary} onClick={() => void prepare("ask")} disabled={Boolean(busy) || !question.trim()}>{busy === "quote" ? "Getting price…" : "Get the Ask price"}</button> : null}
+        {products.pack ? <button className={products.ask ? styles.secondary : styles.primary} onClick={() => void prepare("pack")} disabled={Boolean(busy)}>{busy === "quote" ? "Getting price…" : "Get the Pack price"}</button> : null}
       </div>
       <p className={styles.cap}>Browser session spend · ${spentUsd.toFixed(2)} of ${maxSpendUsd.toFixed(2)} USD used · ${Math.max(0, maxSpendUsd - spentUsd).toFixed(2)} remaining</p>
 

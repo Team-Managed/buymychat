@@ -1,5 +1,4 @@
 import { notFound } from "next/navigation";
-import BrowserPurchaseActions from "@/components/BrowserPurchaseActions";
 import { NodeTypeChip, Price, SyntheticBadge } from "@/components/ui/domain";
 import { EnsName } from "@/components/ui/ens-name";
 import { shortenAddress } from "@/lib/format-address";
@@ -8,6 +7,8 @@ import styles from "./listing-purchase.module.css";
 import "../../home-palette.css";
 import { loadListing } from "./listing-data";
 import ListingGraph from "./listing-graph";
+import ListingBuy from "./listing-buy";
+import ListingSnippets from "./listing-snippets";
 import { groupByType } from "./graph-data";
 
 // A newly published listing shows up within 30 seconds (Agent context 7.4).
@@ -48,7 +49,7 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
           {listing.ens ? null : <p className={styles.empty} role="status">The ENS records couldn&apos;t be read just now, so prices are hidden and nothing is for sale. Reload in a moment.</p>}
           {listing.tags.length ? <div className={styles.tags}>{listing.tags.map((tag) => <span key={tag}>{tag}</span>)}</div> : null}
         </section>
-        <BrowserPurchaseActions listing={listing.name} synthetic={synthetic} maxSpendUsd={maxSpendUsdFromEnvironment()} />
+        <ListingBuy listing={listing.name} synthetic={synthetic} prices={prices} maxSpendUsd={maxSpendUsdFromEnvironment()} />
       </div>
       <div className={styles.wide}>
         <section className={styles.preview} aria-labelledby="graph-title">
@@ -67,6 +68,24 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
             ))}
           </div>
         </section>
+        {listing.chats ? (
+          <section className={styles.preview} aria-labelledby="chats-title">
+            <p className={styles.sectionKicker}>Free datasheet</p>
+            <h2 id="chats-title">The Chats</h2>
+            <p className={styles.previewNote}>The redacted full chats behind this listing, as one JSONL file under the {listing.chats.licence} licence. You see the numbers before you pay.</p>
+            <div className={styles.recordSummary}>
+              {([
+                ["Chats", listing.chats.count],
+                ["Turns", listing.chats.turns],
+                ["Tool calls", listing.chats.toolCalls],
+                ["Input tokens", listing.chats.inputTokens],
+                ["Output tokens", listing.chats.outputTokens],
+                ["Redactions", listing.chats.redactions],
+              ] as const).map(([label, value]) => <span key={label}><small>{label}</small><b>{value.toLocaleString("en-US")}</b></span>)}
+            </div>
+          </section>
+        ) : null}
+        {listing.ens ? <ListingSnippets listing={listing.name} prices={prices} /> : null}
         <RecentListingSales listing={listing.name} />
       </div>
     </main>
