@@ -12,7 +12,6 @@ import {
   maxUint64,
   parseAbi,
   toFunctionSelector,
-  TransactionNotFoundError,
   TransactionReceiptNotFoundError,
   zeroAddress,
   type Address,
@@ -113,7 +112,7 @@ export type NameChain = {
   /** The registrar key's next nonce, counting transactions still in the mempool. */
   pendingNonce(): Promise<number>;
   send(tx: ChainTx, nonce: number): Promise<Hex>;
-  /** A transaction the network dropped counts as reverted. */
+  /** A transaction the node doesn't know (yet) counts as pending: right after a send, a node may not have seen it. */
   status(hash: Hex): Promise<TxStatus>;
 };
 
@@ -192,13 +191,7 @@ export function freeNameChain(options: { privateKey?: string; rpcUrl?: string } 
         const receipt = await client.getTransactionReceipt({ hash });
         return receipt.status === "success" ? "success" : "reverted";
       } catch (error) {
-        if (!(error instanceof TransactionReceiptNotFoundError)) throw error;
-      }
-      try {
-        await client.getTransaction({ hash });
-        return "pending";
-      } catch (error) {
-        if (error instanceof TransactionNotFoundError) return "reverted";
+        if (error instanceof TransactionReceiptNotFoundError) return "pending";
         throw error;
       }
     },
@@ -213,7 +206,7 @@ const RESERVED_LABELS = new Set(["broker", "governed", "www", "api", "kunal", "t
 /** How long a claim waits for another claim's sends, and then for its own transactions to be mined. */
 export const CLAIM_TIMING = { lockWaitMs: 20_000, settleMs: 60_000, pollMs: 3_000 };
 
-export type ClaimDeps = { sql: Sql; chain: NameChain; ip: string; now?: Date; timing?: typeof CLAIM_TIMING };
+export type ClaimDeps = { sql: Sql; chain: NameChain; ip: string; timing?: typeof CLAIM_TIMING };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -294,12 +287,12 @@ async function sendInTurn(sql: Sql, chain: NameChain, txs: ChainTx[], lockWaitMs
  * { name, txHash, pending: true } if mining takes longer than this request may; posting the same claim again then
  * answers with its state. One name per wallet, a label is never issued twice, and claims are rate limited.
  */
-export async function claimName(request: unknown, deps: ClaimDeps): Promise<Record<string, unknown>> {
+async function registerClaim(request: unknown, deps: ClaimDeps): Promise<Record<string, unknown>> {
   const { sql, chain } = deps;
   const timing = deps.timing ?? CLAIM_TIMING;
   const claim = parseClaim(request);
   const name = `${claim.label}.${NAMES_PARENT}`;
-  const age = Math.floor((deps.now ?? new Date()).getTime() / 1000) - claim.signedAt;
+  const age = Math.floor(Date.now() / 1000) - claim.signedAt;
   if (age > SIGNATURE_MAX_AGE_SECONDS || age < -60) {
     throw new HttpError(403, "The signature is too old or from the future. Sign the claim again.");
   }
@@ -309,14 +302,19 @@ export async function claimName(request: unknown, deps: ClaimDeps): Promise<Reco
 
   // A claim that died before it sent anything holds its label and wallet for five minutes at most.
   await sql.query("DELETE FROM name_claims WHERE tx_hash IS NULL AND created_at < now() - interval '5 minutes'");
-  const rows = await sql.query("SELECT label, owner, tx_hash FROM name_claims WHERE label = $1 OR owner = $2", [claim.label, owner]);
+  const rows = await sql.query(
+    "SELECT label, owner, tx_hash, created_at < now() - interval '10 minutes' AS stale FROM name_claims WHERE label = $1 OR owner = $2",
+    [claim.label, owner],
+  );
   const mine = rows.find((row) => row.label === claim.label && row.owner === owner);
   if (mine?.tx_hash) {
     const txHash = String(mine.tx_hash) as Hex;
     const status = await chain.status(txHash);
     if (status === "success") return { name, txHash };
-    if (status === "pending") return { name, txHash, pending: true };
-    await sql.query("DELETE FROM name_claims WHERE label = $1 AND owner = $2", [claim.label, owner]); // reverted: start over
+    if (status === "pending" && !mine.stale) return { name, txHash, pending: true };
+    // Reverted, or still unknown after ten minutes, so the network dropped it: start over. Contracts already on chain
+    // are reused, and anything left in flight fails harmlessly.
+    await sql.query("DELETE FROM name_claims WHERE label = $1 AND owner = $2", [claim.label, owner]);
   } else if (mine) {
     throw new HttpError(409, `${name} is being registered for this wallet. Try again in a minute.`);
   } else {
@@ -326,6 +324,8 @@ export async function claimName(request: unknown, deps: ClaimDeps): Promise<Reco
   }
 
   const ipHash = createHash("sha256").update(`buymychat:name-claim:${deps.ip}`).digest("hex");
+  // shortcut: counted before the insert, so a burst of parallel claims can pass a limit by a few; the lease queue and
+  // the registrar key's small balance bound the cost. Count inside the insert if claims ever cost real money.
   const [counts] = await sql.query(
     `SELECT count(*) FILTER (WHERE ip_hash = $1) AS ip, count(*) AS total FROM name_claims WHERE created_at > now() - interval '1 day'`,
     [ipHash],
@@ -362,6 +362,6 @@ export async function claimName(request: unknown, deps: ClaimDeps): Promise<Reco
 
 /** POST /api/names: 200 when the name is on chain, 202 while its transactions are still being mined. */
 export async function handleClaimName(request: unknown, deps: ClaimDeps): Promise<HandlerResult> {
-  const result = await respond("claim name", () => claimName(request, deps));
+  const result = await respond("claim name", () => registerClaim(request, deps));
   return result.body.pending ? { ...result, status: 202 } : result;
 }

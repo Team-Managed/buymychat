@@ -41,8 +41,6 @@ export type ClaimOptions = {
   sign: (typedData: ClaimTypedData) => Promise<Hex>;
   onProgress?: (stage: ClaimStage) => void;
   fetchFn?: typeof fetch;
-  /** How long to keep asking about a claim that's still being mined. Stays under the server's 5-minute signature age. */
-  waitMs?: number;
   pollMs?: number;
 };
 
@@ -62,7 +60,8 @@ export async function claimName(options: ClaimOptions): Promise<ClaimedName> {
   const signature = await options.sign(typedData);
   const body = JSON.stringify({ label, owner: options.owner, signedAt: Number(typedData.message.signedAt), signature });
   const fetchFn = options.fetchFn ?? fetch;
-  const deadline = Date.now() + (options.waitMs ?? 240_000);
+  // Keeps asking for 4 minutes, under the server's 5-minute limit on the signature's age.
+  const deadline = Date.now() + 240_000;
   options.onProgress?.("registering");
   for (;;) {
     const response = await fetchFn(`${options.apiUrl.replace(/\/+$/, "")}/api/names`, { method: "POST", headers: { "Content-Type": "application/json" }, body });

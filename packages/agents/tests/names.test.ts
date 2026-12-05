@@ -73,7 +73,7 @@ function stubChain(options: { holders?: Record<string, Address>; status?: TxStat
       statuses.set(hash, options.status ?? "success");
       return hash;
     },
-    status: async (hash) => statuses.get(hash) ?? "reverted",
+    status: async (hash) => statuses.get(hash) ?? "pending",
   };
   return { chain, sent, statuses };
 }
@@ -180,6 +180,21 @@ test("a claim still being mined answers 202, and 200 once it's mined", async () 
   for (const hash of statuses.keys()) statuses.set(hash, "success");
   const done = await handleClaimName(body, { sql, chain, ip: "a", timing });
   assert.deepEqual(done, { status: 200, body: { name: "alice.buymychat.eth", txHash: first.body.txHash } });
+  await sql.close();
+});
+
+test("a claim the network never mined frees its label after ten minutes", async () => {
+  const sql = await testSql();
+  const { chain, statuses, sent } = stubChain({ status: "pending" });
+  const body = await claimBody(wallet(), "alice");
+  assert.equal((await handleClaimName(body, { sql, chain, ip: "a", timing })).status, 202);
+  statuses.clear(); // the node no longer knows the transactions: they were dropped
+  assert.equal((await handleClaimName(body, { sql, chain, ip: "a", timing })).status, 202); // not yet ten minutes
+  await sql.query("UPDATE name_claims SET created_at = now() - interval '11 minutes'");
+  const again = await handleClaimName(await claimBody(wallet(), "alice"), { sql, chain, ip: "b", timing });
+  assert.equal(again.status, 409); // the label still belongs to the first wallet's claim
+  assert.equal((await handleClaimName(body, { sql, chain, ip: "a", timing })).status, 202); // that wallet starts over
+  assert.equal(sent.length, 6);
   await sql.close();
 });
 
