@@ -1,0 +1,27 @@
+.art {
+  --content-width: 1120px;
+  display: none;
+  position: fixed;
+  top: 24vh;
+  z-index: 0;
+  width: var(--art-width);
+  opacity: .42;
+  pointer-events: none;
+}
+
+.art svg { display: block; width: 100%; height: auto; overflow: visible; }
+.buy { --content-width: 1120px; }
+.sell { --content-width: 1160px; }
+
+@media (min-width: 1280px) {
+  .art {
+    display: block;
+    --art-width: min(10vw, 140px, calc((100vw - var(--content-width)) / 2 - 16px));
+  }
+  .left { left: calc((100vw - var(--content-width)) / 2 - var(--art-width) - 8px); }
+  .right { right: calc((100vw - var(--content-width)) / 2 - var(--art-width) - 8px); }
+}
+
+@media (max-height: 620px) {
+  .art { top: 18vh; opacity: .3; }
+}
