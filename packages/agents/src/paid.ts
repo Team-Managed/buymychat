@@ -1,10 +1,20 @@
 import "server-only";
 import type { OpenAiClientOptions } from "@buymychat/vault";
-import { HEDERA_TESTNET_MIRROR_NODE_URL } from "@x402/hedera";
+import {
+  FacilitatorResponseError,
+  HTTPFacilitatorClient,
+  x402HTTPResourceServer,
+  x402ResourceServer,
+  type HTTPAdapter,
+  type HTTPRequestContext,
+  type HTTPResponseInstructions,
+} from "@x402/core/server";
+import { HBAR_ASSET_ID, HEDERA_TESTNET_CAIP2, HEDERA_TESTNET_MIRROR_NODE_URL } from "@x402/hedera";
+import { ExactHederaScheme } from "@x402/hedera/exact/server";
 import { normalize } from "viem/ens";
 import type { Sql } from "./db.ts";
 import { HttpError, sepoliaClient, type EnsReader } from "./auth.ts";
-import { MAX_QUESTION_CHARS } from "./knowledge.ts";
+import { askListing, MAX_QUESTION_CHARS, packListing } from "./knowledge.ts";
 import { respond, type HandlerResult } from "./publish.ts";
 import { findListing } from "./store.ts";
 
@@ -96,6 +106,7 @@ export type PaidDeps = {
   sql: Sql;
   records: ListingReader;
   rate: () => Promise<HbarRate>;
+  seller: x402ResourceServer;
   openAi?: OpenAiClientOptions;
 };
 
@@ -103,7 +114,7 @@ export type PaidDeps = {
  * Free checks, before anyone is asked to pay: a bad question, an unpublished listing or a missing ENS record gets
  * its error now, not after the buyer has signed a payment. The 200 body is the Offer.
  */
-export function quote(name: string, product: Product, body: unknown, deps: PaidDeps): Promise<HandlerResult> {
+export function quote(name: string, product: Product, body: unknown, deps: Omit<PaidDeps, "seller">): Promise<HandlerResult> {
   return respond(`quote/${product}`, async () => {
     let question: string | undefined;
     if (product === "ask") {
@@ -143,4 +154,112 @@ export function quote(name: string, product: Product, body: unknown, deps: PaidD
     };
     return offer;
   });
+}
+
+/** Blocky402, the Hedera facilitator (Agent context 8). One per server instance. */
+export function blocky402(url = process.env.X402_FACILITATOR_URL || "https://api.testnet.blocky402.com"): x402ResourceServer {
+  return new x402ResourceServer(new HTTPFacilitatorClient({ url })).register(HEDERA_TESTNET_CAIP2, new ExactHederaScheme());
+}
+
+// Asks the facilitator once per instance what it supports, which fills in Blocky402's fee-payer account.
+const ready = new WeakMap<x402ResourceServer, Promise<void>>();
+function initialized(seller: x402ResourceServer): Promise<void> {
+  let promise = ready.get(seller);
+  if (!promise) {
+    promise = seller.initialize();
+    promise.catch(() => ready.delete(seller)); // try again on the next request
+    ready.set(seller, promise);
+  }
+  return promise;
+}
+
+function toResponse(instructions: HTTPResponseInstructions): Response {
+  const body = instructions.isHtml || typeof instructions.body === "string" ? String(instructions.body ?? "") : JSON.stringify(instructions.body ?? {});
+  return new Response(body, {
+    status: instructions.status,
+    headers: { "Content-Type": instructions.isHtml ? "text/html" : "application/json", ...instructions.headers },
+  });
+}
+
+/**
+ * Charges for one request through x402, then delivers. The payment is verified before `deliver` runs and settled
+ * only after it succeeds, and the body goes out only once settled: no payment, no node bodies, and a failed answer
+ * costs the buyer nothing.
+ */
+export async function sell(request: Request, offer: Offer, deliver: () => Promise<HandlerResult>, seller: x402ResourceServer): Promise<Response> {
+  const url = new URL(request.url);
+  const header = (name: string) => request.headers.get(name) ?? undefined;
+  const adapter: HTTPAdapter = {
+    getHeader: header,
+    getMethod: () => request.method,
+    getPath: () => url.pathname,
+    getUrl: () => request.url,
+    getAcceptHeader: () => header("accept") ?? "",
+    getUserAgent: () => header("user-agent") ?? "",
+  };
+  const context: HTTPRequestContext = {
+    adapter,
+    path: url.pathname,
+    method: request.method,
+    paymentHeader: header("payment-signature") ?? header("x-payment"),
+  };
+  const http = new x402HTTPResourceServer(seller, {
+    accepts: {
+      scheme: "exact",
+      network: HEDERA_TESTNET_CAIP2,
+      payTo: offer.payTo,
+      price: { asset: HBAR_ASSET_ID, amount: offer.amount },
+      maxTimeoutSeconds: 120,
+    },
+    description: `${offer.product === "ask" ? "One answer" : "The feature pack"} from ${offer.listing} ($${offer.priceUsd})`,
+    mimeType: "application/json",
+  });
+  try {
+    await initialized(seller);
+  } catch (error) {
+    console.error(`sell/${offer.product} facilitator unreachable:`, error instanceof Error ? error.message : "unknown error");
+    return Response.json({ error: "Blocky402, the payment service, is unreachable. Try again shortly." }, { status: 503 });
+  }
+  try {
+    const result = await http.processHTTPRequest(context);
+    if (result.type === "payment-error") return toResponse(result.response);
+    if (result.type !== "payment-verified") throw new Error("x402 let a paid route through without payment");
+
+    const delivered = await deliver();
+    if (delivered.status !== 200) {
+      await result.cancellationDispatcher.cancel({ reason: "handler_failed", responseStatus: delivered.status });
+      return Response.json(delivered.body, { status: delivered.status });
+    }
+    const body = Buffer.from(JSON.stringify(delivered.body));
+    const settled = await http.processSettlement(
+      result.paymentPayload,
+      result.paymentRequirements,
+      result.declaredExtensions,
+      { request: context, responseBody: body },
+      undefined,
+      result.beforeHandlerSettlement,
+    );
+    if (!settled.success) return toResponse(settled.response);
+    console.log(`sold ${offer.product} listing=${offer.listing} payTo=${offer.payTo} tinybars=${offer.amount} tx=${settled.transaction}`);
+    return new Response(body, { status: 200, headers: { "Content-Type": "application/json", ...settled.headers } });
+  } catch (error) {
+    console.error(`sell/${offer.product} failed listing=${offer.listing}:`, error instanceof Error ? error.message : "unknown error");
+    const status = error instanceof FacilitatorResponseError ? 502 : 500;
+    return Response.json({ error: "The payment could not be processed. Check HashScan before paying again." }, { status });
+  }
+}
+
+/** The whole paid route: free checks, then the 402 or the verified sale. */
+export async function handlePaid(request: Request, name: string, product: Product, deps: PaidDeps): Promise<Response> {
+  const body = product === "ask" ? await request.json().catch(() => null) : null;
+  const quoted = await quote(name, product, body, deps);
+  if (quoted.status !== 200) return Response.json(quoted.body, { status: quoted.status });
+  const offer = quoted.body as Offer;
+  const deliver = () =>
+    respond(offer.product, () =>
+      offer.product === "ask"
+        ? askListing(deps.sql, offer.listing, offer.question!, { synthetic: offer.synthetic, ...(deps.openAi ? { openAi: deps.openAi } : {}) })
+        : packListing(deps.sql, offer.listing, offer),
+    );
+  return sell(request, offer, deliver, deps.seller);
 }

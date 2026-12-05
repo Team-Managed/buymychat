@@ -10,6 +10,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./paid": {
+      "types": "./dist/paid.d.ts",
+      "default": "./dist/paid.js"
     }
   },
   "scripts": {
