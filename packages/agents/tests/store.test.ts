@@ -50,6 +50,16 @@ test("free helpers return titles only; bodies and quotes come only from getNodes
   assert.deepEqual(paid?.quotes, [{ sessionHash: "843d6add9a1164e1", messageId: "m1", quote: "we settle in HBAR" }]);
 });
 
+test("a full-sentence question finds its node, though no node holds every word of it", async (t) => {
+  const sql = await testSql();
+  t.after(() => sql.close());
+  await replaceFeature(sql, feature(), new Date(at));
+  // Matching every word (websearch_to_tsquery) found nothing here, so paid answers fell back to the oldest nodes.
+  const hits = await searchNodes(sql, "How do I get paid when the facilitator rejects my USDC payment?", { listing: "x402.kunal.buymychat.eth" });
+  assert.equal(hits[0]?.id, "x1");
+  assert.deepEqual(await searchNodes(sql, "the and of"), []); // only stop words: no hits, so the caller's fallback applies
+});
+
 test("republishing a feature replaces its rows and leaves other creators untouched", async (t) => {
   const sql = await testSql();
   t.after(() => sql.close());
