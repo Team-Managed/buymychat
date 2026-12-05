@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -232,6 +233,13 @@ function writeClaudeChat(projectsDir: string, startFolder: string, id: string, t
   return file;
 }
 
+function git(cwd: string, ...args: string[]): void {
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], {
+    cwd,
+    stdio: "ignore",
+  });
+}
+
 test("discoverClaudeCodeChats lists this repo's chats and skips anything outside its folders", (t) => {
   const tmp = makeTempDir(t);
   const projectsDir = path.join(tmp, "projects");
@@ -274,4 +282,42 @@ test("discoverClaudeCodeChats lists this repo's chats and skips anything outside
     () => discoverClaudeCodeChats({ repoRoot: path.join(tmp, "nope"), projectsDir }),
     /Start Claude Code from the repo root/,
   );
+});
+
+test("discoverClaudeCodeChats finds worktree and subfolder chats but not a look-alike repo's", (t) => {
+  // realpath: git prints real paths, and macOS's tmpdir is a symlink.
+  const tmp = fs.realpathSync(makeTempDir(t));
+  const projectsDir = path.join(tmp, "claude", "projects");
+  const repoRoot = path.join(tmp, "Agentic-Markets");
+  const worktree = path.join(tmp, "worktrees", "bmc-1-feature");
+  fs.mkdirSync(repoRoot);
+  git(repoRoot, "init", "-q");
+  git(repoRoot, "commit", "-q", "--allow-empty", "-m", "init");
+  git(repoRoot, "worktree", "add", "-q", "-b", "bmc-1", worktree);
+
+  writeClaudeChat(projectsDir, repoRoot, "root");
+  writeClaudeChat(projectsDir, path.join(repoRoot, "packages", "vault"), "subfolder");
+  writeClaudeChat(projectsDir, worktree, "worktree");
+  writeClaudeChat(projectsDir, path.join(worktree, "apps", "web"), "worktree-subfolder");
+  // Same folder-name prefix as the repo, but another repo: its chat must never be listed.
+  const lookAlike = writeClaudeChat(projectsDir, `${repoRoot}-old`, "old", "TOP_SECRET_OTHER_REPO");
+  writeClaudeChat(projectsDir, path.join(tmp, "unrelated"), "unrelated");
+
+  // Run from the worktree: git lists the main folder and every worktree either way.
+  const all = discoverClaudeCodeChats({ repoRoot: worktree, projectsDir });
+  assert.deepEqual(
+    all.chats.map((s) => s.sessionId).sort(),
+    ["inner-root", "inner-subfolder", "inner-worktree", "inner-worktree-subfolder"],
+  );
+  assert.deepEqual(all.skipped, [{ id: "old", reason: "Not started in this repo or one of its worktrees" }]);
+  assert.equal(JSON.stringify(all).includes("TOP_SECRET_OTHER_REPO"), false);
+
+  const picked = discoverClaudeCodeChats({
+    repoRoot,
+    projectsDir,
+    conversationIds: ["worktree"],
+    files: [lookAlike],
+  });
+  assert.deepEqual(picked.chats.map((s) => s.sessionId), ["inner-worktree"]);
+  assert.deepEqual(picked.skipped.map((s) => s.id), ["old"]);
 });
