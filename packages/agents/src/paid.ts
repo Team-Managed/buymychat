@@ -17,6 +17,7 @@ import { HttpError, sepoliaClient, type EnsReader } from "./auth.ts";
 import { askListing, MAX_QUESTION_CHARS, packListing } from "./knowledge.ts";
 import { respond, type HandlerResult } from "./publish.ts";
 import { recordSale, type SaleKind } from "./sales.ts";
+import { RECORD_KEYS } from "./ens-records.ts";
 import { isFreeName } from "./names.ts";
 import { findListing } from "./store.ts";
 
@@ -28,14 +29,14 @@ import { findListing } from "./store.ts";
 
 /** The listing's ENS text records a sale reads (7.8). */
 export const LISTING_KEYS = {
-  askPrice: "eth.buymychat.ask_price",
+  askPrice: RECORD_KEYS.askPrice,
   /** The old name of ask_price, read when ask_price is missing, so a listing stays on sale while BMC-60 switches it. */
   price: "eth.buymychat.price",
-  packPrice: "eth.buymychat.pack_price",
-  chatsPrice: "eth.buymychat.chats_price",
+  packPrice: RECORD_KEYS.packPrice,
+  chatsPrice: RECORD_KEYS.chatsPrice,
   /** The old per-listing payout account, read only while the seller's name has no ETH address (BMC-60). */
   payTo: "eth.buymychat.hedera_account",
-  synthetic: "eth.buymychat.synthetic",
+  synthetic: RECORD_KEYS.synthetic,
 } as const;
 
 export type ListingRecords = Record<keyof typeof LISTING_KEYS, string | null> & {

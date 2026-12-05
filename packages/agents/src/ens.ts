@@ -31,6 +31,7 @@ import {
   normalize,
   packetToBytes,
 } from "viem/ens";
+import { RECORD_KEYS } from "./ens-records.ts";
 
 export const DEFAULT_ENS_PARENT_NAME = "buymychat.eth";
 export const DEFAULT_SEPOLIA_RPC_URL = "https://ethereum-sepolia-rpc.publicnode.com";
@@ -101,22 +102,15 @@ export const SEPOLIA_ENS_CONTRACTS = {
   permissionedResolverImpl: "0x115eb53F0c60696633855F90b138178Fb40b2b2C" as Address,
 } as const;
 
+// The keys a listing or project writes live in ens-records.ts (BMC-60); this adds what the seed and readers use.
 export const ENS_TEXT_KEYS = {
-  description: "description",
-  url: "url",
+  ...RECORD_KEYS,
   agentContext: "agent-context",
   mcpEndpoint: "agent-endpoint[mcp]",
   a2aEndpoint: "agent-endpoint[a2a]",
   feature: "eth.buymychat.feature",
-  askPrice: "eth.buymychat.ask_price",
   /** The old name of ask_price: read as a fallback, never written (BMC-60 removes it from the live listing). */
   legacyPrice: "eth.buymychat.price",
-  packPrice: "eth.buymychat.pack_price",
-  chatsPrice: "eth.buymychat.chats_price",
-  tags: "eth.buymychat.tags",
-  synthetic: "eth.buymychat.synthetic",
-  project: "eth.buymychat.project",
-  members: "eth.buymychat.members",
   hederaAccount: "eth.buymychat.hedera_account",
   hederaAsset: "eth.buymychat.hedera_asset",
 } as const;

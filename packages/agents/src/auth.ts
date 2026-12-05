@@ -12,6 +12,7 @@ import {
   type SignedModelCall,
   type SignedPublish,
 } from "@buymychat/vault";
+import { RECORD_KEYS } from "./ens-records.ts";
 
 // One verifier for every signed seller request: POST /api/publish and the hosted model calls (BMC-47).
 
@@ -28,7 +29,7 @@ export type ControllerCheck = (name: string, signer: Address) => Promise<boolean
 /** May this seller publish into a project they don't own? */
 export type MembershipCheck = (project: string, seller: string) => Promise<boolean>;
 
-export const PROJECT_MEMBERS_KEY = "eth.buymychat.members";
+export const PROJECT_MEMBERS_KEY = RECORD_KEYS.members;
 
 /** The two ENS reads the checks need. */
 export type EnsReader = Pick<PublicClient, "getEnsAddress" | "getEnsText">;
