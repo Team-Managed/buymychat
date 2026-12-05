@@ -24,6 +24,9 @@ This week our own listings are only this project's build chats, plus dummy chats
 | Feature pack | The feature's subgraph plus redacted excerpts, loadable as context or a skill | $1 – 20 |
 | Review Panel | Two or three persona agents critique a spec in parallel (demo personas only this week) | $0.25 – 1 |
 | Full history | Every pack for one project, linked to its showcase page and commits | creator sets |
+| Training data | Whole sessions ("trajectories"), strictly redacted and signed off by the creator, as JSONL for training coding agents. A free datasheet, then per session or the full set | $2 per session, $10 per set (creator sets) |
+
+Training data is opt-in per session (BMC-49; rules decided in BMC-50). Only the creator's text, the assistant's text, tool calls and capped local tool output are kept. Everything from the web, the browser and connectors is dropped. Every turn is reviewed by the model with no fallback, and the creator signs off on the exact file. The licence is non-exclusive with no resale, and it makes the buyer responsible for model-provider terms (`docs/licence/buymychat-dataset-v1.md`).
 
 ### Money flow for one Ask (example numbers)
 
@@ -128,7 +131,6 @@ What judges see: a landing page (`/`), the market (`/market`), a page for every 
 - Claude.ai, ChatGPT and Cursor importers. Only the parser changes per source.
 - A graph database. SQLite with FTS5 on the laptop and Postgres full-text search in the cloud are enough.
 - Encryption, TEEs, refunds, disputes.
-- Bulk data sales to model labs.
 - An interview pipeline for real expert personas.
 
 ## Risks
@@ -139,7 +141,8 @@ What judges see: a landing page (`/`), the market (`/market`), a page for every 
 | Transcripts contain secrets | Scanner plus human review. Nothing is published automatically |
 | Node bodies leak from the cloud copy | Bodies come only from paid handlers after x402 verification. The store module is server-only, the database URL lives only in Vercel env, and a test checks every free route |
 | Our hosted model calls get abused | Only signed requests from creators with ENS rights, a daily token cap per creator, and the server holds the prompts, so the routes can't be used as a general OpenAI proxy |
-| Selling chat logs to labs for training may conflict with model providers' terms | Lead with agents using the knowledge directly. Lab sales only after legal review |
+| Selling sessions for training may conflict with model providers' terms, because they contain model outputs | Accepted on Dec 5 (BMC-50). The datasheet names the agent that produced each session, and the licence makes the buyer responsible for those terms |
+| A secret or name survives redaction in a whole session | Third-party output is dropped, long output is capped, every turn gets a model review with no fallback, the leak scanner must find nothing, and the creator signs off on the file's sha256 |
 | No outside buyers by Sunday | First listing is useful to other teams now. Recruit Saturday morning |
 | The agent's inference can't be paid on Hedera | The broker's on-chain input is the slices it buys |
 | A purchased pack might not save much | Measure it (BMC-32). Only claim what we measured |
