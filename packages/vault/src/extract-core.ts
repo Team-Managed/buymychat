@@ -602,7 +602,6 @@ export async function extractChatCore(
     data: {
       chatHash: meta.chatHash,
       source: meta.source,
-      turnCount: turns.length,
       ...(gitBranch ? { gitBranch } : {}),
       ...(meta.createTime ? { createTime: meta.createTime } : {}),
       ...(meta.updateTime ? { updateTime: meta.updateTime } : {}),
