@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { handleSales } from "../src/free.ts";
-import { recordSale, type NewSale, type Sale } from "../src/sales.ts";
+import { countSales, recordSale, type NewSale, type Sale } from "../src/sales.ts";
 import { replaceFeature } from "../src/store.ts";
 import { testSql } from "./helpers.ts";
 
@@ -51,6 +51,7 @@ test("GET /api/sales filters by listing, owner and payer, newest first, 50 a pag
     assert.equal(result.status, 200, JSON.stringify(result.body));
     return result.body as { sales: Sale[]; next: string | null };
   };
+  assert.equal(await countSales(sql), 4);
   const all = await listed({});
   assert.deepEqual(all.sales.map((s) => s.listing), ["x402.kunal.buymychat.eth", "broker.buymychat.eth", "x402.tyra.buymychat.eth", "x402.kunal.buymychat.eth"]);
   assert.equal(all.next, null);

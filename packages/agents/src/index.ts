@@ -6,4 +6,5 @@ export * from "./free.ts";
 export * from "./ledger.ts";
 export * from "./model.ts";
 export * from "./publish.ts";
+export { countSales } from "./sales.ts";
 export * from "./store.ts";

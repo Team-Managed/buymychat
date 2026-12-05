@@ -3,15 +3,56 @@ import { AgentLogosMarquee } from "../components/AgentLogosMarquee";
 import { FeaturesIsometricBento } from "../components/FeaturesIsometricBento";
 import { FeaturesBranchDiagram } from "../components/FeaturesBranchDiagram";
 import { CopyCommand } from "../components/ui/copy-command";
+import { EmptyState, StatTile } from "../components/ui/utility";
+import { TxLink } from "../components/ui/domain";
+import { EnsName } from "../components/ui/ens-name";
+import { countSales, getSql, handleListings, handleSales } from "@buymychat/agents";
 import "./home.css";
 import "./home-palette.css";
 import "./home-features.css";
 import "./how-it-works.css";
 import "./faq-footer.css";
 
-export const revalidate = 45;
+export const revalidate = 30;
 
-export default function HomePage() {
+type LiveListing = { listing: string; title: string | null; synthetic: boolean; nodeCount: number };
+type LiveSale = { listing: string; kind: string; txId: string; createdAt: string };
+
+// `dataset` is the pre-BMC-49 name of `chats`.
+const SALE_KINDS: Record<string, string> = { ask: "Ask", pack: "Pack", chats: "Chats", dataset: "Chats", broker: "Broker Ask" };
+
+// Each source fails on its own: a down store or a missing env var shows that tile's empty state, never an error page.
+async function attempt<T>(read: () => Promise<T>): Promise<T | null> {
+  try {
+    return await read();
+  } catch {
+    return null;
+  }
+}
+
+async function readBody<T>(handler: () => Promise<{ status: number; body: unknown }>): Promise<T | null> {
+  const result = await attempt(handler);
+  return result?.status === 200 ? (result.body as T) : null;
+}
+
+async function liveData() {
+  const [listings, sales, salesCount] = await Promise.all([
+    readBody<{ listings: LiveListing[] }>(() => handleListings(getSql())),
+    readBody<{ sales: LiveSale[] }>(() => handleSales(getSql())),
+    attempt(() => countSales(getSql())),
+  ]);
+  return {
+    listings: listings?.listings ?? null,
+    latestSale: sales?.sales[0] ?? null,
+    salesCount,
+    ledgerTopic: process.env.HCS_LEDGER_TOPIC_ID?.trim() || null,
+  };
+}
+
+export default async function HomePage() {
+  const live = await liveData();
+  const sale = live.latestSale;
+
   return (
     <main className="home-page">
       <section className="hero">
@@ -48,6 +89,41 @@ export default function HomePage() {
           <h2>Your work becomes<br /><em>an agent’s head start.</em></h2>
         </div>
         <FeaturesBranchDiagram />
+      </section>
+
+      <section className="stats-band" aria-labelledby="stats-title">
+        <h2 id="stats-title" className="sr-only">Live market stats</h2>
+        <div className="wrap stats-grid">
+          {live.listings?.length ? (
+            <StatTile label="Listings" value={live.listings.length} source="Store" />
+          ) : (
+            <EmptyState title="Listings" description={live.listings ? "No listings are published yet." : "The listing count is unavailable right now."} />
+          )}
+          {live.salesCount ? (
+            <StatTile label="Sales" value={live.salesCount} source="Store" />
+          ) : (
+            <EmptyState title="Sales" description={live.salesCount === 0 ? "No sales have settled yet." : "The sales count is unavailable right now."} />
+          )}
+          {sale ? (
+            <div className="latest-sale">
+              <span className="stat-label">Latest sale</span>
+              <strong>{SALE_KINDS[sale.kind] ?? sale.kind} · <EnsName name={sale.listing} href={sale.kind === "broker" ? undefined : `/l/${sale.listing}`} /></strong>
+              <span><TxLink txId={sale.txId} /> · {new Date(sale.createdAt).toISOString().slice(0, 16).replace("T", " ")} UTC</span>
+            </div>
+          ) : (
+            <EmptyState title="Latest sale" description="No sale to show yet." />
+          )}
+          {live.ledgerTopic ? (
+            <StatTile
+              label="HCS ledger"
+              value={<a className="ui-mono-link" href={`https://hashscan.io/testnet/topic/${encodeURIComponent(live.ledgerTopic)}`} target="_blank" rel="noreferrer">{live.ledgerTopic}<span className="sr-only"> on HashScan (testnet)</span></a>}
+              source="HCS"
+            />
+          ) : (
+            <EmptyState title="HCS ledger" description="The ledger topic is unavailable right now." />
+          )}
+        </div>
+        <p className="wrap stats-note">Every sale settles with x402 on Hedera testnet. The counts include our own test buys.</p>
       </section>
 
 
