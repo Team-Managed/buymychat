@@ -14,10 +14,13 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "pretypecheck": "pnpm --filter @buymychat/wallet build",
     "typecheck": "tsc --noEmit",
+    "pretest": "pnpm --filter @buymychat/wallet build",
     "test": "node --test tests/*.test.ts"
   },
   "dependencies": {
+    "@buymychat/wallet": "workspace:*",
     "viem": "^2.58.10"
   }
 }

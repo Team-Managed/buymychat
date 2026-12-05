@@ -143,6 +143,8 @@ function parseCliArgs(argv: string[]): CliOptions {
           "       vault trajectory export [--conversation <id>] [--file <path>] [--limit <n>]",
           '       vault trajectory approve <sessionHash> --consent "Name One,Name Two"',
           "       vault publish <featureId> --listing <name.your-ens.eth> [--project <project.your-ens.eth>] [--db <data/graph.sqlite>]",
+          "       vault login --name <your-ens.eth> [--fund <hbar>]   approve this computer as a device in MetaMask",
+          "       vault device                                        show this device, its approval and its pocket",
         ].join("\n"),
       );
       process.exit(0);
@@ -241,6 +243,11 @@ async function prepareRedactedSession(
 }
 
 export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): Promise<number> {
+  if (argv[0] === "login" || argv[0] === "device") {
+    loadRepoEnv(process.cwd());
+    const { runDeviceCli } = await import("./device-cli.ts");
+    return runDeviceCli(argv, runtime);
+  }
   const opts = parseCliArgs(argv);
   loadRepoEnv(opts.repoRoot);
   const trajectoryFiles = {

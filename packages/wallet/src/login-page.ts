@@ -1,0 +1,120 @@
+// The page vault login serves on 127.0.0.1 (BMC-54). Everything wallet-side happens in MetaMask; the page only
+// relays results to this local process. Order matters: switch to Hedera testnet before connecting, or MetaMask
+// refuses the first transaction with 4100 (BMC-53 popup test). Gas is left to MetaMask's estimate.
+
+export type LoginPageConfig = {
+  name: string;
+  device: string;
+  code: string;
+  fundHbar: number;
+  minFundHbar: number;
+  typedData: unknown;
+};
+
+export function loginPage(config: LoginPageConfig): string {
+  // Escape "<" so a name can never close the script tag.
+  const json = JSON.stringify(config).replace(/</g, "\\u003c");
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Approve Device</title>
+<style>
+  :root { --bg:#fafaf7; --fg:#1d1d1b; --muted:#6b6b66; --ok:#1f7a3a; --bad:#b3261e; --line:#e4e3dc; --btn:#1d1d1b; --btnfg:#fff; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151513; --fg:#ecebe6; --muted:#a3a29b; --ok:#6fd08c; --bad:#ff8a80; --line:#2c2b27; --btn:#ecebe6; --btnfg:#151513; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; }
+  main { max-width:640px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:22px; margin:0 0 4px; } p { margin:0 0 12px; } .muted { color:var(--muted); }
+  code, .mono { font:13px/1.4 ui-monospace, monospace; word-break:break-all; }
+  .code { font:600 22px ui-monospace, monospace; letter-spacing:.15em; }
+  ol { padding-left:20px; } li { margin:0 0 14px; padding-bottom:14px; border-bottom:1px solid var(--line); }
+  button { background:var(--btn); color:var(--btnfg); border:0; border-radius:6px; padding:7px 12px; font:inherit; cursor:pointer; margin-top:6px; }
+  button.link { background:none; color:var(--fg); text-decoration:underline; padding:7px 4px; }
+  button:disabled { opacity:.4; cursor:default; }
+  input { font:inherit; width:6em; padding:4px 6px; border:1px solid var(--line); border-radius:4px; background:transparent; color:inherit; }
+  .out { display:block; margin-top:6px; white-space:pre-wrap; } .ok { color:var(--ok); } .bad { color:var(--bad); }
+  a { color:inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Allow this device?</h1>
+  <p class="muted">A BuyMyChat CLI on this computer wants to publish and pay for <b id="name"></b>. Hedera testnet only.</p>
+  <p>Check that your terminal shows this code: <span class="code" id="code"></span></p>
+  <p class="muted">Device <span class="mono" id="device"></span></p>
+  <ol>
+    <li>Connect MetaMask on Hedera testnet.<br><button id="connect">Connect</button><span class="out" id="connect-out"></span></li>
+    <li>Approve the device. MetaMask asks you to sign a message; there's no fee.<br><button id="approve" disabled>Approve</button><span class="out" id="approve-out"></span></li>
+    <li>Fund its pocket with <input id="fund" type="number" step="0.1"> HBAR. The device pays for itself from this, and you can take it back at any time.<br>
+      <button id="send" disabled>Fund the pocket</button><button class="link" id="skip" disabled>It's already funded</button><span class="out" id="fund-out"></span></li>
+    <li>Finish, and go back to your terminal.<br><button id="finish" disabled>Finish</button><span class="out" id="finish-out"></span></li>
+  </ol>
+</main>
+<script>
+const config = ${json};
+const eth = window.ethereum;
+let me = null;
+const $ = (id) => document.getElementById(id);
+$("name").textContent = config.name;
+$("code").textContent = config.code;
+$("device").textContent = config.device;
+$("fund").value = config.fundHbar;
+$("fund").min = config.minFundHbar;
+const post = async (path, body) => {
+  const r = await fetch(location.pathname + "/" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j;
+};
+const wei = (hbar) => "0x" + (BigInt(Math.round(hbar * 1e8)) * 10n ** 10n).toString(16);
+async function receipt(hash) {
+  for (let i = 0; i < 40; i++) {
+    const r = await eth.request({ method: "eth_getTransactionReceipt", params: [hash] });
+    if (r) return r;
+    await new Promise((s) => setTimeout(s, 3000));
+  }
+  throw new Error("No receipt after 2 minutes. Check MetaMask's activity tab.");
+}
+function step(button, out, run, next) {
+  $(button).onclick = async () => {
+    $(button).disabled = true; $(out).className = "out"; $(out).textContent = "Working…";
+    try { $(out).innerHTML = await run(); $(out).className = "out ok"; next.forEach((id) => { $(id).disabled = false; }); }
+    catch (e) { $(out).className = "out bad"; $(out).textContent = e.message || String(e); $(button).disabled = false; }
+  };
+}
+step("connect", "connect-out", async () => {
+  if (!eth) throw new Error("MetaMask isn't installed in this browser.");
+  try { await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0x128" }] }); }
+  catch (e) {
+    if (e.code !== 4902) throw e;
+    await eth.request({ method: "wallet_addEthereumChain", params: [{ chainId: "0x128", chainName: "Hedera Testnet", nativeCurrency: { name: "HBAR", symbol: "HBAR", decimals: 18 }, rpcUrls: ["https://testnet.hashio.io/api"], blockExplorerUrls: ["https://hashscan.io/testnet"] }] });
+  }
+  await eth.request({ method: "wallet_requestPermissions", params: [{ eth_accounts: {} }] }).catch(() => {});
+  [me] = await eth.request({ method: "eth_requestAccounts" });
+  return "Connected as <span class=mono>" + me + "</span>";
+}, ["approve"]);
+step("approve", "approve-out", async () => {
+  const typedData = { ...config.typedData, message: { ...config.typedData.message, owner: me } };
+  const signature = await eth.request({ method: "eth_signTypedData_v4", params: [me, JSON.stringify(typedData)] });
+  await post("approval", { owner: me, signature });
+  return "Approved for " + config.name + ".";
+}, ["send", "skip"]);
+async function setup() {
+  const r = await post("funded");
+  return "Pocket <a href='" + r.pocketUrl + "' target=_blank rel=noopener>" + r.pocket + "</a> is ready" +
+    (r.recoveryUrl ? ", and you can always take its money back (<a href='" + r.recoveryUrl + "' target=_blank rel=noopener>recovery allowance</a>)." : ".");
+}
+step("send", "fund-out", async () => {
+  const hbar = Number($("fund").value);
+  if (!(hbar >= config.minFundHbar)) throw new Error("Fund at least " + config.minFundHbar + " HBAR: creating the pocket and its recovery allowance costs about that.");
+  const hash = await eth.request({ method: "eth_sendTransaction", params: [{ from: me, to: config.device, value: wei(hbar) }] });
+  $("fund-out").textContent = "Waiting for the transfer, then setting up the pocket (about 30 seconds)…";
+  const r = await receipt(hash);
+  if (r.status !== "0x1") throw new Error("The transfer failed on-chain.");
+  return setup();
+}, ["finish"]);
+step("skip", "fund-out", setup, ["finish"]);
+step("finish", "finish-out", async () => { await post("done"); return "Done. You can close this tab."; }, []);
+</script>
+</body>
+</html>`;
+}

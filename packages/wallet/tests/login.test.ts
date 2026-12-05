@@ -1,0 +1,72 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { privateKeyToAccount } from "viem/accounts";
+import { DEVICE_DOMAIN, DEVICE_TYPES } from "../src/approval.ts";
+import { readDevice } from "../src/device.ts";
+import { login } from "../src/login.ts";
+import type { FetchFn } from "../src/pocket.ts";
+import { stubMirror } from "./helpers.ts";
+
+// Throwaway test keys (Hardhat accounts 0 and 2). Never fund them.
+const OWNER = privateKeyToAccount("0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80");
+const STRANGER = privateKeyToAccount("0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a");
+const API = "https://api.test";
+
+test("login: the owner approves in the page, the API gets the approval, and the pocket is set up", async () => {
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bmc-login-")), "buymychat");
+  const registered: unknown[] = [];
+  let mirror: FetchFn = stubMirror({});
+  const fetchFn = (async (url: string, init?: RequestInit) => {
+    if (url === `${API}/api/devices`) {
+      registered.push(JSON.parse(String(init?.body)));
+      return Response.json({ ok: true });
+    }
+    return mirror(url, init);
+  }) as FetchFn;
+
+  let pageUrl = "";
+  const done = login({
+    name: "kunal.buymychat.eth",
+    apiUrl: API,
+    dir,
+    fetchFn,
+    openBrowser: false,
+    resolveName: async () => OWNER.address,
+    log: (line) => { pageUrl ||= line.match(/http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]+/)?.[0] ?? ""; },
+    settleMs: 0,
+  });
+  for (let i = 0; i < 50 && !pageUrl; i++) await new Promise((r) => setTimeout(r, 10));
+
+  const page = await (await fetch(pageUrl)).text();
+  const config = JSON.parse(page.match(/const config = (.*);\n/)![1]!);
+  assert.equal(page.includes(config.code), true);
+  assert.equal((await fetch(pageUrl.replace(/[0-9a-f]+$/, "wrong-token"))).status, 404);
+
+  const device = config.device as `0x${string}`;
+  const sign = (signer: typeof OWNER) =>
+    signer.signTypedData({ domain: DEVICE_DOMAIN, types: DEVICE_TYPES, primaryType: "AuthorizeDevice", message: { owner: signer.address, device, expiresAt: BigInt(config.typedData.message.expiresAt) } });
+  const post = (route: string, body: unknown = {}) => fetch(`${pageUrl}/${route}`, { method: "POST", body: JSON.stringify(body) });
+
+  // The stranger doesn't hold the name's ETH address record.
+  const refused = await post("approval", { owner: STRANGER.address, signature: await sign(STRANGER) });
+  assert.equal(refused.status, 400);
+  assert.match((await refused.json()).error, /ETH address is/);
+  assert.equal((await post("done")).status, 400); // not approved yet
+
+  assert.equal((await post("approval", { owner: OWNER.address, signature: await sign(OWNER) })).status, 200);
+  assert.equal(registered.length, 1);
+  assert.equal(readDevice({ dir })?.approval?.owner, OWNER.address);
+
+  // The owner funded the pocket and already holds a recovery allowance, so no transaction is sent here.
+  mirror = stubMirror(
+    { [device.toLowerCase()]: { id: "0.0.200", tinybars: 2e8 }, [OWNER.address.toLowerCase()]: { id: "0.0.100", tinybars: 0 } },
+    { "0.0.200>0.0.100": 1e14 },
+  );
+  assert.equal((await (await post("funded")).json()).pocket, "0.0.200");
+  assert.equal((await post("done")).status, 200);
+  assert.deepEqual(await done, { name: "kunal.buymychat.eth", device, owner: OWNER.address, pocket: "0.0.200", recoveryTx: null });
+  assert.equal(readDevice({ dir })?.name, "kunal.buymychat.eth");
+});
