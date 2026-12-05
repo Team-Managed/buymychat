@@ -5,6 +5,7 @@ import { EnsName } from "@/components/ui/ens-name";
 import { shortenAddress } from "@/lib/format-address";
 import RecentListingSales from "./recent-sales";
 import styles from "./listing-purchase.module.css";
+import "../../home-palette.css";
 import { loadListing } from "./listing-data";
 import ListingGraph from "./listing-graph";
 import { groupByType } from "./graph-data";
@@ -22,7 +23,7 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
   if (listing.state !== "published") notFound();
   const { title, seller, sellerAddress, project, synthetic, prices, graph } = listing;
   return (
-    <main className={styles.page}>
+    <main className={`home-page ${styles.page}`}>
       <div className={styles.layout}>
         <section className={styles.listing}>
           <p className={styles.eyebrow}><a href="/listings">Listings</a><span aria-hidden="true">/</span> Listing</p>

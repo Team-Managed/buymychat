@@ -1,16 +1,8 @@
+/* Colors come from the landing page's palette: the page's <main> also has the home-page class (home-palette.css). */
 .page {
-  --background: #000;
-  --surface: #090909;
-  --surface-raised: #111;
-  --foreground: #fdfcdc;
-  --muted: #d1cec4;
-  --subtle: #aaa79e;
-  --border: #292929;
-  --border-strong: #494949;
-  --accent-contrast: #000;
+  --home-line: color-mix(in srgb, var(--foreground) 15%, transparent);
   min-height: 100svh;
   padding: 30px clamp(18px, 4vw, 64px) 56px;
-  background: #000;
   color: var(--foreground);
 }
 
