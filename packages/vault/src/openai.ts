@@ -121,7 +121,7 @@ export async function callOpenAiJson(
 }
 
 export const NO_MODEL_ACCESS =
-  "No model access: set BUYMYCHAT_API_URL, CREATOR_ENS_NAME and CREATOR_EVM_PRIVATE_KEY (or OPENAI_API_KEY for team development)";
+  "No model access: set BUYMYCHAT_API_URL and run vault login (or set OPENAI_API_KEY for team development)";
 
 /**
  * Runs one model task. With OPENAI_API_KEY set locally (team development only), it calls OpenAI directly.

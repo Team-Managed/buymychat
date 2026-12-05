@@ -2,8 +2,9 @@ import { keccak256, toBytes, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import type { PublishBody } from "./publish.ts";
 
-// Requests from a creator's laptop to our API are signed with EIP-712 by the creator's EVM key
-// (CREATOR_EVM_PRIVATE_KEY). The server recovers the signer and checks it controls the owner's ENS name.
+// Requests from a creator's laptop to our API are signed with EIP-712 by the computer's device key, which the
+// owner approved with vault login (BMC-54). The server recovers the signer and checks that it, or the owner who
+// approved it, controls the owner's ENS name.
 // Publish and model calls use different struct types, so a signature for one can't be replayed as the other.
 
 export const SIGNATURE_MAX_AGE_SECONDS = 300;
