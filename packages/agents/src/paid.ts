@@ -137,6 +137,7 @@ export function quote(name: string, product: Product, body: unknown, deps: Omit<
 }
 
 const PRICE_KEYS = { ask: "askPrice", pack: "packPrice", chats: "chatsPrice" } as const;
+const PRODUCT_NAMES = { ask: "Asks", pack: "a Pack", chats: "Chats" } as const;
 
 /** Price and payTo from a name's ENS records, at Hedera's rate. Listings and the broker (BMC-15) both sell this way. */
 export async function offerFor(name: string, product: Product, deps: Pick<PaidDeps, "records" | "rate">): Promise<Offer> {
@@ -148,12 +149,14 @@ export async function offerFor(name: string, product: Product, deps: Pick<PaidDe
     console.error(`quote/${product} lookup failed listing=${name}:`, error instanceof Error ? error.message : "unknown error");
     throw new HttpError(503, "Can't read ENS records or the HBAR rate right now. Try again shortly.");
   }
+  const priceKey = PRICE_KEYS[product];
+  const priceUsd = (records[priceKey] ?? (product === "ask" ? records.price : null))?.trim() ?? "";
+  // A missing price means the seller doesn't sell this product (Agent context 7.8); a broken one is our problem.
+  if (!priceUsd) throw new HttpError(404, `${name} doesn't sell ${PRODUCT_NAMES[product]}`);
   const payTo = records.payTo?.trim() ?? "";
   if (!/^0\.0\.\d+$/.test(payTo)) {
     throw new HttpError(503, `${name} has no Hedera payout account in its ENS record ${LISTING_KEYS.payTo}`);
   }
-  const priceKey = PRICE_KEYS[product];
-  const priceUsd = (records[priceKey] ?? (product === "ask" ? records.price : null))?.trim() ?? "";
   const amount = usdToTinybars(priceUsd, rate);
   if (amount === null) throw new HttpError(503, `${name} has no valid USD price in its ENS record ${LISTING_KEYS[priceKey]}`);
   return {
