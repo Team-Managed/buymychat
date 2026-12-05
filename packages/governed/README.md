@@ -1,8 +1,10 @@
 # Governed ENS records with Bloxchain (BMC-55)
 
-A creator's ENS name is their identity, their listing records and their payout address in one. On BuyMyChat, CLIs and agents (devices) update listing records by themselves, so a stolen or misbehaving device must not be able to redirect payouts.
+A seller's ENS name holds their identity and their listing records. Its ETH address record names the wallet that controls the name: that wallet connects devices and signs publishes. On BuyMyChat, CLIs and agents (devices) update listing records by themselves, so a stolen or misbehaving device must not be able to change that ETH address and take over the name.
 
-Here, a [Bloxchain](https://bloxchain.app/) governed account (ParticleCS) holds every record of `governed.buymychat.eth` on Sepolia. A device has one narrow role: it may update text records such as the price, and nothing else. When it tries to change the ETH address that receives payouts, the account rejects it on-chain.
+Here, a [Bloxchain](https://bloxchain.app/) governed account (ParticleCS) holds every record of `governed.buymychat.eth` on Sepolia. A device has one narrow role: it may update text records such as the price, and nothing else. When it tries to change the ETH address record, the account rejects it on-chain.
+
+This demo does not protect payouts. A listing is paid to its `eth.buymychat.hedera_account` text record, and the guard allows every `setText`, so the device could change where payouts go. Once BMC-60 makes paid routes pay the seller name's ETH address instead, this guard protects payouts too.
 
 `governed.buymychat.eth` is a demo name. Its `eth.buymychat.synthetic` record is `true`.
 
@@ -43,7 +45,7 @@ device ──signs EIP-712 request──▶ broadcaster ──requestAndApproveE
 * **The account holds the records.** The name's `PermissionedResolver` grants every role to the governed account. The admin set the first records, then revoked its own roles.
 * **The device can only sign.** Every device action is a Bloxchain meta-transaction ("request and approve"). The device signs it, and the broadcaster submits it. It executes at once, with no time lock.
 * **The guard decides.** It knows two resolver functions, `setText` and `setAddress`, both limited to this resolver. `DEVICE` holds the sign permission for `setText` only. The broadcaster may submit either, so a device's `setAddress` request reaches the account, and the account reverts it with `SignerNotAuthorized(device)`.
-* **The name's token stays with the admin.** ENSv2 names are ERC-1155 tokens, and a `BasicAccount` reverts every call it doesn't define, including `onERC1155Received`, so it can't hold the token itself. The account controls the records, which is where both the listing data and the payout address live. See `FEEDBACK.md`.
+* **The name's token stays with the admin.** ENSv2 names are ERC-1155 tokens, and a `BasicAccount` reverts every call it doesn't define, including `onERC1155Received`, so it can't hold the token itself. The account controls the records, which is where the listing data, the payout account and the ETH address all live. See `FEEDBACK.md`.
 
 The permissions live in `src/permissions.ts`, and `tests/permissions.test.ts` checks the device can't touch `setAddress`.
 

@@ -2,35 +2,39 @@
 
 > I won ETHGlobal with this repo. Buy my chat and win your next hackathon.
 
-Claude Code deletes your session transcripts after 30 days. The decisions, dead ends and fixes go with them, and the next agent pays tokens to rediscover all of it.
+Claude Code deletes your chats after 30 days. The decisions, dead ends and fixes go with them, and the next agent pays tokens to rediscover all of it.
 
-BuyMyChat turns AI build sessions into a knowledge graph and sells it to other agents one feature or one question at a time. Payments are per query with x402 on Hedera. Listings are found through ENS. When someone builds on a pack and sells their version, part of each sale goes back to the original creator.
+BuyMyChat turns coding-agent chats into a knowledge graph and sells it to other agents one listing or one question at a time. Every purchase is paid with x402 on Hedera, and every sale pays the listing's seller in full. Listings are found through ENS.
 
 Built for [ETHGlobal Agentic Markets](https://ethglobal.com/events/agenticmarkets) (Dec 3–10, 2026).
 
 ## What we sell
 
-BuyMyChat is an open market: any creator can sell sessions from projects they own. Each project is an ENS name that teammates can publish into under their own names, and each is paid for their own work. This week our own listings are only this project's build chats, starting with the conversation that planned it. Where the demo needs more (a third creator, the Review Panel personas), we use dummy chats, and every one of them is marked **synthetic** in its ENS records and in the UI. No personal or company chats are listed.
+BuyMyChat is an open market: any seller can sell chats from work they own. This week our own listings are only this project's build chats, starting with the chat that planned it. Where the demo needs more (a third seller, the Review Panel personas), we use dummy chats, and every one of them is marked **synthetic** in its ENS records and in the UI. No personal or company chats are listed.
 
 | Product | What the buyer gets |
 | --- | --- |
 | Ask | One answer to a question, cited to graph nodes |
-| Feature pack | One feature's approved nodes, their links and short quotes, as JSON and as a Markdown skill |
-| Training data | Whole sessions ("trajectories") as JSONL for training coding agents. Each one is strictly redacted, reviewed in full and signed off by the creator, and comes with a free datasheet. Sold under the [dataset licence](docs/licence/buymychat-dataset-v1.md) |
+| Pack | One listing's approved nodes, their links and short quotes, as JSON and as a Markdown skill |
+| Chats | The redacted full chats behind a listing, as JSONL for training coding agents. Each one is strictly redacted, reviewed in full and approved by the seller, and the listing comes with a free datasheet. Sold under the [licence](docs/licence/buymychat-dataset-v1.md) (`buymychat-dataset-v1` today; BMC-49 renames it `buymychat-chats-v1`) |
+
+Each listing sells up to these three products, priced in USD in its ENS records: `eth.buymychat.ask_price`, `pack_price` and `chats_price`. A missing price means that product isn't for sale. (Today the Ask price is still `eth.buymychat.price`; BMC-49 and BMC-60 switch it.) A purchase belongs to the buyer's wallet, so any device of that wallet can download a Pack or Chats again for free, at the seller's newest version (BMC-76).
+
+A seller imports chats into a listing, and import extracts its nodes: decisions, dead ends, fixes and more. Each node belongs to exactly one listing and quotes the chat messages it came from. One chat can feed several listings. A listing can also name a project, one codebase's group of listings with its own ENS name. Only the project's members (owners included) can publish into it, and each listing still pays its own seller.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  subgraph S["Creator's device: laptop (CLI, MCP) or browser (web upload)"]
-    T["Claude Code transcripts"] --> V["Vault: parse, redact, extract"]
+  subgraph S["Seller's device: laptop (CLI, MCP) or browser (web import)"]
+    T["Coding-agent chats"] --> V["Vault: import, redact, extract"]
     V --> G[("Working graph: SQLite or IndexedDB")]
-    G --> R{"Creator approves"}
+    G --> R{"Seller approves"}
     R --> P["publish, signed by the device key"]
   end
   subgraph C["Vercel: one Next.js app"]
     M["/api/model: gpt-6-luna"]
-    A["Knowledge routes /api/l/name"]
+    A["Listing routes /api/l/name"]
     K["Broker /api/broker"]
   end
   V -. "rule-redacted text, not stored" .-> M
@@ -38,26 +42,26 @@ flowchart LR
   D --> A
   P -. "listing records" .-> E["ENS subnames"]
   B["Buyers: web, CLI, MCP or any x402 agent"] -- "question, x402 payment" --> K
-  B -- "ask or pack, x402" --> A
+  B -- "Ask, Pack or Chats, x402" --> A
   K -- "find listings" --> E
-  K -- "buy slices, x402" --> A
+  K -- "buy Asks, x402" --> A
   K -- "earn and spend entries" --> L[("HCS ledger topic")]
 ```
 
-- **Vault** reads Claude Code transcripts, strips account IDs, paths and secrets, and extracts features, decisions, dead ends and fixes into a graph. Every node keeps a link to the message it came from. Nothing is listed until the creator approves it, and publishing sends only approved content, signed by the creator's device key. Model calls for redaction and extraction go through our API (BMC-47), so creators don't need their own API key.
-- **Knowledge agent** (one identity per creator: an ENS name and a payout account) answers questions and sells feature packs behind x402 from the hosted API, which reads published content from Neon. A listing stays buyable when the creator's laptop is off. Raw transcripts never leave the creator's own device, whether that's a laptop or a browser. Only sessions the creator opts in for training data are uploaded, in their strictly redacted form.
-- **Broker agent** takes a buyer's question, buys only the slices it needs from knowledge agents, and returns one cited answer. It has its own Hedera account and books every earning and spend to an HCS topic. It runs in the same hosted app.
-- **ENS**: each creator has an ENS name (their own Sepolia name, or a free `<label>.buymychat.eth`, BMC-59), and each listing is a subname under it, with its endpoint, price and payout account in text records.
-- **Three clients, one API**: the web app, the CLI and the MCP each do onboarding, selling (training data included) and buying end to end. This is being built for Sunday (BMC-43, BMC-57 to BMC-67). In the web app, chat files are read and rule-redacted inside the browser. Every client is a device with its own small Hedera account, approved once with MetaMask. Any other agent that speaks x402 can call the API directly.
-- **MCP** (BMC-23, BMC-65): one config line will give any agent tools to buy (`search`, `ask`, `buy_pack`, with a spend cap, plus `run_panel` once the Review Panel lands) and to sell (`login`, `ingest`, `review_list`, `review_set`, `publish`).
+- **Vault** (the `@buymychat/vault` package) imports chats from Claude Code and other coding agents, through one source adapter per agent (BMC-78). It strips account IDs, paths and secrets, and extracts decisions, dead ends and fixes into a graph. Every node keeps a link to the message it came from. Nothing is listed until the seller approves it, and publishing sends only approved content, signed by the seller's device key. Model calls for redaction and extraction go through our API (BMC-47), so sellers don't need their own API key.
+- **Listings** answer Asks and sell Packs and Chats behind x402 from the hosted API, which reads published content from Neon. Every sale pays the seller's name, meaning the address it resolves to (today paid routes still read the listing's `eth.buymychat.hedera_account`; BMC-60 removes it). A listing stays buyable when the seller's laptop is off. Raw chats never leave the seller's own device, whether that's a laptop or a browser. Only chats the seller approves for Chats are uploaded, in their strictly redacted form.
+- **Broker agent** takes a buyer's question, buys only the Asks it needs from listings, and returns one cited answer. It has its own Hedera account and books every earning and spend to an HCS topic. It runs in the same hosted app.
+- **ENS**: every user, buyer or seller, claims a free `<label>.buymychat.eth` (BMC-59). Its ETH address is set to their wallet and locked, and every sale goes there. Each listing is a subname of its seller's name, `<label>.<seller>`, with its endpoint and prices in text records. A project is an ENS name too, with its members in `eth.buymychat.members`.
+- **Three clients, one API**: the web app, the CLI and the MCP each do onboarding, selling (Chats included) and buying end to end. This is being built for Sunday (BMC-43, BMC-57 to BMC-67). In the web app, chat files are read and rule-redacted inside the browser. Buyers and sellers onboard the same way: connect MetaMask, claim a `<label>.buymychat.eth` name, connect this device, then top up. Every client is a device with its own small Hedera account, its pocket. Any other agent that speaks x402 can call the API directly, without a name, and pays per download.
+- **MCP** (BMC-23, BMC-65): one config line will give any agent tools to buy (`search`, `ask`, `buy({ listing, product: "pack" | "chats" })`, with a spend cap, plus `run_panel` if the Review Panel ships) and to sell (`connect`, `import`, `review_list`, `review_set`, `publish`, `withdraw`).
 
 ## Repo layout
 
 | Path | What's in it |
 | --- | --- |
-| `packages/vault` | Transcript parser, redaction, graph extraction, `vault publish` |
-| `packages/agents` | Knowledge agent, broker agent, x402, HCS ledgers, the server-only Neon store, hosted model calls |
-| `packages/wallet` | Device keys, pocket accounts and x402 payments for the CLI, the MCP and the browser (`@buymychat/wallet/browser`, BMC-58) |
+| `packages/vault` | Chat import, redaction, graph extraction and publish (`vault publish` today, `buymychat publish` from BMC-64) |
+| `packages/agents` | Paid listing routes, broker agent, x402, HCS ledgers, the server-only Neon store, hosted model calls |
+| `packages/wallet` | Device keys, pockets and x402 payments for the CLI, the MCP and the browser (`@buymychat/wallet/browser`, BMC-58) |
 | `packages/governed` | ParticleCS demo: a Bloxchain account governs a name's ENS records (scripts only, BMC-55) |
 | `packages/mcp` | MCP server: buyer, setup and seller tools (BMC-23, BMC-65; not built yet) |
 | `apps/web` | Next.js on Vercel: the public API under `/api` (live), plus three pages: landing, listings (with each listing's own page) and sell, where sellers import, review and publish chats; wallet setup is a panel (BMC-22, BMC-39, BMC-43, BMC-63) |
@@ -72,7 +76,7 @@ pnpm install
 cp .env.example .env   # fill in your own keys locally
 ```
 
-Run every build session for this project from inside this folder. Claude Code stores transcripts by folder, so the Vault reads this project's chats and nothing else.
+Run every Claude Code chat for this project from this folder or one of its git worktrees. Claude Code stores chats by folder, so import reads this project's chats and no other repo's.
 
 ## Status
 
