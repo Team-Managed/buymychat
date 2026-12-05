@@ -18,11 +18,11 @@ const RATE = { cents: 134_940, hbars: 30_000 }; // about $0.045 per HBAR
 const BROKER_ACCOUNT = "0.0.900";
 const listing = (label: string) => `${label}.kunal.buymychat.eth`;
 const RECORDS: Record<string, ListingRecords> = {
-  [BROKER_ENS]: { price: "0.05", packPrice: null, payTo: BROKER_ACCOUNT, synthetic: "false", parent: null },
-  [listing("hbar")]: { price: "0.01", packPrice: null, payTo: "0.0.101", synthetic: "false", parent: null },
-  [listing("fees")]: { price: "0.01", packPrice: null, payTo: "0.0.102", synthetic: "true", parent: null },
+  [BROKER_ENS]: { askPrice: null, price: "0.05", packPrice: null, chatsPrice: null, payTo: BROKER_ACCOUNT, synthetic: "false", parent: null },
+  [listing("hbar")]: { askPrice: null, price: "0.01", packPrice: null, chatsPrice: null, payTo: "0.0.101", synthetic: "false", parent: null },
+  [listing("fees")]: { askPrice: null, price: "0.01", packPrice: null, chatsPrice: null, payTo: "0.0.102", synthetic: "true", parent: null },
   // Above the broker's whole budget (70% of $0.05), so it's never bought.
-  [listing("costly")]: { price: "0.04", packPrice: null, payTo: "0.0.103", synthetic: "false", parent: null },
+  [listing("costly")]: { askPrice: null, price: "0.04", packPrice: null, chatsPrice: null, payTo: "0.0.103", synthetic: "false", parent: null },
 };
 
 async function published() {

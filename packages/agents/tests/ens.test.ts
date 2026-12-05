@@ -58,7 +58,8 @@ test("ENS constants and RPC URL resolution trim blanks and expose verified Sepol
     SEPOLIA_ENS_CONTRACTS.permissionedResolverImpl,
     "0x115eb53F0c60696633855F90b138178Fb40b2b2C",
   );
-  assert.equal(ENS_TEXT_KEYS.price, "eth.buymychat.price");
+  assert.equal(ENS_TEXT_KEYS.askPrice, "eth.buymychat.ask_price");
+  assert.equal(ENS_TEXT_KEYS.chatsPrice, "eth.buymychat.chats_price");
   assert.equal(ENS_TEXT_KEYS.packPrice, "eth.buymychat.pack_price");
   assert.equal(ENS_TEXT_KEYS.synthetic, "eth.buymychat.synthetic");
   assert.equal(resolveEnsRpcUrl(""), DEFAULT_SEPOLIA_RPC_URL);
@@ -137,11 +138,19 @@ test("parseListingRecords and parseAgentRecords extract typed fields and validat
   assert.equal(listing.featureId, "feat-x402");
   assert.equal(listing.summary, "x402 Hedera payment fixes");
   assert.equal(listing.url, "https://tunnel.example.trycloudflare.com");
-  assert.equal(listing.priceUsd, "0.02");
+  assert.equal(listing.askPriceUsd, "0.02", "the old price record stands in while ask_price is missing");
   assert.equal(listing.packPriceUsd, "2.50");
+  assert.equal(listing.chatsPriceUsd, null);
   assert.deepEqual(listing.tags, ["hedera", "x402", "blocky402"]);
   assert.equal(listing.synthetic, true);
   assert.equal(listing.parent, "base.alice.buymychat.eth");
+  const renamed = parseListingRecords("x402.kunal.buymychat.eth", {
+    resolver: null,
+    address: null,
+    texts: { "eth.buymychat.ask_price": "0.03", "eth.buymychat.price": "0.02", "eth.buymychat.chats_price": "5" },
+  });
+  assert.equal(renamed.askPriceUsd, "0.03", "ask_price wins over the old price record");
+  assert.equal(renamed.chatsPriceUsd, "5");
 
   const agent = parseAgentRecords("kunal.buymychat.eth", {
     resolver: "0x6381aC3B3595F08B2B201D0Ab0261018a6289101",
@@ -266,7 +275,7 @@ test("buildListingRecordsPreview, listingInputFromFeatureNode, and batch calls b
   assert.equal(preview.ens, "x402-on-hedera-with-blocky402.kunal.buymychat.eth");
   assert.equal(preview.parentAgentEns, "kunal.buymychat.eth");
   assert.equal(preview.texts[ENS_TEXT_KEYS.feature], "a5be3ce3ecb5");
-  assert.equal(preview.texts[ENS_TEXT_KEYS.price], "0.01");
+  assert.equal(preview.texts[ENS_TEXT_KEYS.askPrice], "0.01");
   assert.equal(preview.texts[ENS_TEXT_KEYS.packPrice], "1.50");
   assert.equal(preview.texts[ENS_TEXT_KEYS.url], "https://agent.trycloudflare.com");
   assert.equal(preview.texts[ENS_TEXT_KEYS.tags], "hedera,x402");
@@ -353,7 +362,7 @@ test("buildSeedTreePlan builds broker, tyra and kunal agents, unwraps JSON title
     "bmc-10-thread-testing-and-stitcher-use-cases.kunal.buymychat.eth",
   );
   assert.equal(plan.listings[0]!.texts[ENS_TEXT_KEYS.feature], "a5be3ce3ecb5");
-  assert.equal(plan.listings[0]!.texts[ENS_TEXT_KEYS.price], "0.01");
+  assert.equal(plan.listings[0]!.texts[ENS_TEXT_KEYS.askPrice], "0.01");
   assert.equal(plan.listings[0]!.texts[ENS_TEXT_KEYS.packPrice], "0.25");
   assert.equal(
     plan.listings[0]!.texts[ENS_TEXT_KEYS.description],
@@ -404,19 +413,19 @@ test("EAC delegation helpers encode least-privilege resolver setters, resources,
     true,
   );
 
-  const priceResource = computeResolverKeyResource(ENS_TEXT_KEYS.price);
+  const priceResource = computeResolverKeyResource(ENS_TEXT_KEYS.askPrice);
   const ethCoinResource = computeResolverCoinTypeResource(60n);
   assert.ok(priceResource > 0n);
   assert.ok(ethCoinResource > 0n);
   assert.notEqual(priceResource, ethCoinResource);
 
-  const textSetter = buildTextSetterPayload(ENS_TEXT_KEYS.price);
+  const textSetter = buildTextSetterPayload(ENS_TEXT_KEYS.askPrice);
   const decodedTextSetter = decodeFunctionData({
     abi: parseAbi(["function setText(bytes name, string key, string value)"]),
     data: textSetter,
   });
   assert.equal(decodedTextSetter.functionName, "setText");
-  assert.equal(decodedTextSetter.args[1], ENS_TEXT_KEYS.price);
+  assert.equal(decodedTextSetter.args[1], ENS_TEXT_KEYS.askPrice);
 
   const dataSetter = buildDataSetterPayload("payment-preference");
   const decodedDataSetter = decodeFunctionData({
@@ -435,7 +444,7 @@ test("EAC delegation helpers encode least-privilege resolver setters, resources,
   assert.equal(decodedAddrSetter.args[1], 60n);
 
   const calls = buildDelegateResolverCalls(delegate, {
-    textKeys: [ENS_TEXT_KEYS.price, ENS_TEXT_KEYS.url, ENS_TEXT_KEYS.price],
+    textKeys: [ENS_TEXT_KEYS.askPrice, ENS_TEXT_KEYS.url, ENS_TEXT_KEYS.askPrice],
     dataKeys: ["payment-preference"],
     coinTypes: [60n],
   });
@@ -494,8 +503,8 @@ test("listing prices must be ones the paid routes can charge", () => {
     assert.throws(() => listing(bad), /Invalid listing price/, `price ${JSON.stringify(bad)} should be refused`);
   }
   assert.throws(() => listing("0.01", "0"), /Invalid listing pack price/);
-  assert.equal(listing("0.01", "0.25").texts[ENS_TEXT_KEYS.price], "0.01");
-  assert.equal(listing("123456789.12345678").texts[ENS_TEXT_KEYS.price], "123456789.12345678");
+  assert.equal(listing("0.01", "0.25").texts[ENS_TEXT_KEYS.askPrice], "0.01");
+  assert.equal(listing("123456789.12345678").texts[ENS_TEXT_KEYS.askPrice], "123456789.12345678");
 });
 
 test("--owner maps a seeded name to its owner, and an owner is never used as a payout account", () => {

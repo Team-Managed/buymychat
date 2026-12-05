@@ -27,8 +27,11 @@ import { findListing } from "./store.ts";
 
 /** The listing's ENS text records a sale reads (7.8). Payouts use the record PR #7 (BMC-16) seeds. */
 export const LISTING_KEYS = {
+  askPrice: "eth.buymychat.ask_price",
+  /** The old name of ask_price, read when ask_price is missing, so a listing stays on sale while BMC-60 switches it. */
   price: "eth.buymychat.price",
   packPrice: "eth.buymychat.pack_price",
+  chatsPrice: "eth.buymychat.chats_price",
   payTo: "eth.buymychat.hedera_account",
   synthetic: "eth.buymychat.synthetic",
   parent: "eth.buymychat.parent",
@@ -146,8 +149,8 @@ export async function offerFor(name: string, product: Product, deps: Pick<PaidDe
   if (!/^0\.0\.\d+$/.test(payTo)) {
     throw new HttpError(503, `${name} has no Hedera payout account in its ENS record ${LISTING_KEYS.payTo}`);
   }
-  const priceKey = product === "ask" ? "price" : "packPrice";
-  const priceUsd = records[priceKey]?.trim() ?? "";
+  const priceKey = product === "ask" ? "askPrice" : "packPrice";
+  const priceUsd = (records[priceKey] ?? (product === "ask" ? records.price : null))?.trim() ?? "";
   const amount = usdToTinybars(priceUsd, rate);
   if (amount === null) throw new HttpError(503, `${name} has no valid USD price in its ENS record ${LISTING_KEYS[priceKey]}`);
   return {

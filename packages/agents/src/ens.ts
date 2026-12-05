@@ -106,8 +106,11 @@ export const ENS_TEXT_KEYS = {
   mcpEndpoint: "agent-endpoint[mcp]",
   a2aEndpoint: "agent-endpoint[a2a]",
   feature: "eth.buymychat.feature",
-  price: "eth.buymychat.price",
+  askPrice: "eth.buymychat.ask_price",
+  /** The old name of ask_price: read as a fallback, never written (BMC-60 removes it from the live listing). */
+  legacyPrice: "eth.buymychat.price",
   packPrice: "eth.buymychat.pack_price",
+  chatsPrice: "eth.buymychat.chats_price",
   tags: "eth.buymychat.tags",
   synthetic: "eth.buymychat.synthetic",
   parent: "eth.buymychat.parent",
@@ -124,8 +127,10 @@ export const STANDARD_READ_KEYS: readonly string[] = [
   ENS_TEXT_KEYS.mcpEndpoint,
   ENS_TEXT_KEYS.a2aEndpoint,
   ENS_TEXT_KEYS.feature,
-  ENS_TEXT_KEYS.price,
+  ENS_TEXT_KEYS.askPrice,
+  ENS_TEXT_KEYS.legacyPrice,
   ENS_TEXT_KEYS.packPrice,
+  ENS_TEXT_KEYS.chatsPrice,
   ENS_TEXT_KEYS.tags,
   ENS_TEXT_KEYS.synthetic,
   ENS_TEXT_KEYS.parent,
@@ -207,8 +212,9 @@ export type EnsListingRecord = {
   featureId: string | null;
   summary: string | null;
   url: string | null;
-  priceUsd: string | null;
+  askPriceUsd: string | null;
   packPriceUsd: string | null;
+  chatsPriceUsd: string | null;
   tags: string[];
   synthetic: boolean;
   parent: string | null;
@@ -511,18 +517,19 @@ function parseSyntheticFlag(value: string | null | undefined): boolean {
 export function parseListingRecords(name: string, snapshot: EnsRecordSnapshot): EnsListingRecord {
   const ens = normalizeEnsName(name);
   const t = snapshot.texts;
-  const priceRaw = cleanText(t[ENS_TEXT_KEYS.price]);
+  const askPriceRaw = cleanText(t[ENS_TEXT_KEYS.askPrice]) ?? cleanText(t[ENS_TEXT_KEYS.legacyPrice]);
   const packPriceRaw = cleanText(t[ENS_TEXT_KEYS.packPrice]);
-  if (priceRaw !== null) parseUsdDecimalString(priceRaw);
-  if (packPriceRaw !== null) parseUsdDecimalString(packPriceRaw);
+  const chatsPriceRaw = cleanText(t[ENS_TEXT_KEYS.chatsPrice]);
+  for (const raw of [askPriceRaw, packPriceRaw, chatsPriceRaw]) if (raw !== null) parseUsdDecimalString(raw);
 
   return {
     ens,
     featureId: cleanText(t[ENS_TEXT_KEYS.feature]),
     summary: cleanText(t[ENS_TEXT_KEYS.description]),
     url: cleanText(t[ENS_TEXT_KEYS.url]),
-    priceUsd: priceRaw,
+    askPriceUsd: askPriceRaw,
     packPriceUsd: packPriceRaw,
+    chatsPriceUsd: chatsPriceRaw,
     tags: parseCommaList(t[ENS_TEXT_KEYS.tags]),
     synthetic: parseSyntheticFlag(t[ENS_TEXT_KEYS.synthetic]),
     parent: cleanText(t[ENS_TEXT_KEYS.parent]),
@@ -681,8 +688,9 @@ export async function readListing(
   const parsed = parseListingRecords(normalized, snapshot);
   const hasListingData =
     parsed.featureId !== null ||
-    parsed.priceUsd !== null ||
+    parsed.askPriceUsd !== null ||
     parsed.packPriceUsd !== null ||
+    parsed.chatsPriceUsd !== null ||
     parsed.summary !== null ||
     parsed.url !== null;
   if (!parsed.resolver && !parsed.address && !hasListingData) {
@@ -707,14 +715,17 @@ export async function readAgent(
 export async function readListingPrices(
   name: string,
   options: EnsClientOptions = {},
-): Promise<{ askPriceUsd: number | null; packPriceUsd: number | null }> {
-  const [askRaw, packRaw] = await Promise.all([
-    readTextRecord(name, ENS_TEXT_KEYS.price, options),
+): Promise<{ askPriceUsd: number | null; packPriceUsd: number | null; chatsPriceUsd: number | null }> {
+  const [askRaw, legacyRaw, packRaw, chatsRaw] = await Promise.all([
+    readTextRecord(name, ENS_TEXT_KEYS.askPrice, options),
+    readTextRecord(name, ENS_TEXT_KEYS.legacyPrice, options),
     readTextRecord(name, ENS_TEXT_KEYS.packPrice, options),
+    readTextRecord(name, ENS_TEXT_KEYS.chatsPrice, options),
   ]);
   return {
-    askPriceUsd: parseUsdDecimalString(askRaw),
+    askPriceUsd: parseUsdDecimalString(cleanText(askRaw) ?? legacyRaw),
     packPriceUsd: parseUsdDecimalString(packRaw),
+    chatsPriceUsd: parseUsdDecimalString(chatsRaw),
   };
 }
 
@@ -1592,7 +1603,7 @@ export function buildListingRecordsPreview(input: PublishListingInput): ListingR
     [ENS_TEXT_KEYS.description]: description,
     [ENS_TEXT_KEYS.url]: url,
     [ENS_TEXT_KEYS.feature]: featureId,
-    [ENS_TEXT_KEYS.price]: priceRaw,
+    [ENS_TEXT_KEYS.askPrice]: priceRaw,
     [ENS_TEXT_KEYS.synthetic]: input.synthetic ? "true" : "false",
   };
 

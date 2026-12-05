@@ -13,7 +13,7 @@ import { testSql } from "./helpers.ts";
 const at = "2026-12-05T10:00:00.000Z";
 const LISTING = "x402.kunal.buymychat.eth";
 const RATE = { cents: 134_940, hbars: 30_000 }; // Hedera's rate on Dec 5: about $0.045 per HBAR
-const RECORDS: ListingRecords = { price: "0.01", packPrice: "0.25", payTo: "0.0.11712677", synthetic: "false", parent: null };
+const RECORDS: ListingRecords = { askPrice: "0.01", price: "0.99", packPrice: "0.25", chatsPrice: null, payTo: "0.0.11712677", synthetic: "false", parent: null };
 
 async function published() {
   const sql = await testSql();
@@ -99,6 +99,10 @@ test("free checks run before anyone is asked to pay", async (t) => {
   assert.equal((await quote("missing.kunal.buymychat.eth", "pack", null, deps)).status, 404);
   assert.equal((await quote(LISTING, "pack", null, { ...deps, records: async () => ({ ...RECORDS, payTo: null }) })).status, 503);
   assert.equal((await quote(LISTING, "pack", null, { ...deps, records: async () => ({ ...RECORDS, packPrice: "free" }) })).status, 503);
+  // ask_price wins over the old price record, which stands in only while ask_price is missing (BMC-60 switches it).
+  const legacy = await quote(LISTING, "ask", { question: "Why?" }, { ...deps, records: async () => ({ ...RECORDS, askPrice: null }) });
+  assert.equal(legacy.body.priceUsd, "0.99");
+  assert.equal((await quote(LISTING, "ask", { question: "Why?" }, { ...deps, records: async () => ({ ...RECORDS, askPrice: null, price: null }) })).status, 503);
   assert.equal((await quote(LISTING, "pack", null, { ...deps, rate: async () => Promise.reject(new Error("mirror down")) })).status, 503);
 
   const ok = await quote(LISTING.toUpperCase(), "ask", { question: " Why HBAR? " }, { ...deps, records: async () => ({ ...RECORDS, synthetic: "true" }) });
