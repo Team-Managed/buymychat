@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadOrCreateDevice, readDevice, type DeviceFile } from "../src/device.ts";
-import { pocketStatus, refill, setupPocket, waitForAccount } from "../src/pocket.ts";
+import { closePocket, pocketStatus, refill, setupPocket, waitForAccount } from "../src/pocket.ts";
 import { stubMirror } from "./helpers.ts";
 
 const OWNER = "0x99230d725DaEFb3571917661755feBB309822ECb";
@@ -58,4 +58,11 @@ test("refill stays inside the owner's budget and says why before sending anythin
   await assert.rejects(refill(device, 0.6, { fetchFn: stubMirror(accounts, { "0.0.100>0.0.200": 50_000_000 }) }), /Only 0.5 HBAR is left/);
   await assert.rejects(refill(device, 0, { fetchFn: stubMirror(accounts) }), /positive amount/);
   await assert.rejects(refill(device, 0.2, { fetchFn: stubMirror({}) }), /no pocket yet/);
+});
+
+test("closing skips a pocket that's already gone, and refuses when the owner has nowhere to receive", async () => {
+  const device = { ...approvedDevice(fs.mkdtempSync(path.join(os.tmpdir(), "bmc-pocket-"))), pocket: "0.0.200" };
+  assert.deepEqual(await closePocket(device, { fetchFn: stubMirror({}) }), { txId: null, returnedHbar: 0 });
+  assert.deepEqual(await closePocket({ ...device, pocket: undefined }), { txId: null, returnedHbar: 0 });
+  await assert.rejects(closePocket(device, { fetchFn: stubMirror({ "0.0.200": { id: "0.0.200", tinybars: 1e8 } }) }), /nowhere to return the money/);
 });

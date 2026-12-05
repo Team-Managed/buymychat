@@ -1,4 +1,4 @@
-import { AccountAllowanceApproveTransaction, AccountId, Client, Hbar, HbarUnit, PrivateKey, TransferTransaction } from "@hiero-ledger/sdk";
+import { AccountAllowanceApproveTransaction, AccountDeleteTransaction, AccountId, Client, Hbar, HbarUnit, PrivateKey, TransferTransaction } from "@hiero-ledger/sdk";
 import type { Address } from "viem";
 import { saveDevice, type DeviceFile, type DeviceOptions } from "./device.ts";
 
@@ -129,6 +129,28 @@ export async function refill(device: DeviceFile, hbar: number, options: MirrorOp
       .execute(client);
     await response.getReceipt(client);
     return { txId: response.transactionId.toString(), budgetLeftHbar: budget - hbar };
+  } finally {
+    client.close();
+  }
+}
+
+/**
+ * Removing a device, step one: the device deletes its pocket and everything left goes to the owner. Already closed
+ * pockets are skipped, so vault logout can be run again after a failure. A lost device is swept by the owner
+ * instead, with the recovery allowance (sweepCall).
+ */
+export async function closePocket(device: DeviceFile, options: MirrorOptions = {}): Promise<{ txId: string | null; returnedHbar: number }> {
+  if (!device.pocket) return { txId: null, returnedHbar: 0 };
+  const pocket = await accountOf(device.pocket, options);
+  if (!pocket) return { txId: null, returnedHbar: 0 };
+  const owner = device.approval?.owner;
+  const ownerAccount = owner ? (await accountOf(owner, options))?.id : undefined;
+  if (!ownerAccount) throw new Error("The pocket's owner has no Hedera account, so there's nowhere to return the money.");
+  const client = deviceClient(device);
+  try {
+    const response = await new AccountDeleteTransaction().setAccountId(device.pocket).setTransferAccountId(ownerAccount).execute(client);
+    await response.getReceipt(client);
+    return { txId: response.transactionId.toString(), returnedHbar: pocket.balanceHbar };
   } finally {
     client.close();
   }

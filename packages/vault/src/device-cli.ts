@@ -1,4 +1,4 @@
-import { HASHSCAN_URL, login, pocketStatus, readDevice, refill } from "@buymychat/wallet";
+import { closePocket, HASHSCAN_URL, login, pocketStatus, readDevice, refill, retireDevice, revokeThisDevice } from "@buymychat/wallet";
 
 // Device commands (BMC-53, BMC-54): approve this computer as a device of your ENS name, and look after its pocket.
 // cli.ts loads this file only for these commands, so the rest of the vault never loads the Hedera SDK.
@@ -30,6 +30,22 @@ export async function runDeviceCli(argv: string[], runtime: { fetchFn?: typeof f
     const hbar = Number(argv[1]);
     const result = await refill(device, hbar, { fetchFn: runtime.fetchFn });
     console.log(JSON.stringify({ command: "refill", hbar, ...result, hashscan: `${HASHSCAN_URL}/transaction/${result.txId}` }, null, 2));
+    return 0;
+  }
+  if (argv[0] === "logout") {
+    // Each step is skipped or repeatable, so after a failure the same command can run again.
+    const apiUrl = (flag(argv, "--api-url") ?? process.env.BUYMYCHAT_API_URL)?.replace(/\/+$/, "");
+    if (device.approval && !apiUrl) throw new Error("Set BUYMYCHAT_API_URL in .env, so the API can stop accepting this device.");
+    const closed = await closePocket(device, { fetchFn: runtime.fetchFn });
+    const revoked = device.approval ? await revokeThisDevice(device, apiUrl!, runtime.fetchFn) : null;
+    const keyFile = retireDevice();
+    console.log(
+      JSON.stringify(
+        { command: "logout", device: device.address, returnedHbar: closed.returnedHbar, hashscan: closed.txId ? `${HASHSCAN_URL}/transaction/${closed.txId}` : null, revokedAt: revoked?.revokedAt ?? null, keyFile },
+        null,
+        2,
+      ),
+    );
     return 0;
   }
   const status = await pocketStatus(device, { fetchFn: runtime.fetchFn });

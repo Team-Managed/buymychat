@@ -70,3 +70,14 @@ export function loadOrCreateDevice(options: DeviceOptions = {}): DeviceFile {
   saveDevice(data, options);
   return data;
 }
+
+/**
+ * Removing a device, last step: sets its key file aside (renamed, never deleted, still mode 600), so the next
+ * vault login makes a new key. Our API never accepts a revoked key again.
+ */
+export function retireDevice(options: DeviceOptions = {}): string {
+  const file = devicePath(options);
+  const retired = file.replace(/\.json$/, `.removed-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
+  fs.renameSync(file, retired);
+  return retired;
+}

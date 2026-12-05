@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { privateKeyToAccount } from "viem/accounts";
-import { devicePath, loadOrCreateDevice, readDevice, saveDevice } from "../src/device.ts";
+import { devicePath, loadOrCreateDevice, readDevice, retireDevice, saveDevice } from "../src/device.ts";
 
 const tempDir = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bmc-wallet-")), "buymychat");
 
@@ -29,4 +29,15 @@ test("saving keeps mode 600 and the new fields; a file others can read is refuse
   fs.chmodSync(devicePath({ dir }), 0o644);
   assert.throws(() => readDevice({ dir }), /readable by other users/);
   assert.throws(() => devicePath({ dir, device: "../escape" }), /Invalid device name/);
+});
+
+test("a removed device's key file is set aside, and the next login makes a new key", () => {
+  const dir = tempDir();
+  const old = loadOrCreateDevice({ dir });
+  const retired = retireDevice({ dir });
+  assert.match(path.basename(retired), /^cli\.removed-.*\.json$/);
+  assert.equal(JSON.parse(fs.readFileSync(retired, "utf8")).privateKey, old.privateKey); // kept, never deleted
+  assert.equal(fs.statSync(retired).mode & 0o777, 0o600);
+  assert.equal(readDevice({ dir }), null);
+  assert.notEqual(loadOrCreateDevice({ dir }).privateKey, old.privateKey);
 });

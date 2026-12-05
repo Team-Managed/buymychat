@@ -146,6 +146,7 @@ function parseCliArgs(argv: string[]): CliOptions {
           "       vault login --name <your-ens.eth> [--fund <hbar>]   approve this computer as a device in MetaMask",
           "       vault device                                        show this device, its approval and its pocket",
           "       vault refill <hbar>                                 top up this device's pocket from the owner's refill budget",
+          "       vault logout                                        return the pocket's HBAR to the owner and remove this device",
         ].join("\n"),
       );
       process.exit(0);
@@ -244,7 +245,7 @@ async function prepareRedactedSession(
 }
 
 // Handled by device-cli.ts, which is loaded only for these, so the rest of the vault never loads the Hedera SDK.
-const DEVICE_COMMANDS = new Set(["login", "device", "refill"]);
+const DEVICE_COMMANDS = new Set(["login", "device", "refill", "logout"]);
 
 export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): Promise<number> {
   if (DEVICE_COMMANDS.has(argv[0] ?? "")) {
