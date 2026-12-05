@@ -124,3 +124,27 @@ test("a failed model call gives its reservation back", async (t) => {
   assert.deepEqual(await getModelUsage(sql, OWNER, "2026-12-05"), { inputTokens: 0, outputTokens: 0 });
   assert.deepEqual(await getModelUsage(sql, ALL_CREATORS, "2026-12-05"), { inputTokens: 0, outputTokens: 0 });
 });
+
+test("upstream errors reach the caller as fixed messages, with one attempt and no OpenAI text", async (t) => {
+  const sql = await testSql();
+  t.after(() => sql.close());
+  for (const [upstream, expected] of [[401, 422], [500, 503], [429, 503]] as const) {
+    let attempts = 0;
+    const fetchFn = (async () => {
+      attempts++;
+      return new Response(JSON.stringify({ error: { message: "Incorrect API key provided: sk-proj-ab12...wxyz for org-SECRET123" } }), { status: upstream });
+    }) as typeof fetch;
+    const deps: ModelDeps = { sql, now, verify: { isController }, caps: capsFromEnv({}), openAi: { apiKey: "k", fetchFn } };
+    const [origError] = [console.error];
+    console.error = () => {};
+    let result;
+    try {
+      result = await handleModelCall("redact", await signModelCall(OWNER, "redact", input, CREATOR, now), deps);
+    } finally {
+      console.error = origError;
+    }
+    assert.equal(result.status, expected, `upstream ${upstream}`);
+    assert.equal(attempts, 1, `upstream ${upstream}`);
+    assert.equal(/sk-proj|org-SECRET/.test(JSON.stringify(result.body)), false);
+  }
+});

@@ -65,10 +65,15 @@ export function handleModelCall(task: string, request: unknown, deps: ModelDeps)
 
     let reply;
     try {
-      reply = await callOpenAiJson(built, deps.openAi ?? {});
+      // One attempt here: the vault already retries a 503, and stacked retries multiply calls.
+      reply = await callOpenAiJson(built, { maxRetries: 0, ...deps.openAi });
     } catch (error) {
       await adjustModelUsage(deps.sql, rows, day, { inputTokens: -reserved.inputTokens, outputTokens: -reserved.outputTokens });
-      throw new HttpError(502, `The model call failed: ${error instanceof Error ? error.message : "unknown error"}`);
+      // OpenAI's error text can name our organization or part of our key, so callers get a fixed message.
+      const status = Number(/HTTP (\d{3})/.exec(error instanceof Error ? error.message : "")?.[1]) || null;
+      console.error(`model/${task} upstream failed owner=${signed.owner} status=${status ?? "network"}`);
+      if (status && status !== 429 && status < 500) throw new HttpError(422, "The model rejected this request.");
+      throw new HttpError(503, "The model is busy. Try again shortly.");
     }
     // Swap the reservation for what the call really used.
     await adjustModelUsage(deps.sql, rows, day, {
