@@ -1,4 +1,5 @@
 import { claudeCodeSessionId, parseAntigravityLines, parseClaudeCodeLines, type ParseOptions } from "./parse-core.ts";
+import { codexSessionId, parseCodexLines } from "./codex-core.ts";
 import type { Turn } from "./types.ts";
 
 // One source adapter per coding agent (BMC-78, Agent context §9). Everything that differs between agents lives
@@ -6,7 +7,7 @@ import type { Turn } from "./types.ts";
 // which of its tools work on the seller's own machine, so their output may stay in Chats (§7.14). Only an adapter
 // uses its agent's own field names. Finding the files is Node-only, so discovery stays in discover.ts.
 
-export type SourceId = "claude-code" | "antigravity";
+export type SourceId = "claude-code" | "antigravity" | "codex";
 
 export type ParsedLines = { turns: Turn[]; title?: string; sessionId: string };
 
@@ -43,4 +44,16 @@ export const antigravitySource: ChatSource = {
   parse: (lines, options = {}) => ({ turns: parseAntigravityLines(lines, options), sessionId: antigravitySource.sessionId(lines, options) }),
 };
 
-export const CHAT_SOURCES: Record<SourceId, ChatSource> = { "claude-code": claudeCodeSource, antigravity: antigravitySource };
+/**
+ * Codex: only tools that work on the seller's machine (the terminal, patches to files, its plan, local images).
+ * MCP tools, web search and anything unknown are dropped as third-party, as for the other agents.
+ * shortcut: names from Codex's built-in tools; confirm them on a real Codex chat from this repo once one exists.
+ */
+export const codexSource: ChatSource = {
+  id: "codex",
+  localTools: new Set(["shell", "local_shell", "exec_command", "write_stdin", "apply_patch", "update_plan", "view_image"]),
+  sessionId: (lines) => codexSessionId(lines),
+  parse: (lines, options) => parseCodexLines(lines, options),
+};
+
+export const CHAT_SOURCES: Record<SourceId, ChatSource> = { "claude-code": claudeCodeSource, antigravity: antigravitySource, codex: codexSource };

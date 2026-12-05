@@ -8,6 +8,8 @@ export * from "./db.ts";
 export * from "./extract.ts";
 export * from "./chats.ts";
 export * from "./sources-core.ts";
+export * from "./codex-core.ts";
+export * from "./codex.ts";
 export * from "./publish.ts";
 export * from "./sign.ts";
 export * from "./api.ts";
