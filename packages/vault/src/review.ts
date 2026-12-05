@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { getFeatureSubgraph, getNodeById, listNodes, setNodeStatus } from "./db.ts";
+import { getFeatureSubgraph, getNodeById, listNodes, setNodeStatus, withTransaction } from "./db.ts";
 import { scanForLeaks } from "./redact.ts";
 import type { GraphNode, NodeStatus, ProvenanceRow, Turn } from "./types.ts";
 
@@ -82,13 +82,17 @@ export function setReviewStatus(db: DatabaseSync, featureId: string, nodeId: str
 export function approveAll(db: DatabaseSync, featureId: string): { approved: string[]; refused: Array<{ nodeId: string; leaks: string[] }> } {
   const approved: string[] = [];
   const refused: Array<{ nodeId: string; leaks: string[] }> = [];
-  for (const { node, leaks } of proposedNodes(db, featureId)) {
-    if (leaks.length > 0) {
-      refused.push({ nodeId: node.id, leaks });
-      continue;
+  // proposedNodes already checked that each node is in the feature and ran the leak scan, so this loads the graph
+  // once; calling setReviewStatus per node would reload it every time.
+  withTransaction(db, () => {
+    for (const { node, leaks } of proposedNodes(db, featureId)) {
+      if (leaks.length > 0) {
+        refused.push({ nodeId: node.id, leaks });
+        continue;
+      }
+      setNodeStatus(db, node.id, "approved");
+      approved.push(node.id);
     }
-    setReviewStatus(db, featureId, node.id, "approved");
-    approved.push(node.id);
-  }
+  });
   return { approved, refused };
 }
