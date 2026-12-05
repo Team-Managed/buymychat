@@ -2,6 +2,7 @@ import { readDevice, signCalls } from "@buymychat/wallet";
 import {
   checkGithub,
   checkLabel,
+  checkPrice,
   checkLinks,
   clearListingCalls,
   listingExistsVia,
@@ -71,6 +72,13 @@ const MAX_LISTED_CHATS = 30;
 const MAX_REVIEW_NODES = 20;
 
 export type Prices = { askPrice?: string; packPrice?: string; chatsPrice?: string };
+
+/** Checked before the connection, so an agent that isn't connected yet still learns its price is wrong. */
+function checkPrices({ askPrice, packPrice, chatsPrice }: Prices): void {
+  checkPrice(askPrice, "Ask");
+  checkPrice(packPrice, "Pack");
+  checkPrice(chatsPrice, "Chats");
+}
 /** Optional links on a listing or a project, written as com.github and eth.buymychat.links (Agent context §7.8). */
 export type Extras = { github?: string; links?: Link[] };
 
@@ -294,6 +302,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
    */
   async function publish(input: { listing: string; project?: string; tags?: string[]; replace?: boolean } & Prices & Extras) {
     const id = listingLabel(input.listing);
+    checkPrices(input);
     const tags = (input.tags ?? []).map((tag) => tag.replace(/,/g, " ").trim()).filter(Boolean);
     const { name, account, wallet } = seller();
     const listing = `${id}.${name}`;
@@ -355,6 +364,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
    * sales pay the seller's name). A price that isn't given keeps its current value; "" takes that product off sale.
    */
   async function price(input: { listing: string } & Prices & Extras) {
+    checkPrices(input);
     const { name, wallet } = seller();
     const listing = `${listingLabel(input.listing)}.${name}`;
     if ([input.askPrice, input.packPrice, input.chatsPrice, input.github, input.links].every((value) => value === undefined)) {
