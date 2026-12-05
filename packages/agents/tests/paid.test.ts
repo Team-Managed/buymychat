@@ -167,6 +167,17 @@ test("a synthetic listing's answer is always labeled, even when the text already
   assert.equal(reply.synthetic, true);
 });
 
+test("a question sharing one word with one node still shows the model the rest of a small listing, best match first", async (t) => {
+  const sql = await published();
+  t.after(() => sql.close());
+  const seen: string[] = [];
+  await askListing(sql, LISTING, "How do I pay with x402?", { synthetic: false, openAi: { apiKey: "k", fetchFn: openAiStub("Use HBAR [node:d1].", seen) } });
+  const prompt = seen[0]!;
+  // "x402" matches only the feature node; the decision must still reach the model, after the match.
+  assert.ok(prompt.includes("Settle in HBAR"));
+  assert.ok(prompt.indexOf("x402 on Hedera") < prompt.indexOf("Settle in HBAR"));
+});
+
 test("one payment buys one reply: parallel replays get 409 and cost no model call", async (t) => {
   const sql = await published();
   t.after(() => sql.close());

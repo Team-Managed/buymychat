@@ -40,11 +40,11 @@ export async function askListing(
   options: { synthetic: boolean; openAi?: OpenAiClientOptions },
 ): Promise<Record<string, unknown>> {
   const hits = await searchNodes(sql, question, { listing, limit: MAX_ANSWER_NODES });
-  // A plain-language question often matches no node word for word; then the model reads the whole listing.
-  // Best match first, so the budget below drops the weakest ones (getNodes returns oldest first).
+  // Narrow to the matches only when they fill the budget: one shared common word must not hide the rest of a small
+  // listing. Best matches first, then the rest oldest first, so the budget below drops the weakest ones.
   const rank = new Map(hits.map((hit, i) => [hit.id, i]));
-  const nodes = (await getNodes(sql, listing, hits.length > 0 ? hits.map((hit) => hit.id) : undefined)).sort(
-    (a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0),
+  const nodes = (await getNodes(sql, listing, hits.length >= MAX_ANSWER_NODES ? hits.map((hit) => hit.id) : undefined)).sort(
+    (a, b) => (rank.get(a.id) ?? hits.length) - (rank.get(b.id) ?? hits.length),
   );
   const picked: PaidNode[] = [];
   let chars = 0;
