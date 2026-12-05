@@ -40,6 +40,13 @@ ETHGlobal can disqualify a project whose history shows large single commits or m
 
 Specs, prompts and planning artifacts belong in the repo (`docs/specs/`, BMC-45).
 
+## Names
+
+We use one word for each thing, the same in the UI, CLI, MCP, API, ENS, database and code (decided Dec 5). The full list, how the things relate, and the old-to-new map are in the Agent context doc, section 9. The core words are seller, buyer, wallet, device, pocket, chat, node, feature, listing and project, and the three products Ask, Pack and Chats. Code merged before Dec 5 still uses some old names until BMC-49's rename pass lands. Write new code, copy and docs with the new names.
+
+- **Kept on purpose:** the package `@buymychat/vault` (folder `packages/vault`, browser entry `@buymychat/vault/core`). It's the seller-side library that imports, redacts, extracts, reviews and publishes chats. "vault" is only a package name. The CLI command is `buymychat` (BMC-64).
+- **Any coding agent:** chats come from Claude Code, Codex, Antigravity and others through one source adapter per agent. Only the adapter uses that agent's own field names (such as Claude Code's `sessionId`).
+
 ## Repo
 
 | Path | What's in it |
