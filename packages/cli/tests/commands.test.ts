@@ -13,9 +13,9 @@ const LISTING = "notes.seller.buymychat.eth";
 const WALLET = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"; // Hardhat account 1: a throwaway test address
 const API = "https://api.test";
 
-function setup(options: { answer?: boolean; env?: NodeJS.ProcessEnv } = {}) {
-  const records: Record<string, string> = { url: `${API}/api/l/${LISTING}`, "eth.buymychat.ask_price": "0.01", "eth.buymychat.chats_price": "1" };
-  const state = { payments: 0, asked: [] as string[], printed: [] as string[], urls: [] as string[] };
+function setup(options: { answer?: boolean; env?: NodeJS.ProcessEnv; owned?: boolean } = {}) {
+  const records: Record<string, string> = { url: `${API}/api/l/${LISTING}`, "eth.buymychat.ask_price": "0.01", "eth.buymychat.chats_price": "1", "eth.buymychat.pack_price": "0.25" };
+  const state = { payments: 0, asked: [] as string[], printed: [] as string[], urls: [] as string[], signed: [] as boolean[] };
   const fetchFn = (async (input: string, init?: RequestInit) => {
     const url = String(input);
     state.urls.push(url);
@@ -24,9 +24,11 @@ function setup(options: { answer?: boolean; env?: NodeJS.ProcessEnv } = {}) {
     if (url === `${MIRROR_URL}/accounts/0.0.200`) return Response.json({ account: "0.0.200", balance: { balance: 100e8 } });
     if (url.startsWith(`${API}/api/listings?`)) return Response.json({ listings: [{ listing: LISTING, title: "Notes", seller: "seller.buymychat.eth", synthetic: true, nodeCount: 3, publishedAt: "2026-12-06T01:00:00Z" }] });
     if (url.startsWith(`${API}/api/sales?`)) return Response.json({ sales: [{ listing: LISTING, kind: "ask", amount: "20000000", createdAt: "2026-12-06T02:00:00Z", hashscan: "https://hashscan.io/testnet/transaction/x" }], next: "41" });
-    const product = url.endsWith("/chats") ? "chats" : "ask";
+    const product = url.endsWith("/chats") ? "chats" : url.endsWith("/pack") ? "pack" : "ask";
+    state.signed.push(new Headers(init?.headers).has("BUYMYCHAT-SIGNATURE"));
+    if (product === "pack" && options.owned && new Headers(init?.headers).has("BUYMYCHAT-SIGNATURE")) return Response.json({ listing: LISTING, markdown: "# Notes v2", nodes: [] });
     if (!new Headers(init?.headers).has("PAYMENT-SIGNATURE")) {
-      const accepted = { scheme: "exact", network: "hedera:testnet" as const, asset: "0.0.0", amount: product === "chats" ? "2000000000" : "20000000", payTo: "0.0.900", maxTimeoutSeconds: 120, extra: {} };
+      const accepted = { scheme: "exact", network: "hedera:testnet" as const, asset: "0.0.0", amount: { chats: "2000000000", pack: "500000000", ask: "20000000" }[product], payTo: "0.0.900", maxTimeoutSeconds: 120, extra: {} };
       const required = encodePaymentRequiredHeader({ x402Version: 2, error: "Payment required", resource: { url, description: "", mimeType: "application/json" }, accepts: [accepted] });
       return Response.json({ error: "Payment required" }, { status: 402, headers: { "PAYMENT-REQUIRED": required } });
     }
@@ -97,12 +99,31 @@ test("listings and sales read this device's name; --json prints the raw reply; u
   const { session, state } = setup();
   await session.run(["listings"]);
   assert.match(state.urls.find((u) => u.includes("/api/listings"))!, /seller=buyer\.buymychat\.eth/);
-  assert.match(state.printed.join("\n"), /\[Synthetic\] Notes[\s\S]*Ask \$0\.01 · Chats \$1/);
+  assert.match(state.printed.join("\n"), /\[Synthetic\] Notes[\s\S]*Ask \$0\.01 · Pack \$0\.25 · Chats \$1/);
   state.printed.length = 0;
   await session.run(["sales", "--json"]);
   assert.equal(JSON.parse(state.printed.join("\n")).next, "41");
   await assert.rejects(session.run(["sales", "--seller", "x"]), /Unknown option '--seller'/);
   await assert.rejects(session.run(["buy", LISTING, "everything"]), /buy <listing> pack\|chats/);
-  await assert.rejects(session.run(["purchases"]), /isn't available yet: it needs BMC-76/);
+  await session.run(["purchases", "--json"]);
+  assert.match(state.urls.at(-1)!, new RegExp(`/api/sales\\?buyer=${WALLET}$`));
   assert.equal(await session.run(["import"]), null); // the vault's CLI runs it
+});
+
+test("a Pack this wallet already bought comes again free; download never pays for one it didn't buy", async () => {
+  const owned = setup({ owned: true });
+  assert.equal(await owned.session.run(["download", LISTING, "pack"]), 0);
+  assert.equal(owned.state.payments, 0);
+  assert.match(owned.state.printed.join("\n"), /Downloaded again for free/);
+  assert.match(fs.readFileSync(path.join(owned.dir, ".buymychat", "packs", "notes-seller-buymychat-eth.md"), "utf8"), /# Notes v2/);
+  // buy sends the same signature, so buying again never charges twice.
+  owned.state.printed.length = 0;
+  await owned.session.run(["buy", LISTING, "pack"]);
+  assert.deepEqual([owned.state.payments, owned.state.asked], [0, []]);
+  assert.match(owned.state.printed.join("\n"), /already bought this/);
+
+  const stranger = setup();
+  await assert.rejects(stranger.session.run(["download", LISTING, "pack"]), /hasn't bought the Pack of notes\.seller\.buymychat\.eth[\s\S]*Nothing was paid/);
+  assert.deepEqual([stranger.state.payments, stranger.state.asked], [0, []]);
+  assert.ok(stranger.state.signed.every(Boolean));
 });

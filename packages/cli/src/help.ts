@@ -36,7 +36,7 @@ const GROUPS: Array<[string, Array<[string, string]>]> = [
       ["buy <listing> pack|chats", "pay, then save the Pack or the Chats in .buymychat/"],
       ["download <listing> pack|chats", "get something you bought again, free, on any of your devices"],
       ["balance", "this device's pocket, budget and what this run spent"],
-      ["purchases", "everything your wallet bought"],
+      ["purchases [--before <next>]", "everything your wallet bought, from any of its devices"],
     ],
   ],
 ];

@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import readline from "node:readline/promises";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
+import { signDownload } from "@buymychat/vault";
 import { createPayment, HASHSCAN_URL, readDevice, type DeviceFile } from "@buymychat/wallet";
+import { privateKeyToAccount } from "viem/accounts";
 import { createBuyer, PRICE_KEYS, sepoliaEns, type Ens, type Product } from "buymychat-mcp/buyer";
 import { parseLinks } from "./records.ts";
 import { dim, mint, name as ens } from "./ui.ts";
@@ -64,15 +66,30 @@ type Command = {
 export function createSession(ctx: Context) {
   let yes = false;
   let paying = "";
+  let downloadOnly = false;
+  /**
+   * Every Pack or Chats request from a connected device carries its download signature (BMC-76), so something this
+   * wallet already bought, on any of its devices, comes back free at its newest version instead of being paid twice.
+   */
+  const fetchFn: typeof fetch = async (input, init) => {
+    const product = /\/api\/l\/([^/]+)\/(pack|chats)$/.exec(new URL(String(input)).pathname);
+    const file = ctx.device();
+    if (product && (init?.method ?? "GET") === "GET" && file?.approval) {
+      const headers = await signDownload(decodeURIComponent(product[1]!), product[2] as "pack" | "chats", privateKeyToAccount(file.privateKey));
+      init = { ...init, headers: { ...(init?.headers as Record<string, string>), ...headers } };
+    }
+    return ctx.fetchFn(input, init);
+  };
   const buyer = createBuyer({
     ens: ctx.ens,
-    fetchFn: ctx.fetchFn,
+    fetchFn,
     env: ctx.env,
     device: ctx.device,
     dir: ctx.dir,
     log: (line) => console.error(dim(line)),
     // Runs after the buyer checked the 402 against the ENS price and the cap, and before anything is signed.
     pay: async (file, accepted, resource, options) => {
+      if (downloadOnly) throw new Error(`This wallet hasn't bought ${paying}, or the seller withdrew it, so there's nothing to download. Nothing was paid.`);
       if (!yes && !(await ctx.confirm(`Pay ${hbar(accepted.amount)} from this device's pocket for ${paying}?`))) throw new Error("Not paid.");
       return (ctx.pay ?? createPayment)(file, accepted, resource, options);
     },
@@ -109,6 +126,26 @@ export function createSession(ctx: Context) {
     return Object.fromEntries(entries.filter(([, usd]) => usd));
   }
 
+  /** Buys a Pack or Chats, or downloads it again free when this wallet already has it. */
+  async function buy([listing, product]: [string, string]) {
+    if (product !== "pack" && product !== "chats") throw new Error(`Usage: buymychat ${downloadOnly ? "download" : "buy"} <listing> pack|chats`);
+    paying = `${product === "pack" ? "the Pack" : "the Chats"} of ${listing}`;
+    const bought = await buyer.buy(listing, product);
+    // Chats arrive as JSON with one record per chat (Agent context §7.14): saved as JSONL, with the licence beside it.
+    if (product === "chats" && bought.saved.endsWith(".json")) {
+      const body = JSON.parse(fs.readFileSync(bought.saved, "utf8")) as Row;
+      if (Array.isArray(body.records)) {
+        const jsonl = bought.saved.replace(/\.json$/, ".jsonl");
+        const licence = bought.saved.replace(/\.json$/, ".licence.md");
+        fs.writeFileSync(jsonl, body.records.map((record) => JSON.stringify(record)).join("\n") + "\n");
+        fs.writeFileSync(licence, String(body.licenceText ?? body.licence ?? ""));
+        fs.rmSync(bought.saved);
+        return { ...bought, saved: jsonl, licence };
+      }
+    }
+    return bought;
+  }
+
   const commands: Record<string, Command> = {
     search: {
       positionals: [1, Infinity],
@@ -143,39 +180,34 @@ export function createSession(ctx: Context) {
     buy: {
       positionals: [2, 2],
       usage: "buy <listing> pack|chats",
-      run: async ({ positionals }) => {
-        const [listing, product] = positionals as [string, string];
-        if (product !== "pack" && product !== "chats") throw new Error("Usage: buymychat buy <listing> pack|chats");
-        paying = `${product === "pack" ? "the Pack" : "the Chats"} of ${listing}`;
-        const bought = await buyer.buy(listing, product);
-        // Chats arrive as JSON with one record per chat (Agent context §7.14): saved as JSONL, with the licence beside it.
-        if (product === "chats" && bought.saved.endsWith(".json")) {
-          const body = JSON.parse(fs.readFileSync(bought.saved, "utf8")) as Row;
-          if (Array.isArray(body.records)) {
-            const jsonl = bought.saved.replace(/\.json$/, ".jsonl");
-            const licence = bought.saved.replace(/\.json$/, ".licence.md");
-            fs.writeFileSync(jsonl, body.records.map((record) => JSON.stringify(record)).join("\n") + "\n");
-            fs.writeFileSync(licence, String(body.licenceText ?? body.licence ?? ""));
-            fs.rmSync(bought.saved);
-            return { ...bought, saved: jsonl, licence };
-          }
-        }
-        return bought;
+      run: ({ positionals }) => {
+        downloadOnly = false;
+        return buy(positionals as [string, string]);
       },
     },
     download: {
       positionals: [2, 2],
       usage: "download <listing> pack|chats",
-      run: async () => {
-        throw notYet("Download again", "BMC-76");
+      run: async ({ positionals }) => {
+        downloadOnly = true;
+        try {
+          return await buy(positionals as [string, string]);
+        } finally {
+          downloadOnly = false;
+        }
       },
     },
     balance: { positionals: [0, 0], usage: "balance", run: () => buyer.balance() },
     purchases: {
+      options: { before: { type: "string" } },
       positionals: [0, 0],
-      usage: "purchases",
-      run: async () => {
-        throw notYet("Purchases", "BMC-76");
+      usage: "purchases [--before <next>]",
+      run: async ({ values }) => {
+        const wallet = ctx.device()?.approval?.owner;
+        if (!wallet) throw new Error("Not connected yet. Run: buymychat connect");
+        const params = new URLSearchParams({ buyer: wallet });
+        if (values.before) params.set("before", String(values.before));
+        return { wallet, ...(await getJson(`/api/sales?${params}`)) };
       },
     },
     listings: {
@@ -287,13 +319,15 @@ export function render(command: string, r: Row): string[] {
         ...paidLines(r.paid as Row),
       ];
     case "buy":
-      return [`Saved ${r.saved}`, ...(r.licence ? [`Licence ${r.licence}`] : []), dim(String(r.note ?? "")), ...paidLines(r.paid as Row)];
+    case "download":
+      return [...(r.paid ? [] : [mint(command === "buy" ? "Your wallet already bought this, so it came again for free, at its newest version." : "Downloaded again for free, at its newest version.")]), `Saved ${r.saved}`, ...(r.licence ? [`Licence ${r.licence}`] : []), dim(String(r.note ?? "")), ...paidLines(r.paid as Row)];
     case "balance":
       return [`${ens(String(r.name))}  pocket ${r.pocket ?? "none yet"}`, `Balance ${ens(`${r.balanceHbar ?? 0} HBAR`)}, budget left ${r.budgetHbar ?? 0} HBAR`, dim(`This run spent $${(r.session as Row).spentUsd} of its $${(r.session as Row).maxSpendUsd} cap.`), dim(String(r.hashscan))];
     case "listings":
       return rows("listings").length
         ? rows("listings").flatMap((l) => [`${ens(String(l.listing))}  ${l.synthetic ? "[Synthetic] " : ""}${l.title ?? ""}`, `  ${dim(`${l.nodeCount} nodes · published ${String(l.publishedAt).slice(0, 10)}`)}  ${priceLine(l.pricesUsd as Partial<Record<Product, string>>)}`])
         : [dim(`${r.seller} has no published listings yet.`)];
+    case "purchases":
     case "sales":
       return [
         ...(rows("sales").length ? rows("sales").map((s) => `${String(s.createdAt).slice(0, 16).replace("T", " ")}  ${ens(String(s.listing))}  ${s.kind}  ${ens(hbar(String(s.amount)))}  ${dim(String(s.hashscan))}`) : [dim("No sales yet.")]),
