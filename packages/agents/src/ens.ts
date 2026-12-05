@@ -1494,10 +1494,7 @@ export function listingInputFromFeatureNode(
     );
   }
 
-  const url =
-    cleanText(overrides.url) ??
-    dataStringField(feature.data, "url") ??
-    cleanText(process.env.BUYMYCHAT_AGENT_PUBLIC_URL);
+  const url = cleanText(overrides.url) ?? dataStringField(feature.data, "url");
 
   const agentEns =
     cleanText(overrides.agentEns) ??
@@ -2072,22 +2069,10 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
   const paymentChainId = options.paymentChainId ?? HEDERA_TESTNET_EVM_CHAIN_ID;
 
   const app = hostedAppUrl();
-  const brokerUrl =
-    cleanText(options.brokerUrl) ??
-    cleanText(process.env.BUYMYCHAT_BROKER_URL) ??
-    `${app}/api/broker`;
-  const kunalUrl =
-    cleanText(options.kunalUrl) ??
-    cleanText(process.env.BUYMYCHAT_KUNAL_URL) ??
-    `${app}/api/listings?owner=kunal.${parentName}`;
-  const tyraUrl =
-    cleanText(options.tyraUrl) ??
-    cleanText(process.env.BUYMYCHAT_TYRA_URL) ??
-    `${app}/api/listings?owner=tyra.${parentName}`;
-  const minalUrl =
-    cleanText(options.minalUrl) ??
-    cleanText(process.env.BUYMYCHAT_MINAL_URL) ??
-    `${app}/api/listings?owner=minal.${parentName}`;
+  const brokerUrl = cleanText(options.brokerUrl) ?? `${app}/api/broker`;
+  const kunalUrl = cleanText(options.kunalUrl) ?? `${app}/api/listings?owner=kunal.${parentName}`;
+  const tyraUrl = cleanText(options.tyraUrl) ?? `${app}/api/listings?owner=tyra.${parentName}`;
+  const minalUrl = cleanText(options.minalUrl) ?? `${app}/api/listings?owner=minal.${parentName}`;
   const reviewerUrl =
     cleanText(options.reviewerUrl) ?? `${app}/api/listings?owner=reviewer.${parentName}`;
 
@@ -2117,7 +2102,7 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
         "BuyMyChat discovery and escrow broker coordinator on Hedera testnet",
       url: brokerUrl,
       agentContext: cleanText(options.brokerAgentContext),
-      mcpEndpoint: cleanText(options.mcpEndpoint) ?? cleanText(process.env.BUYMYCHAT_MCP_ENDPOINT),
+      mcpEndpoint: cleanText(options.mcpEndpoint),
       synthetic: false,
       dedicatedResolver: true,
       createSubregistry: false,
