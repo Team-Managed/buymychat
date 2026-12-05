@@ -2,18 +2,18 @@ import { callModel } from "./openai.ts";
 import path from "node:path";
 import {
   redactCore,
-  redactSessionCore,
+  redactChatCore,
   redactWithPiiCore,
   type ContextualPiiOptions,
   type RedactOptions,
 } from "./redact-core.ts";
-import type { ParsedSession, Turn } from "./types.ts";
+import type { ParsedChat, Turn } from "./types.ts";
 
 export * from "./redact-core.ts";
 
-/** A relative repo folder as a full path, so the repo-path redaction rule can match it. Shared with trajectory.ts. */
+/** A relative repo folder as a full path, so the repo-path redaction rule can match it. Shared with chats.ts. */
 export function normalizeRepoRoot(repoRoot: string): string {
-  // Keep POSIX absolute roots intact on Windows; some imported transcripts record POSIX paths.
+  // Keep POSIX absolute roots intact on Windows; some imported chats record POSIX paths.
   return /^[A-Za-z]:[\\/]/.test(repoRoot) || repoRoot.startsWith("/") ? repoRoot : path.resolve(repoRoot);
 }
 
@@ -34,9 +34,9 @@ export function redactWithPii(turns: Turn[], options: RedactOptions & Contextual
   });
 }
 
-/** Node wrapper around the shared in-memory session redactor. */
-export function redactSession(session: ParsedSession, options: RedactOptions & ContextualPiiOptions = {}) {
-  return redactSessionCore(session, {
+/** Node wrapper around the shared in-memory chat redactor. */
+export function redactChat(chat: ParsedChat, options: RedactOptions & ContextualPiiOptions = {}) {
+  return redactChatCore(chat, {
     ...options,
     ...(options.repoRoot ? { repoRoot: normalizeRepoRoot(options.repoRoot) } : {}),
     modelCall: options.modelCall ?? callModel,

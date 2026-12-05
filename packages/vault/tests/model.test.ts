@@ -9,12 +9,12 @@ import type { Turn } from "../src/types.ts";
 import { withTestDevice } from "./device-env.ts";
 
 const KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"; // Hardhat account 0, test only
-const turn: Turn = { id: "t1", parentId: null, sessionHash: "h", role: "user", text: "Ask Priya about the deploy", timestamp: "" };
+const turn: Turn = { id: "t1", parentId: null, chatHash: "h", role: "user", text: "Ask Priya about the deploy", timestamp: "" };
 
-const withCreatorEnv = (t: test.TestContext) => withTestDevice(t, KEY, { BUYMYCHAT_API_URL: "https://api.test" });
+const withSellerEnv = (t: test.TestContext) => withTestDevice(t, KEY, { BUYMYCHAT_API_URL: "https://api.test" });
 
 test("with no local OpenAI key, the review goes to our API as signed data, without the prompt", async (t) => {
-  withCreatorEnv(t);
+  withSellerEnv(t);
   const sent: Array<{ url: string; body: SignedModelCall }> = [];
   const fetchFn = (async (url: string, init: RequestInit) => {
     sent.push({ url, body: JSON.parse(String(init.body)) });
@@ -33,7 +33,7 @@ test("with no local OpenAI key, the review goes to our API as signed data, witho
 });
 
 test("over the daily cap, the API's 429 is not retried and the turns stay unreviewed", async (t) => {
-  withCreatorEnv(t);
+  withSellerEnv(t);
   let calls = 0;
   const fetchFn = (async () => {
     calls++;

@@ -151,7 +151,7 @@ function parseNodeRow(row: Record<string, SQLOutputValue>): GraphNode {
 function parseProvenanceRow(row: Record<string, SQLOutputValue>): ProvenanceRow {
   return {
     nodeId: asString(row.node_id),
-    sessionHash: asString(row.session_hash),
+    chatHash: asString(row.session_hash),
     messageId: asString(row.message_id),
     quote: asNullableString(row.quote),
   };
@@ -308,8 +308,8 @@ export function upsertNode(db: DatabaseSync, input: UpsertNodeInput): GraphNode 
     };
   }
 
-  // Once the creator approves or rejects a node, ingest never changes it: the machine proposes, the
-  // creator decides. Status changes only through setNodeStatus().
+  // Once the seller approves or rejects a node, import never changes it: the machine proposes, the
+  // seller decides. Status changes only through setNodeStatus().
   if (existing.status !== "proposed") {
     return existing;
   }
@@ -382,7 +382,7 @@ export function upsertProvenance(db: DatabaseSync, row: ProvenanceRow): void {
      VALUES (?, ?, ?, ?)
      ON CONFLICT(node_id, message_id) DO UPDATE SET
        quote = COALESCE(NULLIF(excluded.quote, ''), provenance.quote)`,
-  ).run(row.nodeId, row.sessionHash, row.messageId, quote);
+  ).run(row.nodeId, row.chatHash, row.messageId, quote);
 }
 
 export function listNodes(db: DatabaseSync, filter: ListNodesFilter = {}): GraphNode[] {
@@ -495,27 +495,27 @@ export function rebuildFtsIndex(db: DatabaseSync): void {
 
 function getFeatureScopeNodeIds(db: DatabaseSync, featureId: string): Set<string> {
   const scoped = new Set<string>([featureId]);
-  const sessionIds = new Set<string>();
+  const chatNodeIds = new Set<string>();
 
-  const sessionEdges = db
+  const chatEdges = db
     .prepare(
       `SELECT src, dst, type FROM edges
        WHERE src = ? OR dst = ?`,
     )
     .all(featureId, featureId);
 
-  for (const edge of sessionEdges) {
+  for (const edge of chatEdges) {
     const src = asString(edge.src);
     const dst = asString(edge.dst);
     scoped.add(src);
     scoped.add(dst);
     if (asString(edge.type) === "BUILT_IN") {
-      sessionIds.add(src);
-      sessionIds.add(dst);
+      chatNodeIds.add(src);
+      chatNodeIds.add(dst);
     }
   }
 
-  for (const sessionId of sessionIds) {
+  for (const sessionId of chatNodeIds) {
     const connected = db
       .prepare("SELECT src, dst FROM edges WHERE src = ? OR dst = ?")
       .all(sessionId, sessionId);

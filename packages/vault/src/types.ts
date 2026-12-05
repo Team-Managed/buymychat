@@ -6,7 +6,7 @@ export type TurnUsage = {
 export type Turn = {
   id: string;
   parentId: string | null;
-  sessionHash: string;
+  chatHash: string;
   role: "user" | "assistant" | "tool_result";
   text: string;
   toolName?: string;
@@ -46,9 +46,9 @@ export type RedactionResult = {
   spans: RedactionSpan[];
 };
 
-export type SessionMetadata = {
+export type ChatMetadata = {
   sessionId: string;
-  sessionHash: string;
+  chatHash: string;
   projectId?: string;
   title?: string;
   summary?: string;
@@ -61,8 +61,8 @@ export type SessionMetadata = {
   synthetic: boolean;
 };
 
-export type ParsedSession = {
-  meta: SessionMetadata;
+export type ParsedChat = {
+  meta: ChatMetadata;
   turns: Turn[];
 };
 
@@ -110,7 +110,7 @@ export type GraphEdge = {
 
 export type ProvenanceRow = {
   nodeId: string;
-  sessionHash: string;
+  chatHash: string;
   messageId: string;
   quote: string | null;
 };

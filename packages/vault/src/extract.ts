@@ -1,12 +1,12 @@
 import { callModel } from "./openai.ts";
-import { extractSessionCore, type ExtractOptions, type RedactedSession, type SessionExtractionResult } from "./extract-core.ts";
+import { extractChatCore, type ExtractOptions, type RedactedChat, type ChatExtractionResult } from "./extract-core.ts";
 
 export * from "./extract-core.ts";
 
 /** Node wrapper injects the CLI model client into the shared object-producing extraction. */
-export function extractSession(
-  session: RedactedSession,
+export function extractChat(
+  chat: RedactedChat,
   options: ExtractOptions = {},
-): Promise<SessionExtractionResult> {
-  return extractSessionCore(session, { ...options, modelCall: options.modelCall ?? callModel });
+): Promise<ChatExtractionResult> {
+  return extractChatCore(chat, { ...options, modelCall: options.modelCall ?? callModel });
 }

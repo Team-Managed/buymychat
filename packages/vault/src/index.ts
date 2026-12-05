@@ -6,7 +6,7 @@ export * from "./redact.ts";
 export * from "./discover.ts";
 export * from "./db.ts";
 export * from "./extract.ts";
-export * from "./trajectory.ts";
+export * from "./chats.ts";
 export * from "./publish.ts";
 export * from "./sign.ts";
 export * from "./api.ts";

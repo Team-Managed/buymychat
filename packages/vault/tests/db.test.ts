@@ -90,7 +90,7 @@ test("upsertNode uses deterministic IDs, merges evidence while proposed, and nev
     assert.match(merged.body, /Why: ships zero extra native bindings/);
     assert.deepEqual(merged.data.messageIds, ["m1", "m2"]);
 
-    // Once approved, ingest can't change it: the creator approved exactly this text.
+    // Once approved, import can't change it: the seller approved exactly this text.
     assert.equal(setNodeStatus(db, id1, "approved"), true);
     const afterApproval = upsertNode(db, {
       id: id1,
@@ -147,7 +147,7 @@ test("FTS5 index stays synced across insert, update, delete, status filter, and 
     upsertEdge(db, { src: fixId, dst: sessId, type: "SOLVES" });
     upsertProvenance(db, {
       nodeId: fixId,
-      sessionHash: "sesshash00000001",
+      chatHash: "sesshash00000001",
       messageId: "msg-42",
       quote: "Windows JSON backslash normalization",
     });

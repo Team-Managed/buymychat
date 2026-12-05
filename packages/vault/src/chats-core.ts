@@ -1,6 +1,6 @@
 import { sha256, toBytes } from "viem";
-import { redactSessionCore, scanForLeaks, type ContextualPiiOptions, type RedactOptions } from "./redact-core.ts";
-import type { ParsedSession, RedactionSpan, Turn } from "./types.ts";
+import { redactChatCore, scanForLeaks, type ContextualPiiOptions, type RedactOptions } from "./redact-core.ts";
+import type { ParsedChat, RedactionSpan, Turn } from "./types.ts";
 
 export function sha256Bytes(bytes: Uint8Array): string {
   return sha256(bytes).slice(2);
@@ -10,13 +10,13 @@ export function sha256Text(text: string): string {
   return sha256Bytes(toBytes(text));
 }
 
-// Training-data ("trajectory") rules from BMC-50, applied on top of the normal redaction (Agent context 7.14).
+// Chats rules from BMC-50, applied on top of the normal redaction (Agent context 7.14).
 
-// Output from these tools comes from outside the session (web pages, connectors such as Linear, Gmail or
+// Output from these tools comes from outside the chat (web pages, connectors such as Linear, Gmail or
 // Slack, the browser), so it never goes into training data. The tool call itself stays.
-// Output is kept only from tools that work on the creator's own machine: terminal, files, todos, and the
+// Output is kept only from tools that work on the seller's own machine: terminal, files, todos, and the
 // user's own answers. Everything else is dropped: web, browser, connectors, subagent reports (they summarize
-// web pages), artifact reads, skills, session listings, and any tool we don't know.
+// web pages), artifact reads, skills, chat listings, and any tool we don't know.
 const LOCAL_TOOLS = new Set([
   // Claude Code
   "Bash", "BashOutput", "Read", "Edit", "MultiEdit", "Write", "NotebookEdit", "NotebookRead",
@@ -80,17 +80,17 @@ export function capToolOutput(turns: Turn[], cap: number = TOOL_OUTPUT_CAP): { t
   return { turns: out, truncated };
 }
 
-export const TRAJECTORY_FORMAT = "buymychat-trajectory-v1";
-export const DATASET_LICENCE = "buymychat-dataset-v1";
+export const CHATS_FORMAT = "buymychat-chats-v1";
+export const CHATS_LICENCE = "buymychat-chats-v1";
 
 type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 
-export type TrajectoryMessage =
+export type ChatsMessage =
   | { role: "user"; content: string }
   | { role: "assistant"; content: string; tool_calls?: ToolCall[] }
   | { role: "tool"; tool_call_id: string; content: string };
 
-export type TrajectoryStats = {
+export type ChatsStats = {
   turns: number;
   toolCalls: number;
   droppedThirdParty: number;
@@ -100,23 +100,23 @@ export type TrajectoryStats = {
   outputTokens: number;
 };
 
-/** One session (or one subagent chain of it) as training data. Agent context 7.14. */
-export type TrajectoryRecord = {
+/** One chat (or one subagent chain of it) as training data. Agent context 7.14. */
+export type ChatsRecord = {
   id: string;
-  format: typeof TRAJECTORY_FORMAT;
+  format: typeof CHATS_FORMAT;
   source: string;
   synthetic: boolean;
   sidechain: boolean;
-  licence: typeof DATASET_LICENCE;
+  licence: typeof CHATS_LICENCE;
   title?: string;
-  messages: TrajectoryMessage[];
-  stats: TrajectoryStats;
+  messages: ChatsMessage[];
+  stats: ChatsStats;
   redaction: { spans: number; unreviewedTurns: number };
 };
 
 /** Turns in OpenAI chat format: an assistant's tool calls are grouped in one message, followed by their results. */
-export function toMessages(turns: Turn[]): TrajectoryMessage[] {
-  const messages: TrajectoryMessage[] = [];
+export function toMessages(turns: Turn[]): ChatsMessage[] {
+  const messages: ChatsMessage[] = [];
   for (const turn of turns) {
     const last = messages.at(-1);
     if (turn.role === "user") {
@@ -166,22 +166,22 @@ function splitChains(turns: Turn[]): Array<{ sidechain: boolean; turns: Turn[] }
   ];
 }
 
-export function buildTrajectoryRecords(
+export function buildChatsRecords(
   turns: Turn[],
-  meta: { sessionHash: string; source: string; synthetic: boolean; title?: string },
+  meta: { chatHash: string; source: string; synthetic: boolean; title?: string },
   spans: RedactionSpan[],
-): TrajectoryRecord[] {
+): ChatsRecord[] {
   let sidechainCount = 0;
   return splitChains(turns).map(({ sidechain, turns: chain }) => {
     const messages = toMessages(chain);
     const ids = new Set(chain.map((turn) => turn.id));
     return {
-      id: sidechain ? `${meta.sessionHash}-sidechain-${++sidechainCount}` : meta.sessionHash,
-      format: TRAJECTORY_FORMAT,
+      id: sidechain ? `${meta.chatHash}-sidechain-${++sidechainCount}` : meta.chatHash,
+      format: CHATS_FORMAT,
       source: meta.source,
       synthetic: meta.synthetic,
       sidechain,
-      licence: DATASET_LICENCE,
+      licence: CHATS_LICENCE,
       ...(meta.title ? { title: meta.title } : {}),
       messages,
       stats: {
@@ -198,43 +198,43 @@ export function buildTrajectoryRecords(
   });
 }
 
-/** Raised when a session can't become training data; nothing is written. */
-export class TrajectoryRefused extends Error {}
+/** Raised when a chat can't become training data; nothing is written. */
+export class ChatsRefused extends Error {}
 
-export type TrajectoryExport = { records: TrajectoryRecord[]; jsonl: string };
+export type ChatsExport = { records: ChatsRecord[]; jsonl: string };
 
-export type TrajectoryApproval = {
-  sessionHash: string;
+export type ChatsApproval = {
+  chatHash: string;
   sha256: string;
   approvedAt: string;
   consent: string[];
 };
 
 /**
- * Builds the training-data export for one session (BMC-50 rules): drop third-party output, redact with the
+ * Builds the training-data export for one chat (BMC-50 rules): drop third-party output, redact with the
  * rules and a full model review, cap long output, then check for leaks. Any unreviewed turn (no key, a failed
  * request, or a 429 from the daily cap) or any leak refuses the export instead of falling back to rules only.
  */
-export async function exportTrajectoryCore(
-  session: ParsedSession,
+export async function exportChatsCore(
+  chat: ParsedChat,
   options: RedactOptions & ContextualPiiOptions = {},
-): Promise<TrajectoryExport> {
-  const stripped = dropThirdPartyOutput(session.turns);
-  const redacted = await redactSessionCore({ ...session, turns: stripped.turns }, options);
+): Promise<ChatsExport> {
+  const stripped = dropThirdPartyOutput(chat.turns);
+  const redacted = await redactChatCore({ ...chat, turns: stripped.turns }, options);
   if (redacted.unreviewedTurnIds.length > 0) {
-    throw new TrajectoryRefused(
+    throw new ChatsRefused(
       `${redacted.unreviewedTurnIds.length} turns were not reviewed by the model (${redacted.reviewError ?? "unknown error"}). Training data needs every turn reviewed, so nothing was written.`,
     );
   }
   const capped = capToolOutput(redacted.turns);
   const leaks = scanForLeaks([
     ...capped.turns,
-    { id: "title", parentId: null, sessionHash: redacted.meta.sessionHash, role: "assistant", text: redacted.meta.title ?? "", timestamp: "" },
+    { id: "title", parentId: null, chatHash: redacted.meta.chatHash, role: "assistant", text: redacted.meta.title ?? "", timestamp: "" },
   ]);
   if (leaks.length > 0) {
-    throw new TrajectoryRefused(`The leak scanner still finds ${leaks.length} item(s): ${leaks.slice(0, 3).join("; ")}. Nothing was written.`);
+    throw new ChatsRefused(`The leak scanner still finds ${leaks.length} item(s): ${leaks.slice(0, 3).join("; ")}. Nothing was written.`);
   }
-  const records = buildTrajectoryRecords(capped.turns, redacted.meta, [...stripped.spans, ...redacted.spans]);
+  const records = buildChatsRecords(capped.turns, redacted.meta, [...stripped.spans, ...redacted.spans]);
   return { records, jsonl: records.map((record) => JSON.stringify(record)).join("\n") + "\n" };
 }
 
@@ -244,17 +244,17 @@ function quoteBlock(text: string, lang = "text"): string {
   return `${FENCE}${lang}\n${text}\n${FENCE}`;
 }
 
-/** A readable copy for the creator to check before signing off. Redactions, drops and trims stay visible. */
-export function renderReviewMarkdown(records: TrajectoryRecord[]): string {
+/** A readable copy for the seller to check before signing off. Redactions, drops and trims stay visible. */
+export function renderReviewMarkdown(records: ChatsRecord[]): string {
   const main = records.find((record) => !record.sidechain) ?? records[0];
   const lines = [
     `# Training data review: ${main?.title ?? main?.id ?? "session"}`,
     "",
-    `Session \`${main?.id ?? ""}\` · ${TRAJECTORY_FORMAT} · licence \`${DATASET_LICENCE}\`${main?.synthetic ? " · SYNTHETIC" : ""}`,
+    `Chat \`${main?.id ?? ""}\` · ${CHATS_FORMAT} · licence \`${CHATS_LICENCE}\`${main?.synthetic ? " · SYNTHETIC" : ""}`,
     "",
     "Read every message below before you approve. Redactions show as `[REDACTED:*]`, dropped third-party output as `[DROPPED:third_party]`, and trimmed output as `[TRUNCATED n chars]`. Approve only when nothing private is left:",
     "",
-    `    vault trajectory approve ${main?.id ?? "<sessionHash>"} --consent "Name One,Name Two"`,
+    `    vault trajectory approve ${main?.id ?? "<chatHash>"} --consent "Name One,Name Two"`,
   ];
   for (const [index, record] of records.entries()) {
     const s = record.stats;

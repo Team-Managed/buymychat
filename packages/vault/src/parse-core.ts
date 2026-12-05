@@ -1,5 +1,5 @@
 import { sha256, toBytes } from "viem";
-import type { SessionMetadata, Turn, TurnUsage } from "./types.ts";
+import type { ChatMetadata, Turn, TurnUsage } from "./types.ts";
 
 export type ParseOptions = {
   /** Antigravity only: its conversation id from discovery. A Claude Code file carries its own. */
@@ -14,8 +14,8 @@ export type ParseOptions = {
   repoRoot?: string;
   gitBranch?: string;
   synthetic?: boolean;
-  /** Transcript format. Defaults to Claude Code. */
-  source?: SessionMetadata["source"];
+  /** The coding agent that wrote the chat. Defaults to Claude Code. */
+  source?: ChatMetadata["source"];
 };
 
 type RawToolCall = {
@@ -37,10 +37,10 @@ type RawRecord = {
 };
 
 // The source id each format hashes with. Antigravity's chats are `local-agent` today; BMC-78 adopts `antigravity`.
-const SOURCE_IDS: Record<SessionMetadata["source"], string> = { "claude-code": "claude-code", "local-agent": "antigravity" };
+const SOURCE_IDS: Record<ChatMetadata["source"], string> = { "claude-code": "claude-code", "local-agent": "antigravity" };
 
 /** A chat's id: a hash of the source agent plus that agent's own session id (Agent context §9). */
-export function chatHash(source: SessionMetadata["source"], sessionId: string): string {
+export function chatHash(source: ChatMetadata["source"], sessionId: string): string {
   return sha256(toBytes(`${SOURCE_IDS[source]}:${sessionId}`)).slice(2, 18);
 }
 
@@ -114,12 +114,12 @@ function extractUsage(record: RawRecord): TurnUsage | undefined {
 }
 
 function buildBaseTurnFields(
-  sessionHash: string,
+  chatHash: string,
   timestamp: string,
   options: ParseOptions,
-): Pick<Turn, "sessionHash" | "timestamp" | "gitBranch" | "cwdRel" | "isSidechain" | "synthetic"> {
+): Pick<Turn, "chatHash" | "timestamp" | "gitBranch" | "cwdRel" | "isSidechain" | "synthetic"> {
   return {
-    sessionHash,
+    chatHash,
     timestamp,
     ...(options.gitBranch ? { gitBranch: options.gitBranch } : {}),
     ...(options.repoRoot ? { cwdRel: "." } : {}),
@@ -129,9 +129,9 @@ function buildBaseTurnFields(
 }
 
 /** Antigravity's lines carry no session id, so it comes from discovery (its ConversationService id). */
-export function parseTranscriptLines(lines: string[], options: ParseOptions = {}): Turn[] {
+export function parseAntigravityLines(lines: string[], options: ParseOptions = {}): Turn[] {
   if (!options.sessionId) throw new Error("An Antigravity chat needs its conversation id from discovery.");
-  const sessionHash = chatHash("local-agent", options.sessionId);
+  const hash = chatHash("local-agent", options.sessionId);
   const turns: Turn[] = [];
   const pendingToolCallIds: string[] = [];
   let lastTurnId: string | null = null;
@@ -155,7 +155,7 @@ export function parseTranscriptLines(lines: string[], options: ParseOptions = {}
     const record = parsed as RawRecord;
     const step = typeof record.step_index === "number" ? record.step_index : lineIdx;
     const timestamp = typeof record.created_at === "string" ? record.created_at : "";
-    const base = buildBaseTurnFields(sessionHash, timestamp, options);
+    const base = buildBaseTurnFields(hash, timestamp, options);
 
     if (record.type === "USER_INPUT" && record.source === "USER_EXPLICIT") {
       if (typeof record.content !== "string") {
@@ -165,7 +165,7 @@ export function parseTranscriptLines(lines: string[], options: ParseOptions = {}
       if (!text) {
         continue;
       }
-      const id = `${sessionHash}:step-${step}`;
+      const id = `${hash}:step-${step}`;
       turns.push({
         id,
         parentId: lastTurnId,
@@ -182,7 +182,7 @@ export function parseTranscriptLines(lines: string[], options: ParseOptions = {}
       let usageAttached = false;
 
       if (typeof record.content === "string" && record.content.trim().length > 0) {
-        const id = `${sessionHash}:step-${step}`;
+        const id = `${hash}:step-${step}`;
         turns.push({
           id,
           parentId: lastTurnId,
@@ -201,7 +201,7 @@ export function parseTranscriptLines(lines: string[], options: ParseOptions = {}
           if (!isRecord(item) || typeof item.name !== "string" || item.name.length === 0) {
             continue;
           }
-          const id = `${sessionHash}:step-${step}:tool-${i}`;
+          const id = `${hash}:step-${step}:tool-${i}`;
           const attachUsage = usage && !usageAttached ? { usage } : {};
           usageAttached = true;
           turns.push({
@@ -234,7 +234,7 @@ export function parseTranscriptLines(lines: string[], options: ParseOptions = {}
       if (!text) {
         continue;
       }
-      const id = `${sessionHash}:step-${step}`;
+      const id = `${hash}:step-${step}`;
       const parentId = pendingToolCallIds.shift() ?? lastTurnId;
       turns.push({
         id,
@@ -309,7 +309,7 @@ function repoRelativeCwd(cwd: unknown, repoRoot: string | undefined): string | u
 }
 
 /**
- * Parses Claude Code session JSONL (~/.claude/projects/<repo>/<sessionId>.jsonl).
+ * Parses Claude Code chat JSONL (~/.claude/projects/<repo>/<sessionId>.jsonl).
  * Keeps user and assistant records (and the latest ai-title); every other record type, thinking blocks,
  * images, meta and compact-summary messages are dropped. Turn ids are the record uuids.
  */
@@ -318,7 +318,7 @@ export function parseClaudeCodeLines(
   options: ParseOptions = {},
 ): { turns: Turn[]; title?: string; sessionId: string } {
   const sessionId = claudeCodeSessionId(lines);
-  const sessionHash = chatHash("claude-code", sessionId);
+  const hash = chatHash("claude-code", sessionId);
   const turns: Turn[] = [];
   // Record uuid -> id of the closest kept turn at or above it, so dropped records don't break the chain.
   const turnIdByRecord = new Map<string, string | null>();
@@ -372,7 +372,7 @@ export function parseClaudeCodeLines(
     const messageId = typeof message.id === "string" ? message.id : uuid;
     const cwdRel = repoRelativeCwd(record.cwd, options.repoRoot);
     const base = {
-      sessionHash,
+      chatHash: hash,
       timestamp: typeof record.timestamp === "string" ? record.timestamp : "",
       ...(typeof record.gitBranch === "string" && record.gitBranch ? { gitBranch: record.gitBranch } : {}),
       ...(cwdRel ? { cwdRel } : {}),
@@ -424,7 +424,7 @@ export function parseClaudeCodeLines(
 }
 
 /** The turns, the title and the source agent's own session id (read inside a Claude Code file). */
-export function parseTranscriptWithMeta(
+export function parseChatTextWithMeta(
   text: string,
   options: ParseOptions = {},
 ): { turns: Turn[]; title?: string; sessionId: string } {
@@ -433,11 +433,11 @@ export function parseTranscriptWithMeta(
   if (source === "claude-code") {
     return parseClaudeCodeLines(lines, options);
   }
-  return { turns: parseTranscriptLines(lines, options), sessionId: options.sessionId! };
+  return { turns: parseAntigravityLines(lines, options), sessionId: options.sessionId! };
 }
 
-/** Parses JSONL transcript text without reading from or writing to the file system. */
-export function parseTranscript(text: string, options: ParseOptions = {}): Turn[] {
-  return parseTranscriptWithMeta(text, options).turns;
+/** Parses a chat's JSONL text without reading from or writing to the file system. */
+export function parseChatText(text: string, options: ParseOptions = {}): Turn[] {
+  return parseChatTextWithMeta(text, options).turns;
 }
 

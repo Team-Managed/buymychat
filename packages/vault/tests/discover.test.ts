@@ -6,8 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import {
   claudeCodeProjectDir,
-  discoverClaudeCodeSessions,
-  discoverProjectSessions,
+  discoverClaudeCodeChats,
+  discoverAntigravityChats,
   resolveTranscriptFile,
   writeAllowlist,
 } from "../src/discover.ts";
@@ -42,7 +42,7 @@ test("resolveTranscriptFile prefers transcript_full.jsonl over transcript.jsonl"
   assert.equal(resolveTranscriptFile(id, appDataDir), full);
 });
 
-test("discoverProjectSessions accepts explicit chats only when they are in the project allowlist", async (t) => {
+test("discoverAntigravityChats accepts explicit chats only when they are in the project allowlist", async (t) => {
   const tmp = makeTempDir(t);
   const appDataDir = path.join(tmp, "app");
   const repoRoot = path.join(tmp, "buymychat");
@@ -52,10 +52,10 @@ test("discoverProjectSessions accepts explicit chats only when they are in the p
   const ours = writeTranscript(appDataDir, "conv-ours", "transcript_full.jsonl", mentionsRepo);
   const other = writeTranscript(appDataDir, "conv-other-project", "transcript_full.jsonl", mentionsRepo);
   writeAllowlist(allowlistPath, "proj-bmc", [
-    { sessionId: "conv-ours", sessionHash: chatHash("local-agent", "conv-ours"), projectId: "proj-bmc", transcriptPath: ours },
+    { sessionId: "conv-ours", chatHash: chatHash("local-agent", "conv-ours"), projectId: "proj-bmc", transcriptPath: ours },
   ]);
 
-  const result = await discoverProjectSessions({
+  const result = await discoverAntigravityChats({
     repoRoot,
     appDataDir,
     allowlistPath,
@@ -64,16 +64,16 @@ test("discoverProjectSessions accepts explicit chats only when they are in the p
     files: [ours, other],
   });
 
-  assert.deepEqual(result.sessions.map((s) => s.sessionId), ["conv-ours"]);
+  assert.deepEqual(result.chats.map((s) => s.sessionId), ["conv-ours"]);
   assert.deepEqual(result.skipped.map((s) => s.id), ["conv-other-project", "conv-other-project"]);
   assert.match(result.skipped[0]!.reason, /allowlist/);
 });
 
-test("discoverProjectSessions refuses ConversationService query when projectId is missing", async (t) => {
+test("discoverAntigravityChats refuses ConversationService query when projectId is missing", async (t) => {
   const tmp = makeTempDir(t);
   await assert.rejects(
     () =>
-      discoverProjectSessions({
+      discoverAntigravityChats({
         repoRoot: tmp,
         appDataDir: tmp,
         allowlistPath: path.join(tmp, "data", "sessions.json"),
@@ -85,7 +85,7 @@ test("discoverProjectSessions refuses ConversationService query when projectId i
   );
 });
 
-test("discoverProjectSessions queries ConversationService filtered by projectId, persists allowlist, and falls back offline", async (t) => {
+test("discoverAntigravityChats queries ConversationService filtered by projectId, persists allowlist, and falls back offline", async (t) => {
   const tmp = makeTempDir(t);
   const appDataDir = path.join(tmp, "app");
   const repoRoot = path.join(tmp, "buymychat");
@@ -155,7 +155,7 @@ test("discoverProjectSessions queries ConversationService filtered by projectId,
   const addr = server.address();
   assert.ok(addr && typeof addr === "object");
 
-  const online = await discoverProjectSessions({
+  const online = await discoverAntigravityChats({
     repoRoot,
     appDataDir,
     allowlistPath,
@@ -165,16 +165,16 @@ test("discoverProjectSessions queries ConversationService filtered by projectId,
   });
 
   assert.equal(online.source, "conversation-service");
-  assert.equal(online.sessions.length, 2);
-  assert.equal(online.sessions[0]?.transcriptPath, path1);
-  assert.equal(online.sessions[0]?.title, "Session 1");
+  assert.equal(online.chats.length, 2);
+  assert.equal(online.chats[0]?.transcriptPath, path1);
+  assert.equal(online.chats[0]?.title, "Session 1");
   assert.equal(requests.length, 2);
   assert.equal(requests[0]?.url, "/product.v1.ConversationService/ListConversations");
   assert.equal((requests[0]?.body as { projectId?: string }).projectId, "proj-bmc");
   assert.equal(requests[0]?.csrf, "csrf-test");
   assert.equal(fs.existsSync(allowlistPath), true);
 
-  const offline = await discoverProjectSessions({
+  const offline = await discoverAntigravityChats({
     repoRoot,
     appDataDir,
     allowlistPath,
@@ -184,16 +184,16 @@ test("discoverProjectSessions queries ConversationService filtered by projectId,
   });
 
   assert.equal(offline.source, "allowlist");
-  assert.equal(offline.sessions.length, 2);
+  assert.equal(offline.chats.length, 2);
 });
 
-test("discoverProjectSessions skips explicit files outside the repository without leaking content", async (t) => {
+test("discoverAntigravityChats skips explicit files outside the repository without leaking content", async (t) => {
   const tmp = makeTempDir(t);
   const repoRoot = path.join(tmp, "buymychat");
   const unrelated = path.join(tmp, "other-secret.jsonl");
   fs.writeFileSync(unrelated, '{"content":"TOP_SECRET_OTHER_PROJECT"}\n', "utf8");
 
-  const result = await discoverProjectSessions({
+  const result = await discoverAntigravityChats({
     repoRoot,
     appDataDir: tmp,
     allowlistPath: path.join(repoRoot, "data", "sessions.json"),
@@ -201,7 +201,7 @@ test("discoverProjectSessions skips explicit files outside the repository withou
   });
 
   assert.equal(result.source, "explicit");
-  assert.equal(result.sessions.length, 0);
+  assert.equal(result.chats.length, 0);
   assert.equal(result.skipped.length, 1);
   assert.equal(JSON.stringify(result).includes("TOP_SECRET_OTHER_PROJECT"), false);
 });
@@ -219,7 +219,7 @@ test("claudeCodeProjectDir maps the repo path to Claude Code's per-repo folder",
   assert.match(path.basename(dir), /-Users-demo-Agentic-Markets$/);
 });
 
-test("discoverClaudeCodeSessions lists this repo's sessions and skips anything outside its folder", (t) => {
+test("discoverClaudeCodeChats lists this repo's chats and skips anything outside its folder", (t) => {
   const tmp = makeTempDir(t);
   const projectDir = path.join(tmp, "projects", "-Users-demo-buymychat");
   const otherProject = path.join(tmp, "projects", "-Users-demo-other-client");
@@ -233,24 +233,24 @@ test("discoverClaudeCodeSessions lists this repo's sessions and skips anything o
   const foreign = path.join(otherProject, "x.jsonl");
   fs.writeFileSync(foreign, "{}\n", "utf8");
 
-  const all = discoverClaudeCodeSessions({ projectDir });
+  const all = discoverClaudeCodeChats({ projectDir });
   assert.equal(all.source, "claude-code");
-  assert.deepEqual(all.sessions.map((s) => s.sessionId), ["inner-s1", "inner-s2"]);
-  assert.equal(all.sessions[0]?.sessionHash, chatHash("claude-code", "inner-s1"));
-  assert.equal(all.sessions[0]?.transcriptPath, path.join(projectDir, "s1.jsonl"));
+  assert.deepEqual(all.chats.map((s) => s.sessionId), ["inner-s1", "inner-s2"]);
+  assert.equal(all.chats[0]?.chatHash, chatHash("claude-code", "inner-s1"));
+  assert.equal(all.chats[0]?.transcriptPath, path.join(projectDir, "s1.jsonl"));
   assert.deepEqual(all.skipped.map((s) => [s.id, /no session id/.test(s.reason)]), [["s3", true]]);
 
-  const picked = discoverClaudeCodeSessions({
+  const picked = discoverClaudeCodeChats({
     projectDir,
     conversationIds: ["s1", "../-Users-demo-other-client/x", "missing"],
     files: [foreign],
   });
   assert.equal(picked.source, "explicit");
-  assert.deepEqual(picked.sessions.map((s) => s.sessionId), ["inner-s1"]);
+  assert.deepEqual(picked.chats.map((s) => s.sessionId), ["inner-s1"]);
   assert.deepEqual(
-    picked.skipped.map((s) => [s.id, s.reason.startsWith("Not a session file")]),
+    picked.skipped.map((s) => [s.id, s.reason.startsWith("Not a chat file")]),
     [["x", true], ["missing", false], ["x", true]],
   );
 
-  assert.throws(() => discoverClaudeCodeSessions({ projectDir: path.join(tmp, "nope") }), /Start Claude Code from the repo root/);
+  assert.throws(() => discoverClaudeCodeChats({ projectDir: path.join(tmp, "nope") }), /Start Claude Code from the repo root/);
 });

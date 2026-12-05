@@ -18,16 +18,16 @@ import {
 } from "../src/db.ts";
 import { EXTRACTION_MODEL } from "../src/constants.ts";
 import { createBrowserModelCaller } from "../src/model-browser.ts";
-import { extractSessionCore } from "../src/extract-core.ts";
+import { extractChatCore } from "../src/extract-core.ts";
 import { privateKeyToAccount } from "viem/accounts";
 import {
   EXTRACTION_SCHEMA_NAME,
-  extractSession,
+  extractChat,
   parseExtractionPayload,
   splitTurnsIntoChunks,
 } from "../src/extract.ts";
-import { ingestSessionToDb } from "../src/extract-node.ts";
-import type { ParsedSession, Turn } from "../src/types.ts";
+import { importChatToDb } from "../src/extract-node.ts";
+import type { ParsedChat, Turn } from "../src/types.ts";
 
 // An OpenAI Chat Completions reply carrying a JSON-schema answer.
 function chatReply(answer: unknown, usage = { prompt_tokens: 40, completion_tokens: 5 }): string {
@@ -37,13 +37,13 @@ function chatReply(answer: unknown, usage = { prompt_tokens: 40, completion_toke
   });
 }
 
-function makeSession(): ParsedSession {
-  const sessionHash = "sess1234abcd5678";
+function makeSession(): ParsedChat {
+  const chatHash = "sess1234abcd5678";
   const turns: Turn[] = [
     {
-      id: `${sessionHash}:step-0`,
+      id: `${chatHash}:step-0`,
       parentId: null,
-      sessionHash,
+      chatHash,
       role: "user",
       text: "Set up graph storage in SQLite with FTS5",
       timestamp: "2026-12-04T01:00:00Z",
@@ -52,9 +52,9 @@ function makeSession(): ParsedSession {
       synthetic: false,
     },
     {
-      id: `${sessionHash}:step-1`,
-      parentId: `${sessionHash}:step-0`,
-      sessionHash,
+      id: `${chatHash}:step-1`,
+      parentId: `${chatHash}:step-0`,
+      chatHash,
       role: "assistant",
       text: "Tried better-sqlite3 first but native compilation failed on Windows; switched to node:sqlite.",
       toolName: "write_file",
@@ -63,9 +63,9 @@ function makeSession(): ParsedSession {
       synthetic: false,
     },
     {
-      id: `${sessionHash}:step-2`,
-      parentId: `${sessionHash}:step-1`,
-      sessionHash,
+      id: `${chatHash}:step-2`,
+      parentId: `${chatHash}:step-1`,
+      chatHash,
       role: "tool_result",
       text: "FTS5 triggers compiled and tests passed",
       timestamp: "2026-12-04T01:02:00Z",
@@ -75,7 +75,7 @@ function makeSession(): ParsedSession {
   return {
     meta: {
       sessionId: "11111111-2222-4333-8444-555555555555",
-      sessionHash,
+      chatHash,
       title: "SQLite Graph Extraction",
       transcriptPath: "transcript_full.jsonl",
       source: "local-agent",
@@ -89,7 +89,7 @@ test("splitTurnsIntoChunks respects maxTurnsPerChunk and maxCharsPerChunk withou
   const turns: Turn[] = Array.from({ length: 5 }, (_, idx) => ({
     id: `t-${idx}`,
     parentId: idx === 0 ? null : `t-${idx - 1}`,
-    sessionHash: "abc123",
+    chatHash: "abc123",
     role: idx % 2 === 0 ? "user" : "tool_result",
     text: "x".repeat(3000),
     timestamp: "2026-12-04T01:00:00Z",
@@ -149,18 +149,18 @@ test("parseExtractionPayload keeps only items with a real source turn and quotes
   assert.equal(parsed.libraries.length, 1);
 });
 
-test("extractSession rejects unredacted turns before calling LLM", async () => {
-  const session = makeSession();
-  session.turns[0]!.text = "Contact me at leaked@example.com with sk-ant-secretkey1234";
+test("extractChat rejects unredacted turns before calling LLM", async () => {
+  const chat = makeSession();
+  chat.turns[0]!.text = "Contact me at leaked@example.com with sk-ant-secretkey1234";
 
   await assert.rejects(
-    () => extractSession(session, { apiKey: "test-key" }),
+    () => extractChat(chat, { apiKey: "test-key" }),
     /unredacted leak/i,
   );
 });
 
 test("browser extraction calls the signed model route and returns proposed graph objects without SQLite", async () => {
-  const session = makeSession();
+  const chat = makeSession();
   let route = "";
   const modelCall = createBrowserModelCaller({
     apiUrl: "https://api.test",
@@ -174,7 +174,7 @@ test("browser extraction calls the signed model route and returns proposed graph
           title: "Use SQLite FTS5",
           chosen: "node:sqlite FTS5",
           why: "Built into the runtime",
-          messageIds: [session.turns[1]!.id],
+          messageIds: [chat.turns[1]!.id],
           quote: "switched to node:sqlite",
         }], deadEnds: [], fixes: [], files: [], libraries: [] }),
         inputTokens: 40,
@@ -182,26 +182,26 @@ test("browser extraction calls the signed model route and returns proposed graph
       }));
     }) as typeof fetch,
   });
-  const extraction = await extractSessionCore({
+  const extraction = await extractChatCore({
     meta: {
-      sessionHash: session.meta.sessionHash,
-      source: session.meta.source,
-      synthetic: session.meta.synthetic,
-      title: session.meta.title,
+      chatHash: chat.meta.chatHash,
+      source: chat.meta.source,
+      synthetic: chat.meta.synthetic,
+      title: chat.meta.title,
     },
-    turns: session.turns,
+    turns: chat.turns,
   }, { modelCall });
 
   assert.equal(route, "https://api.test/api/model/extract");
-  assert.ok(extraction.sessionNode.id);
+  assert.ok(extraction.chatNode.id);
   assert.equal(extraction.nodes.length, 1);
   assert.equal(extraction.nodes[0]?.status, "proposed");
   assert.deepEqual(extraction.edges.map((edge) => edge.type), ["DECIDED_FOR"]);
   assert.ok(extraction.provenance.some((row) => row.quote === "switched to node:sqlite"));
 });
 
-test("ingestSessionToDb chunks, asks for the extraction schema, dedupes, persists provenance/FTS, and preserves approval on re-ingest", async (t) => {
-  const session = makeSession();
+test("importChatToDb chunks, asks for the extraction schema, dedupes, persists provenance/FTS, and preserves approval on re-ingest", async (t) => {
+  const chat = makeSession();
   const requests: Array<{ model?: string; schemaName?: string }> = [];
   let callIndex = 0;
   let round = 1; // the second ingest words the decision differently and cites another message
@@ -295,7 +295,7 @@ test("ingestSessionToDb chunks, asks for the extraction schema, dedupes, persist
   const db = openGraphDb(":memory:");
   t.after(() => db.close());
 
-  const first = await ingestSessionToDb(db, session, {
+  const first = await importChatToDb(db, chat, {
     apiKey: "test-openai-key",
     apiUrl: `http://127.0.0.1:${addr.port}/v1/chat/completions`,
     maxTurnsPerChunk: 2,
@@ -309,7 +309,7 @@ test("ingestSessionToDb chunks, asks for the extraction schema, dedupes, persist
   assert.equal(first.usage.inputTokens, 300);
   assert.equal(first.usage.outputTokens, 120);
 
-  // 1 session + 1 deduped decision + 1 dead_end + 1 fix + 1 file + 1 library = 6 nodes
+  // 1 chat + 1 deduped decision + 1 dead_end + 1 fix + 1 file + 1 library = 6 nodes
   const allNodes = listNodes(db);
   assert.equal(allNodes.length, 6);
   for (const node of allNodes) {
@@ -333,7 +333,7 @@ test("ingestSessionToDb chunks, asks for the extraction schema, dedupes, persist
   assert.equal(setNodeStatus(db, decision.id, "approved"), true);
   round = 2;
 
-  await ingestSessionToDb(db, session, {
+  await importChatToDb(db, chat, {
     apiKey: "test-openai-key",
     apiUrl: `http://127.0.0.1:${addr.port}/v1/chat/completions`,
     maxTurnsPerChunk: 2,
@@ -349,7 +349,7 @@ test("ingestSessionToDb chunks, asks for the extraction schema, dedupes, persist
   assert.equal(getProvenanceForNode(db, decision.id).length, 2);
 });
 
-test("ingest with a feature title creates the feature node and links the session; without one, a missing feature fails before any model call", async (t) => {
+test("ingest with a feature title creates the feature node and links the chat; without one, a missing feature fails before any model call", async (t) => {
   const db = openGraphDb(":memory:");
   t.after(() => db.close());
   let calls = 0;
@@ -359,16 +359,16 @@ test("ingest with a feature title creates the feature node and links the session
   }) as typeof fetch;
   const options = { apiKey: "test-openai-key", fetchFn, featureId: "x402" };
 
-  await assert.rejects(ingestSessionToDb(db, makeSession(), options), /Feature node not found: x402\. Add --feature-title/);
-  await assert.rejects(ingestSessionToDb(db, makeSession(), { ...options, featureTitle: "  " }), /Add --feature-title/);
+  await assert.rejects(importChatToDb(db, makeSession(), options), /Feature node not found: x402\. Add --feature-title/);
+  await assert.rejects(importChatToDb(db, makeSession(), { ...options, featureTitle: "  " }), /Add --feature-title/);
   assert.equal(calls, 0);
 
-  const ingested = await ingestSessionToDb(db, makeSession(), { ...options, featureTitle: "x402 on Hedera" });
+  const imported = await importChatToDb(db, makeSession(), { ...options, featureTitle: "x402 on Hedera" });
   const feature = getNodeById(db, "x402");
   assert.deepEqual([feature?.type, feature?.title, feature?.status, feature?.synthetic], ["feature", "x402 on Hedera", "proposed", false]);
-  assert.deepEqual(listEdges(db, { dst: "x402" }), [{ src: ingested.sessionNode.id, dst: "x402", type: "BUILT_IN" }]);
+  assert.deepEqual(listEdges(db, { dst: "x402" }), [{ src: imported.chatNode.id, dst: "x402", type: "BUILT_IN" }]);
 
-  await ingestSessionToDb(db, makeSession(), { ...options, featureTitle: "Renamed" });
+  await importChatToDb(db, makeSession(), { ...options, featureTitle: "Renamed" });
   assert.equal(getNodeById(db, "x402")?.title, "x402 on Hedera");
   await assert.rejects(runCli(["ingest", "--feature-title", "x402"]), /needs an ID too/);
 });
@@ -412,7 +412,7 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
   writeAllowlist(path.join(repoRoot, "data", "sessions.json"), "proj-test", [
     {
       sessionId: convId,
-      sessionHash: chatHash("local-agent", convId),
+      chatHash: chatHash("local-agent", convId),
       projectId: "proj-test",
       transcriptPath,
       // Agent-written metadata: must reach the graph redacted, with the parent ID hashed.
@@ -518,10 +518,10 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
     assert.equal(allHits[0]?.title, "Use SQLite FTS5");
     assert.equal(JSON.stringify(listNodes(db)).includes("HIDDEN CLI THINKING"), false);
 
-    const [sessionNode] = listNodes(db, { type: "session" });
-    assert.equal(sessionNode?.title, "Store graph for [REDACTED:path]");
-    assert.equal(sessionNode?.data.parentSessionHash, chatHash("local-agent", "raw-parent-conversation"));
-    assert.equal(JSON.stringify(sessionNode).includes("raw-parent-conversation"), false);
+    const [chatNode] = listNodes(db, { type: "session" });
+    assert.equal(chatNode?.title, "Store graph for [REDACTED:path]");
+    assert.equal(chatNode?.data.parentChatHash, chatHash("local-agent", "raw-parent-conversation"));
+    assert.equal(JSON.stringify(chatNode).includes("raw-parent-conversation"), false);
   } finally {
     db.close();
   }

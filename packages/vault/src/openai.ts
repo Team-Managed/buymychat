@@ -1,10 +1,10 @@
-import { creatorCredentials, type CreatorCredentials } from "./api.ts";
+import { sellerCredentials, type SellerCredentials } from "./api.ts";
 import { EXTRACTION_MODEL, OPENAI_CHAT_URL } from "./constants.ts";
 import { type ModelTask } from "./sign.ts";
 import { callModelRoute } from "./model-route.ts";
 
 // The one model client in the vault (Agent context 7.11): redaction review and extraction both use it.
-// On a creator's laptop, model calls go through our hosted API (callModel below), so no OpenAI key ships to users.
+// On a seller's laptop, model calls go through our hosted API (callModel below), so no OpenAI key ships to users.
 
 export type OpenAiClientOptions = {
   apiKey?: string;
@@ -139,16 +139,16 @@ export async function callModel<I>(
   if (apiKey) {
     return callOpenAiJson(build(input), { ...options, apiKey });
   }
-  let creator: CreatorCredentials;
+  let creds: SellerCredentials;
   try {
-    creator = creatorCredentials();
+    creds = sellerCredentials();
   } catch {
     throw new Error(NO_MODEL_ACCESS);
   }
   return callModelRoute(task, input, {
     ...options,
-    apiUrl: creator.apiUrl,
-    owner: creator.owner,
-    account: creator.account,
+    apiUrl: creds.apiUrl,
+    owner: creds.seller,
+    account: creds.account,
   });
 }

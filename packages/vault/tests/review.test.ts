@@ -29,8 +29,8 @@ function graph(t: TestContext) {
   upsertEdge(db, { src: "sess", dst: "feat", type: "BUILT_IN" });
   upsertEdge(db, { src: "dec", dst: "feat", type: "DECIDED_FOR" });
   upsertEdge(db, { src: "fix", dst: "sess", type: "SOLVES" });
-  upsertProvenance(db, { nodeId: "dec", sessionHash: "843d6add9a1164e1", messageId: "m1", quote: "set [REDACTED:secret] in [REDACTED:path]" });
-  upsertProvenance(db, { nodeId: "fix", sessionHash: "843d6add9a1164e1", messageId: "m2", quote: LEAKY_QUOTE });
+  upsertProvenance(db, { nodeId: "dec", chatHash: "843d6add9a1164e1", messageId: "m1", quote: "set [REDACTED:secret] in [REDACTED:path]" });
+  upsertProvenance(db, { nodeId: "fix", chatHash: "843d6add9a1164e1", messageId: "m2", quote: LEAKY_QUOTE });
   return { db, dir, dbPath, status: (id: string) => getNodeById(db, id)?.status };
 }
 

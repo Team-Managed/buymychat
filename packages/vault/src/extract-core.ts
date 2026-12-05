@@ -1,7 +1,7 @@
 import { deterministicNodeId, normalizeTitle } from "./graph.ts";
 import type { UpsertNodeInput } from "./db.ts";
 import type { callModel, JsonSchemaRequest, OpenAiClientOptions } from "./openai.ts";
-import { scanForLeaks, type RedactedSessionMeta } from "./redact-core.ts";
+import { scanForLeaks, type RedactedChatMeta } from "./redact-core.ts";
 import type {
   ExtractionUsage,
   GraphEdge,
@@ -80,18 +80,18 @@ export type ExtractOptions = OpenAiClientOptions & {
   modelCall?: typeof callModel;
 };
 
-/** A session after redactSession(): redacted turns, and metadata with a redacted title and hashed IDs. */
-export type RedactedSession = { meta: RedactedSessionMeta; turns: Turn[] };
+/** A chat after redactChat(): redacted turns, and metadata with a redacted title and hashed IDs. */
+export type RedactedChat = { meta: RedactedChatMeta; turns: Turn[] };
 
-export type SessionExtractionResult = {
-  sessionNode: UpsertNodeInput;
+export type ChatExtractionResult = {
+  chatNode: UpsertNodeInput;
   nodes: UpsertNodeInput[];
   edges: GraphEdge[];
   provenance: ProvenanceRow[];
   usage: ExtractionUsage;
 };
 
-export const EXTRACTION_SYSTEM_PROMPT = `You extract a clean engineering knowledge graph from redacted coding session turns.
+export const EXTRACTION_SYSTEM_PROMPT = `You extract a clean engineering knowledge graph from redacted coding chat turns.
 Return concrete technical facts only, as JSON in the given schema:
 1. decisions: architectural or implementation choices (what was chosen, rejected alternatives if stated, and why).
 2. deadEnds: approaches tried and abandoned/reverted/broken, with why they failed or were dropped.
@@ -554,56 +554,56 @@ function accumulateExtractedPayload(
 }
 
 /** What an extraction call sends: one chunk of redacted turns. */
-export type ExtractionInput = { sessionHash: string; chunk: string; turns: string };
+export type ExtractionInput = { chatHash: string; chunk: string; turns: string };
 
 /** Builds the extraction request. The hosted API runs this too, so the prompt stays on the server. */
 export function buildExtractionRequest(input: ExtractionInput): JsonSchemaRequest {
-  if (typeof input?.sessionHash !== "string" || typeof input.chunk !== "string" || typeof input.turns !== "string") {
+  if (typeof input?.chatHash !== "string" || typeof input.chunk !== "string" || typeof input.turns !== "string") {
     throw new TypeError("Invalid extraction input");
   }
   return {
     name: EXTRACTION_SCHEMA_NAME,
     schema: EXTRACTION_OUTPUT_SCHEMA,
     system: EXTRACTION_SYSTEM_PROMPT,
-    user: `Session hash: ${input.sessionHash}\nChunk ${input.chunk}\nRedacted turns:\n${input.turns}`,
+    user: `Chat hash: ${input.chatHash}\nChunk ${input.chunk}\nRedacted turns:\n${input.turns}`,
     maxTokens: EXTRACTION_MAX_TOKENS,
   };
 }
 
-export async function extractSessionCore(
-  session: RedactedSession,
+export async function extractChatCore(
+  chat: RedactedChat,
   options: ExtractOptions = {},
-): Promise<SessionExtractionResult> {
-  const leakFindings = scanForLeaks(session.turns);
+): Promise<ChatExtractionResult> {
+  const leakFindings = scanForLeaks(chat.turns);
   if (leakFindings.length > 0) {
     throw new Error(
-      `Refusing extraction: ${leakFindings.length} unredacted leak(s) detected in session ${session.meta.sessionHash}. Run redact() first.`,
+      `Refusing extraction: ${leakFindings.length} unredacted leak(s) detected in chat ${chat.meta.chatHash}. Run redact() first.`,
     );
   }
 
-  const { meta, turns } = session;
-  const scopeId = options.featureId ?? meta.sessionHash;
-  const sessionNodeId = deterministicNodeId("session", meta.sessionHash, meta.sessionHash);
+  const { meta, turns } = chat;
+  const scopeId = options.featureId ?? meta.chatHash;
+  const chatNodeId = deterministicNodeId("session", meta.chatHash, meta.chatHash);
   const firstTimestamp = turns[0]?.timestamp ?? meta.createTime ?? new Date().toISOString();
   const gitBranch = turns.find((t) => Boolean(t.gitBranch))?.gitBranch;
 
-  const sessionNode: UpsertNodeInput = {
-    id: sessionNodeId,
+  const chatNode: UpsertNodeInput = {
+    id: chatNodeId,
     type: "session",
-    title: meta.title?.trim() || meta.summary?.trim() || `Session ${meta.sessionHash}`,
+    title: meta.title?.trim() || meta.summary?.trim() || `Chat ${meta.chatHash}`,
     body: meta.summary?.trim() ?? "",
     status: "proposed",
     synthetic: meta.synthetic,
     createdAt: firstTimestamp,
     data: {
-      sessionHash: meta.sessionHash,
+      chatHash: meta.chatHash,
       source: meta.source,
       turnCount: turns.length,
       ...(gitBranch ? { gitBranch } : {}),
       ...(meta.createTime ? { createTime: meta.createTime } : {}),
       ...(meta.updateTime ? { updateTime: meta.updateTime } : {}),
-      ...(meta.parentSessionHash ? { parentSessionHash: meta.parentSessionHash } : {}),
-      ...(meta.rootSessionHash ? { rootSessionHash: meta.rootSessionHash } : {}),
+      ...(meta.parentChatHash ? { parentChatHash: meta.parentChatHash } : {}),
+      ...(meta.rootChatHash ? { rootChatHash: meta.rootChatHash } : {}),
     },
   };
 
@@ -629,7 +629,7 @@ export async function extractSessionCore(
     if (!options.modelCall) throw new Error("A model caller is required for extraction");
     const reply = await options.modelCall(
       "extract",
-      { sessionHash: meta.sessionHash, chunk: `${chunk.index + 1}/${chunks.length}`, turns: chunk.serializedPrompt },
+      { chatHash: meta.chatHash, chunk: `${chunk.index + 1}/${chunks.length}`, turns: chunk.serializedPrompt },
       buildExtractionRequest,
       options,
     );
@@ -660,14 +660,14 @@ export async function extractSessionCore(
 
   if (turns[0]) {
     provenance.push({
-      nodeId: sessionNodeId,
-      sessionHash: meta.sessionHash,
+      nodeId: chatNodeId,
+      chatHash: meta.chatHash,
       messageId: turns[0].id,
-      quote: sessionNode.title.slice(0, 200),
+      quote: chatNode.title.slice(0, 200),
     });
   }
 
-  const decisionTarget = options.featureId ?? sessionNodeId;
+  const decisionTarget = options.featureId ?? chatNodeId;
   for (const acc of accMap.values()) {
     nodes.push({
       id: acc.id,
@@ -683,19 +683,19 @@ export async function extractSessionCore(
     if (acc.type === "decision") {
       edges.push({ src: acc.id, dst: decisionTarget, type: "DECIDED_FOR" });
     } else if (acc.type === "dead_end") {
-      edges.push({ src: acc.id, dst: sessionNodeId, type: "FAILED_IN" });
+      edges.push({ src: acc.id, dst: chatNodeId, type: "FAILED_IN" });
     } else if (acc.type === "fix") {
-      edges.push({ src: acc.id, dst: sessionNodeId, type: "SOLVES" });
+      edges.push({ src: acc.id, dst: chatNodeId, type: "SOLVES" });
     } else if (acc.type === "file") {
-      edges.push({ src: sessionNodeId, dst: acc.id, type: "TOUCHES" });
+      edges.push({ src: chatNodeId, dst: acc.id, type: "TOUCHES" });
     } else if (acc.type === "library") {
-      edges.push({ src: sessionNodeId, dst: acc.id, type: "DEPENDS_ON" });
+      edges.push({ src: chatNodeId, dst: acc.id, type: "DEPENDS_ON" });
     }
 
     for (const [messageId, quote] of acc.provenance.entries()) {
       provenance.push({
         nodeId: acc.id,
-        sessionHash: meta.sessionHash,
+        chatHash: meta.chatHash,
         messageId,
         quote: quote || null,
       });
@@ -703,7 +703,7 @@ export async function extractSessionCore(
   }
 
   return {
-    sessionNode,
+    chatNode,
     nodes,
     edges,
     provenance,

@@ -15,9 +15,9 @@ export type ReviewItem = { node: GraphNode; quotes: Array<ProvenanceRow & { mark
 /** Raised when a node can't be approved because something published with it still trips the leak scanner. */
 export class ReviewRefused extends Error {}
 
-/** The same scanner ingest and training data use (redact.ts), run on every field published with the node. */
+/** The same scanner import and Chats use (redact.ts), run on every field published with the node. */
 export function leakFindings(node: GraphNode, quotes: ProvenanceRow[]): string[] {
-  const field = (id: string, text: string): Turn => ({ id, parentId: null, sessionHash: "", role: "assistant", text, timestamp: "" });
+  const field = (id: string, text: string): Turn => ({ id, parentId: null, chatHash: "", role: "assistant", text, timestamp: "" });
   return scanForLeaks([
     field("title", node.title),
     field("body", node.body),
