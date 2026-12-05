@@ -57,8 +57,8 @@ export type Link = { label: string; url: string };
 export type Extras = { github?: string; links?: Link[] };
 
 /** The prices that are set, checked. A missing price means that product isn't for sale. */
-export function checkPrices(prices: Prices): Prices {
-  const set = Object.entries(prices).filter(([, usd]) => usd !== undefined && usd !== "");
+export function checkPrices({ askPrice, packPrice, chatsPrice }: Prices): Prices {
+  const set = Object.entries({ askPrice, packPrice, chatsPrice }).filter(([, usd]) => usd !== undefined && usd !== "");
   for (const [key, usd] of set) {
     if (!USD_PRICE.test(usd!) || Number(usd) <= 0) throw new Error(`${key} must be a USD amount above 0 with at most 4 decimals, like 0.05, not "${usd}".`);
   }

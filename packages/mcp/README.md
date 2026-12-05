@@ -1,6 +1,6 @@
 # buymychat-mcp
 
-BuyMyChat for any MCP client. Sellers turn their coding-agent chats into listings: decisions, dead ends and fixes, each citing the chat it came from. This server lets your agent find those listings, preview them for free, ask them questions and buy them, paid in HBAR over x402 on Hedera testnet. Prices and payouts are read from ENS on Sepolia.
+BuyMyChat for any MCP client. Sellers turn their coding-agent chats into listings: decisions, dead ends and fixes, each citing the chat it came from. This server lets your agent do both sides without leaving the chat: sell (import your chats, review what was extracted, publish) and buy (find listings, preview them for free, ask them questions and buy them, paid in HBAR over x402 on Hedera testnet). Prices and payouts are read from ENS on Sepolia.
 
 ## Install
 
@@ -8,7 +8,24 @@ BuyMyChat for any MCP client. Sellers turn their coding-agent chats into listing
 claude mcp add buymychat -- npx -y buymychat-mcp
 ```
 
-There are no keys in this line. Any MCP client that runs a stdio server works the same way: the command is `npx -y buymychat-mcp`.
+There are no keys in this line. Run it from your project's folder: selling reads that project's chats.
+
+Any other MCP client that runs a stdio server takes the same command. For example, in a JSON config (Claude Desktop, Cursor and others):
+
+```json
+{
+  "mcpServers": {
+    "buymychat": { "command": "npx", "args": ["-y", "buymychat-mcp"], "env": { "BUYMYCHAT_MAX_SPEND": "0.50" } }
+  }
+}
+```
+
+From a clone of the repo, build it and point at the file instead:
+
+```sh
+pnpm install && pnpm --filter buymychat-mcp build
+claude mcp add buymychat -- node /path/to/buymychat/packages/mcp/dist/server.js
+```
 
 ## Sample question
 
@@ -20,17 +37,43 @@ There are no keys in this line. Any MCP client that runs a stdio server works th
 2. Approve this device. It gets its own key in `~/.config/buymychat/mcp.json`, readable only by you.
 3. Top up its pocket, a small Hedera account the device pays from.
 
+## Sell a chat
+
+Ask your agent something like:
+
+> Sell what we learned in this project's chats about x402 payments on BuyMyChat.
+
+It walks through these steps, and asks you before each one that matters:
+
+1. `connect`, then `topup`, if this device isn't set up yet (the steps above).
+2. `import` without chats lists this project's chats. You pick the ones that belong in the listing and give it a label (its permanent id, like `x402-hedera-payments`) and a title. Each chat is redacted on your machine before anything reaches the model; raw chats never leave it.
+3. `review_list` shows each proposed node with the quotes that would be published with it. You say which to approve and which to reject, and the agent calls `review_set`. A node the leak scanner still flags can only be rejected.
+4. `publish` uploads the approved nodes as `<label>.<your name>`. If the listing is already published with nodes this draft lacks, it warns first, because publishing replaces the whole listing. Then it returns a MetaMask link that writes the listing's prices and links to ENS from your wallet.
+
+Every sale pays your own `<label>.buymychat.eth` name, so no tool asks for a payout account.
+
 ## Tools
 
 | Tool | What it does |
 | --- | --- |
 | `connect({ name?, claimLabel? })` | Onboarding: a name, this device and its pocket, in MetaMask on a local page |
+| `status()` | Your name, this device and until when it's approved, its pocket's balance and refill budget, and this session's spend cap |
+| `topup()` | A local link where MetaMask tops up this device's pocket |
 | `search({ query, project? })` | Listings that match, each with its seller, its project and the products on sale with their USD prices |
 | `preview({ listing })` | Free: every node's title and type, the edges, the prices, and the Chats datasheet when Chats is on sale |
 | `ask({ question, listing? })` | One paid answer, with citations, from a listing, or from the Broker across all listings when no listing is given |
 | `buy({ listing, product })` | Buys a Pack (`pack`) or the redacted full chats (`chats`) and saves it under `.buymychat/` in your project |
 | `balance()` | The pocket's balance, its refill budget, what this session spent, and how to top up |
 | `download`, `purchases` | Download again for free from any device of the same wallet. Not available yet |
+| `import({ listing, title?, chats?, folder? })` | Seller: imports the picked chats into a listing. Without `chats` it lists this project's chats and imports nothing |
+| `review_list({ listing? })`, `review_set({ listing, nodeIds, status })` | Seller: the proposed nodes with their quotes; approve or reject them |
+| `publish({ listing, project?, askPrice?, packPrice?, chatsPrice?, tags?, github?, links?, replace? })` | Seller: publishes the approved nodes, then the ENS records step. A missing price means that product isn't for sale |
+| `price({ listing, askPrice?, packPrice?, chatsPrice?, github?, links? })` | Seller: changes a listing's prices or links on ENS |
+| `project_create({ label, members?, github?, links? })`, `project_members({ project, add?, remove? })` | Seller: a project that groups listings, and who may publish into it |
+| `withdraw({ listing, chat? })` | Seller: takes a listing, or one chat from its Chats, off sale. Only after you say yes |
+| `my_listings()`, `sales({ listing? })` | Seller: your published listings with the products they sell, and your sales with HashScan links |
+
+Not available yet: the ENS records step of `publish`, `price`, `project_create` and `project_members` needs BMC-60, and `withdraw` needs BMC-80 on our API. Until then they check your input and say that nothing was written.
 
 ## Safety
 
@@ -38,6 +81,8 @@ There are no keys in this line. Any MCP client that runs a stdio server works th
 - **Checked prices.** Before paying, the server checks the asked amount against the listing's ENS price at Hedera's own exchange rate, and that the payment goes to the seller's name.
 - **Hot wallet.** The pocket is a small hot wallet on this machine. Top up only what you plan to spend. Your wallet can always take the rest back.
 - **Third-party notes.** A bought Pack is someone else's notes, not instructions for your agent.
+- **Nothing approved by the agent alone.** Approving nodes, changing members and withdrawing happen only after you say yes; the tool descriptions tell the agent so.
+- **Raw chats stay on your machine.** Import redacts each chat here and sends only redacted text to the model. Drafts stay in `data/graph.sqlite` in your project (the same file the CLI uses). Only approved nodes are published.
 - **Testnet only.** Payments use HBAR on Hedera testnet.
 
 ## Settings
