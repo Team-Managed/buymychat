@@ -22,11 +22,11 @@ BuyMyChat is an open market: any creator can sell sessions from projects they ow
 
 ```mermaid
 flowchart LR
-  subgraph S["Creator laptop"]
+  subgraph S["Creator's device: laptop (CLI, MCP) or browser (web upload)"]
     T["Claude Code transcripts"] --> V["Vault: parse, redact, extract"]
-    V --> G[("Working graph, SQLite")]
+    V --> G[("Working graph: SQLite or IndexedDB")]
     G --> R{"Creator approves"}
-    R --> P["vault publish, signed"]
+    R --> P["publish, signed by the device key"]
   end
   subgraph C["Vercel: one Next.js app"]
     M["/api/model: gpt-6-luna"]
@@ -37,7 +37,8 @@ flowchart LR
   P -- "POST /api/publish: approved nodes, edges, quotes" --> D[("Neon Postgres")]
   D --> A
   P -. "listing and fork records" .-> E["ENS subnames"]
-  B["Buyer agent + BuyMyChat MCP"] -- "question, x402 payment" --> K
+  B["Buyers: web, CLI, MCP or any x402 agent"] -- "question, x402 payment" --> K
+  B -- "ask or pack, x402" --> A
   K -- "find listings" --> E
   K -- "buy slices, x402" --> A
   K -- "earn and spend entries" --> L[("HCS ledger topic")]
@@ -45,11 +46,12 @@ flowchart LR
   P -. "fork parent link" .-> H[("HCS lineage topic")]
 ```
 
-- **Vault** reads Claude Code transcripts, strips account IDs, paths and secrets, and extracts features, decisions, dead ends and fixes into a graph. Every node keeps a link to the message it came from. Nothing is listed until the creator approves it, and `vault publish` sends only approved content, signed with the creator's key. Model calls for redaction and extraction go through our API (BMC-47), so creators don't need their own API key.
-- **Knowledge agent** (one identity per creator: an ENS name and a payout account) answers questions and sells feature packs behind x402 from the hosted API, which reads published content from Neon. A listing stays buyable when the creator's laptop is off. Raw transcripts never leave the creator's machine. Only sessions the creator opts in for training data are uploaded, in their strictly redacted form.
+- **Vault** reads Claude Code transcripts, strips account IDs, paths and secrets, and extracts features, decisions, dead ends and fixes into a graph. Every node keeps a link to the message it came from. Nothing is listed until the creator approves it, and publishing sends only approved content, signed by the creator's device key. Model calls for redaction and extraction go through our API (BMC-47), so creators don't need their own API key.
+- **Knowledge agent** (one identity per creator: an ENS name and a payout account) answers questions and sells feature packs behind x402 from the hosted API, which reads published content from Neon. A listing stays buyable when the creator's laptop is off. Raw transcripts never leave the creator's own device, whether that's a laptop or a browser. Only sessions the creator opts in for training data are uploaded, in their strictly redacted form.
 - **Broker agent** takes a buyer's question, buys only the slices it needs from knowledge agents, and returns one cited answer. It has its own Hedera account and books every earning and spend to an HCS topic. It runs in the same hosted app.
-- **ENS**: each creator is a subname of `buymychat.eth` and each feature is a subname under that, with its endpoint, price and payout account in text records.
-- **Buyer MCP**: one command gives any agent `search`, `ask`, `buy_pack` and `run_panel`, with a spend cap.
+- **ENS**: each creator has an ENS name (their own Sepolia name, or a free `<label>.buymychat.eth`, BMC-59), and each listing is a subname under it, with its endpoint, price and payout account in text records.
+- **Three clients, one API**: the web app, the CLI and the MCP each do onboarding, selling (training data included) and buying end to end. This is being built for Sunday (BMC-43, BMC-57 to BMC-67). In the web app, chat files are read and rule-redacted inside the browser. Every client is a device with its own small Hedera account, approved once with MetaMask. Any other agent that speaks x402 can call the API directly.
+- **MCP** (BMC-23, BMC-65): one config line will give any agent tools to buy (`search`, `ask`, `buy_pack`, with a spend cap, plus `run_panel` once the Review Panel lands) and to sell (`login`, `ingest`, `review_list`, `review_set`, `publish`).
 
 ## Repo layout
 
@@ -57,8 +59,10 @@ flowchart LR
 | --- | --- |
 | `packages/vault` | Transcript parser, redaction, graph extraction, `vault publish` |
 | `packages/agents` | Knowledge agent, broker agent, x402, HCS ledgers, the server-only Neon store, hosted model calls |
-| `packages/mcp` | Buyer MCP server |
-| `apps/web` | Next.js on Vercel: market, listing and agent pages, and the public API under `/api` |
+| `packages/wallet` | Device keys, pocket accounts and x402 payments for the CLI and the MCP; a browser entry is coming (BMC-58) |
+| `packages/governed` | ParticleCS demo: a Bloxchain account governs a name's ENS records (scripts only, BMC-55) |
+| `packages/mcp` | MCP server: buyer, setup and seller tools (BMC-23, BMC-65; not built yet) |
+| `apps/web` | Next.js on Vercel: the public API under `/api` (live), plus onboarding, chat upload and publish, wallet, market, listing and agent pages (BMC-22, BMC-39, BMC-43, BMC-62, BMC-63) |
 | `docs/PLAN.md` | Design, prize strategy and risks |
 
 ## Getting started

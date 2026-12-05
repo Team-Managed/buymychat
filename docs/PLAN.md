@@ -57,21 +57,23 @@ Selling is hosted, so each listing's payout account comes from its ENS records. 
 
 Storage is SQLite with `nodes`, `edges` and `provenance` tables, plus FTS5 for search. Every node points back to its session and message. Nodes start as proposed, and only the creator can approve them.
 
-That SQLite graph is the creator's working copy. `vault publish <featureId>` sends one feature's approved nodes, the edges between them and their short quotes to the cloud store, signed with the creator's EVM key. The cloud store is Neon Postgres behind our API on Vercel, with Postgres full-text search. Buyers are served from there, so a listing stays buyable when its creator's laptop is off (BMC-47, BMC-48).
+That SQLite graph is the creator's working copy. `vault publish <featureId>` sends one feature's approved nodes, the edges between them and their short quotes to the cloud store, signed by the creator's device key. The cloud store is Neon Postgres behind our API on Vercel, with Postgres full-text search. Buyers are served from there, so a listing stays buyable when its creator's laptop is off (BMC-47, BMC-48).
 
 ### Where data lives
 
 | Place | What it holds | Who writes it |
 | --- | --- | --- |
-| Creator laptop | Transcripts, the working graph (`data/graph.sqlite`), redaction rules and keep list, the creator's keys | The vault, locally |
-| Cloud store (Neon) | Published features: approved nodes, edges between approved nodes, their redacted quotes | Only `POST /api/publish`, with a signature from a key that holds the creator's ENS subtree rights |
+| Creator's device | Transcripts, the working graph (`data/graph.sqlite` on a laptop, IndexedDB in a browser), redaction rules and keep list, the device key | The vault on the laptop (CLI, MCP), or the web app inside the creator's browser |
+| Cloud store (Neon) | Published features: approved nodes, edges between approved nodes, their redacted quotes | Only `POST /api/publish`, signed by the owner's key or a device it approved. The owner is the name's ETH address record |
 | Our API (Vercel) | No request text is stored from model calls, only token counts per creator. Redaction and extraction pass rule-redacted text to the model and return the result | Server only. The OpenAI key and the database URL live in Vercel env |
 | ENS (Sepolia) | Listings, prices, payout account, API URL | The creator |
 | HCS | Earn and spend ledger, fork lineage | The broker (ledger) and the forking creator (lineage) |
 
 ### How it runs
 
-One Next.js app on Vercel serves the pages and the public API under `/api`: publish, model calls, knowledge routes and the broker. The CLI, the buyer MCP, other teams' agents and the browser all call that API. Only our server touches the database and holds the keys (OpenAI, broker). The product makes no Anthropic API calls.
+One Next.js app on Vercel serves the pages and the public API under `/api`: publish, model calls, knowledge routes and the broker. The CLI, the MCP, other teams' agents and the browser all call that API. Only our server touches the database and holds the keys (OpenAI, broker). The product makes no Anthropic API calls.
+
+A user can onboard, sell (training data included) and buy end to end from any one client: the web app, the CLI or the MCP (decided Dec 5, being built for Sunday in BMC-43 and BMC-57 to BMC-67). Every client is a device with its own key and pocket, approved once with MetaMask, and a browser is a device too. MetaMask is needed only to approve a device, fund it or set its budget, sweep it, claim a name and write ENS records. The step-by-step table per client is in the Agent context doc, section 7.16.
 
 ### Redaction
 
@@ -116,7 +118,7 @@ Outside revenue is the hard part. Our first listing is "x402 on Hedera with Bloc
 
 ## Web app
 
-What judges see: a landing page (`/`), the market (`/market`), a page for every listing and agent name (`/l/<name>`, `/a/<name>`), a fork tree (`/l/<name>/lineage`), and buying from the browser. A local-only creator studio (`/studio`) covers picking sessions, reviewing redactions, approving and publishing. Everything is built from one shared UI kit. One Next.js app on Vercel serves these pages and the public API under `/api`, which the CLI, the buyer MCP, the broker and other teams' agents all call. Deployed pages read titles through the shared free functions, never node bodies. The route map and data sources are in the Linear Agent context doc, sections 7.4 and 7.12.
+What judges see: a landing page (`/`), the market (`/market`), a page for every listing and agent name (`/l/<name>`, `/a/<name>`), a fork tree (`/l/<name>/lineage`), and buying from the browser. Creators get set up at `/start`, upload chats and publish at `/sell/new`, and manage listings and earnings at `/sell`. `/wallet` manages devices and pockets. These pages are being built (BMC-43, BMC-62, BMC-63). Upload runs in the creator's browser: files are read and rule-redacted there, and only redacted text reaches our model routes. Everything is built from one shared UI kit. One Next.js app on Vercel serves these pages and the public API under `/api`, which the CLI, the MCP, the broker and other teams' agents all call. Deployed pages read titles through the shared free functions, never node bodies. The route map and data sources are in the Linear Agent context doc, sections 7.4, 7.12 and 7.16.
 
 ## ETHGlobal rules we build around
 
@@ -137,8 +139,10 @@ What judges see: a landing page (`/`), the market (`/market`), a page for every 
 
 | Risk | Mitigation |
 | --- | --- |
-| Creators publish sessions they don't own (employer or client code) | Publishing is opt-in per feature, needs approval and redaction, and is signed with the creator's ENS key, which is their statement that they have the right to sell. This week we list only our own chats. Later: per-repo opt-in, deny by default, ownership checks |
+| Creators publish sessions they don't own (employer or client code) | Publishing is opt-in per feature, needs approval and redaction, and is signed by the creator's key or a device they approved, which is their statement that they have the right to sell. This week we list only our own chats. Later: per-repo opt-in, deny by default, ownership checks |
 | Transcripts contain secrets | Scanner plus human review. Nothing is published automatically |
+| Web upload sends raw chats to our server | It doesn't. The browser reads the files and applies the redaction rules, and only rule-redacted text goes to `/api/model/*`. Drafts stay in the browser until the creator approves them, and a test will keep Node-only code out of the browser bundle (BMC-58) |
+| A browser's device key is stolen through the page | The key never leaves the browser, pockets stay small, and the owner can revoke the device and sweep its pocket from `/wallet` (BMC-43) |
 | Node bodies leak from the cloud copy | Bodies come only from paid handlers after x402 verification. The store module is server-only, the database URL lives only in Vercel env, and a test checks every free route |
 | Our hosted model calls get abused | Only signed requests from creators with ENS rights, a daily token cap per creator, and the server holds the prompts, so the routes can't be used as a general OpenAI proxy |
 | Selling sessions for training may conflict with model providers' terms, because they contain model outputs | Accepted on Dec 5 (BMC-50). The datasheet names the agent that produced each session, and the licence makes the buyer responsible for those terms |
