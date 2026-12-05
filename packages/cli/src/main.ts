@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { runCli } from "@buymychat/vault/cli";
 import { BROKER, sepoliaEns } from "buymychat-mcp/buyer";
+import { cliWords, createSession, defaultContext } from "./commands.ts";
 import { helpText } from "./help.ts";
 
 /**
@@ -26,6 +27,8 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
   await apiFromEns();
+  const ours = await createSession(defaultContext()).run(argv);
+  if (ours !== null) return ours;
   // The import, review, publish and device commands always print JSON, so --json changes nothing for them.
   return runCli(argv.filter((arg) => arg !== "--json"));
 }
@@ -33,7 +36,7 @@ async function main(argv: string[]): Promise<number> {
 main(process.argv.slice(2)).then(
   (code) => (process.exitCode = code),
   (error: unknown) => {
-    console.error(`buymychat: ${error instanceof Error ? error.message : "Unknown error"}`);
+    console.error(`buymychat: ${cliWords(error instanceof Error ? error.message : String(error))}`);
     process.exitCode = 1;
   },
 );
