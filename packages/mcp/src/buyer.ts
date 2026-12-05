@@ -1,4 +1,7 @@
-import { createPublicClient, http, type Address } from "viem";
+import { accountOf, createPayment, HASHSCAN_URL, HBAR_ASSET, login, MIRROR_URL, readDevice, X402_NETWORK, type DeviceFile } from "@buymychat/wallet";
+import { decodePaymentRequiredHeader, decodePaymentResponseHeader, encodePaymentSignatureHeader } from "@x402/core/http";
+import type { PaymentRequirements } from "@x402/core/types";
+import { createPublicClient, http, isAddress, isAddressEqual, type Address } from "viem";
 import { sepolia } from "viem/chains";
 import { normalize } from "viem/ens";
 
@@ -7,6 +10,11 @@ import { normalize } from "viem/ens";
 // own url record, so no host is hard-coded. Prices come from each name's ENS records, never from our server alone.
 
 export const BROKER = "broker.buymychat.eth";
+/** This install's device name: its key is ~/.config/buymychat/mcp.json, apart from the CLI's. */
+export const DEVICE = "mcp";
+export const MAX_QUESTION_CHARS = 2_000;
+/** Below this many HBAR left in the pocket after a purchase, the reply says to top up. */
+const LOW_POCKET_HBAR = 1;
 export const NAME_SUFFIX = ".buymychat.eth";
 export type Product = "ask" | "pack" | "chats";
 
@@ -38,7 +46,30 @@ export type Deps = {
   ens: Ens;
   fetchFn: typeof fetch;
   env: NodeJS.ProcessEnv;
+  /** This device's key file. Tests pass their own. */
+  device?: () => DeviceFile | null;
+  /** Signs an x402 payment from the pocket. Tests stand in for Hedera. */
+  pay?: typeof createPayment;
+  log?: (line: string) => void;
 };
+
+export type HbarRate = { cents: number; hbars: number };
+
+/** A USD decimal string in tinybars at Hedera's rate, rounded up, as the server's usdToTinybars in @buymychat/agents/paid. */
+export function usdToTinybars(usd: string, rate: HbarRate): bigint {
+  const [, whole, fraction = ""] = USD.exec(usd)!;
+  const numerator = BigInt(whole! + fraction) * 100n * BigInt(rate.hbars) * 100_000_000n;
+  const denominator = 10n ** BigInt(fraction.length) * BigInt(rate.cents);
+  return (numerator + denominator - 1n) / denominator;
+}
+
+const hbar = (tinybars: bigint) => Number(tinybars) / 1e8;
+
+/** The seller's own name: a listing <label>.<seller> pays <seller>. */
+export const sellerOf = (listing: string) => listing.slice(listing.indexOf(".") + 1);
+
+/** What one purchase costs and who it pays, as ENS says. */
+type Sale = { name: string; payee: string; product: Product };
 
 type Row = Record<string, unknown>;
 
@@ -56,6 +87,10 @@ const titled = (row: Row) => `${row.synthetic === true ? "[Synthetic] " : ""}${S
 
 export function createBuyer(deps: Deps) {
   let origin: Promise<string> | undefined;
+  let connecting: { name: string; url: string; code: string } | null = null;
+  const log = deps.log ?? ((line: string) => console.error(line));
+  const device = deps.device ?? (() => readDevice({ device: DEVICE }));
+  const pay = deps.pay ?? createPayment;
 
   async function getJson<T = Row>(url: string): Promise<T> {
     const response = await deps.fetchFn(url, { signal: AbortSignal.timeout(30_000) });
@@ -131,5 +166,167 @@ export function createBuyer(deps: Deps) {
     };
   }
 
-  return { api, urlRecord, prices, search, preview };
+  /** Hedera's own USD rate, the one the server prices with. */
+  async function rate(): Promise<HbarRate> {
+    const { current_rate: r } = await getJson<{ current_rate?: { cent_equivalent?: number; hbar_equivalent?: number } }>(`${MIRROR_URL}/network/exchangerate`);
+    if (!r?.cent_equivalent || !r.hbar_equivalent) throw new Error("Hedera's exchange rate is missing; try again shortly.");
+    return { cents: r.cent_equivalent, hbars: r.hbar_equivalent };
+  }
+
+  /** Whether payTo is the payee name's ETH address in ENS, directly or as the Hedera account at that address. */
+  async function paysPayee(payTo: string, { name, payee }: Sale): Promise<boolean> {
+    const wallet = await deps.ens.address(payee);
+    if (wallet && isAddress(payTo) && isAddressEqual(payTo, wallet)) return true;
+    if (wallet && /^0\.0\.\d+$/.test(payTo)) {
+      const account = await getJson<{ evm_address?: string }>(`${MIRROR_URL}/accounts/${payTo}`).catch(() => null);
+      if (account?.evm_address && isAddress(account.evm_address) && isAddressEqual(account.evm_address, wallet)) return true;
+    }
+    // shortcut: until BMC-60 pays every sale to the seller name's address, the name's own payout record is accepted too. Remove with BMC-60.
+    return (await deps.ens.text(name, "eth.buymychat.hedera_account")) === payTo;
+  }
+
+  /** Refuses a 402 that asks more than the ENS price, or pays anyone but the seller's name. Returns the USD price. */
+  async function checkOffer(accepted: PaymentRequirements, sale: Sale): Promise<string> {
+    if (accepted.network !== X402_NETWORK || accepted.asset !== HBAR_ASSET) throw new Error(`${sale.name} asks for ${accepted.asset} on ${accepted.network}; the pocket pays HBAR on ${X402_NETWORK} only.`);
+    const [usd, current] = await Promise.all([prices(sale.name).then((p) => p[sale.product]), rate()]);
+    if (!usd) throw new Error(`${sale.name} has no ${sale.product} price in ENS, so it isn't for sale.`);
+    const expected = usdToTinybars(usd, current);
+    const amount = BigInt(accepted.amount);
+    // 1% covers a 402 priced at the previous hourly rate.
+    if (amount * 100n > expected * 101n) {
+      throw new Error(`Not paid: ${sale.name} asks ${hbar(amount)} HBAR, but its ENS price is $${usd}, ${hbar(expected)} HBAR at Hedera's rate. Try again in a minute.`);
+    }
+    if (!(await paysPayee(accepted.payTo, sale))) throw new Error(`Not paid: ${sale.name} would pay ${accepted.payTo}, which isn't ${sale.payee}'s address in ENS.`);
+    return usd;
+  }
+
+  function connected(): DeviceFile & { pocket: string } {
+    const file = device();
+    if (!file?.approval || !file.pocket) throw new Error("This MCP isn't connected yet. Run the connect tool first: it opens MetaMask to get your name, connect this device and top it up.");
+    return file as DeviceFile & { pocket: string };
+  }
+
+  const topUp = (file: DeviceFile) =>
+    `Top up: in MetaMask on Hedera testnet, send HBAR to this device's pocket at ${file.address}. The pocket is a small hot wallet on this machine, so top up only what you plan to spend.`;
+
+  /**
+   * Fetches a paid route. On a 402 it checks the offer against ENS, pays once from the pocket and asks again with
+   * the payment. A 503 means nothing was sold, so the same payment is retried (Agent context §7.4).
+   */
+  async function payFor(url: string, init: RequestInit, sale: Sale) {
+    const request = (headers: Record<string, string> = {}) =>
+      deps.fetchFn(url, { ...init, headers: { ...(init.headers as Record<string, string>), ...headers }, signal: AbortSignal.timeout(130_000) });
+    const first = await request();
+    if (first.status !== 402) return { response: first, paid: null };
+    const header = first.headers.get("PAYMENT-REQUIRED");
+    const required = header ? decodePaymentRequiredHeader(header) : null;
+    const accepted = required?.accepts.find((a) => a.network === X402_NETWORK && a.asset === HBAR_ASSET);
+    if (!required?.resource || !accepted) throw new Error(`${sale.name} didn't offer an HBAR price on ${X402_NETWORK}.`);
+    const file = connected();
+    const usd = await checkOffer(accepted, sale);
+    const price = hbar(BigInt(accepted.amount));
+    const balance = (await accountOf(file.pocket, { fetchFn: deps.fetchFn }))?.balanceHbar ?? 0;
+    if (balance < price) throw new Error(`The pocket holds ${balance} HBAR, less than the ${price} HBAR ($${usd}) this costs. ${topUp(file)}`);
+    const signature = encodePaymentSignatureHeader(await pay(file, accepted, required.resource, { fetchFn: deps.fetchFn }));
+    let response = await request({ "PAYMENT-SIGNATURE": signature });
+    for (let retry = 0; response.status === 503 && retry < 2; retry++) {
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      response = await request({ "PAYMENT-SIGNATURE": signature });
+    }
+    if (!response.ok) return { response, paid: null };
+    const settled = response.headers.get("PAYMENT-RESPONSE");
+    const txId = settled ? decodePaymentResponseHeader(settled).transaction : null;
+    const left = balance - price;
+    return {
+      response,
+      paid: {
+        usd,
+        hbar: price,
+        payTo: accepted.payTo,
+        ...(txId ? { hashscan: `${HASHSCAN_URL}/transaction/${txId}` } : {}),
+        ...(left < LOW_POCKET_HBAR ? { pocketLow: `About ${left.toFixed(2)} HBAR is left in the pocket. ${topUp(file)}` } : {}),
+      },
+    };
+  }
+
+  /** A paid route's reply that isn't a success, in words: what happened and whether anything was charged. */
+  async function failure(response: Response, name: string): Promise<Error> {
+    const body = (await response.json().catch(() => ({}))) as Row;
+    const why = body.error ? `: ${String(body.error)}` : "";
+    if (response.status === 402) return new Error(`The payment didn't settle, so nothing was charged or delivered${why}.`);
+    if (response.status === 409) return new Error(`That payment was already used, so nothing new was charged. Try again${why}.`);
+    if (response.status === 503) return new Error(`${name} can't sell right now, and you weren't charged${why}.`);
+    if (response.status === 404) return new Error(`${name} isn't published (or was withdrawn)${why}.`);
+    return new Error(`${name} answered HTTP ${response.status}${why}.`);
+  }
+
+  async function ask(question: string, listing?: string) {
+    const q = question.trim();
+    if (!q) throw new Error("Ask a question.");
+    if (q.length > MAX_QUESTION_CHARS) throw new Error(`A question may be at most ${MAX_QUESTION_CHARS} characters; this one has ${q.length}.`);
+    const name = listing ? listingName(listing) : BROKER;
+    const sale: Sale = { name, payee: listing ? sellerOf(name) : BROKER, product: "ask" };
+    const init = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: q }) };
+    const { response, paid } = await payFor(`${await urlRecord(name)}/ask`, init, sale);
+    if (!response.ok) throw await failure(response, name);
+    return { ...((await response.json()) as Row), paid };
+  }
+
+  /**
+   * Onboarding (Agent context §7.16): a name, then this device, then its pocket, all in MetaMask on a local page.
+   * It never just fails: without a name or a label it asks the user which they want.
+   */
+  async function connect(name?: string, claimLabel?: string): Promise<string> {
+    const file = device();
+    if (!name && !claimLabel) {
+      if (file?.approval && file.pocket) return `Connected as ${file.name} (device ${file.address}, pocket ${file.pocket}). To connect with a different name, pass name or claimLabel.`;
+      return [
+        "Not connected yet. Ask the user which they want:",
+        "- They already have a <label>.buymychat.eth name: call connect with name.",
+        "- They want a free one: call connect with claimLabel (3 to 32 characters, no dots). Its ETH address is set to their MetaMask wallet and locked, and every sale they make pays it.",
+      ].join("\n");
+    }
+    if (name && claimLabel) return "Pass name or claimLabel, not both: name if they already have a <label>.buymychat.eth name, claimLabel to claim a new one.";
+    if (connecting) return `A connect page is already open for ${connecting.name}: ${connecting.url} (it shows the code ${connecting.code}).`;
+
+    let target: string;
+    if (name) {
+      target = normalize(name.trim());
+      if (!target.endsWith(NAME_SUFFIX) || target.split(".").length !== 3) {
+        throw new Error(`Only your own <label>.buymychat.eth name works here, not ${target}. To get one for free, call connect with claimLabel.`);
+      }
+      if (!(await deps.ens.address(target))) throw new Error(`${target} isn't claimed yet. To claim it for free, call connect with claimLabel "${target.split(".")[0]}".`);
+    } else {
+      const label = normalize(claimLabel!.trim());
+      if (label.includes(".") || [...label].length < 3 || [...label].length > 32) throw new Error("A label is 3 to 32 characters with no dots, like alice.");
+      target = `${label}${NAME_SUFFIX}`;
+      if (await deps.ens.address(target)) throw new Error(`${target} is already claimed. If it's yours, call connect with name "${target}".`);
+    }
+
+    const apiUrl = await api();
+    const page = await new Promise<{ url: string; code: string }>((resolve, reject) => {
+      login({
+        ...(name ? { name: target } : { claimLabel: target.split(".")[0] }),
+        apiUrl,
+        device: DEVICE,
+        resolveName: deps.ens.address,
+        fetchFn: deps.fetchFn,
+        log,
+        onUrl: (url, code) => resolve({ url, code }),
+      })
+        .then((done) => log(`Connected ${done.name}: device ${done.device}, pocket ${done.pocket}.`), (error: Error) => (reject(error), log(`connect ended: ${error.message}`)))
+        .finally(() => (connecting = null));
+    });
+    connecting = { name: target, ...page };
+    return [
+      `Open this page in the browser that has MetaMask: ${page.url}`,
+      `It should show the code ${page.code}. The steps there:`,
+      ...(claimLabel ? [`- Claim ${target}: one signature, no fee. Its ETH address is set to the MetaMask account that signs and locked, so nobody can change it, and every sale you make pays it.`] : []),
+      `- Approve this device for ${target}: one signature.`,
+      "- Top up its pocket with HBAR on Hedera testnet. The pocket is a small hot wallet on this machine, so top up only what you plan to spend.",
+      "Then come back here and buy. The page stays open for 15 minutes.",
+    ].join("\n");
+  }
+
+  return { api, urlRecord, prices, search, preview, ask, connect, payFor, checkOffer };
 }

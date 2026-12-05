@@ -6,6 +6,7 @@ import { sepolia } from "viem/chains";
 import { privateKeyToAccount } from "viem/accounts";
 import { normalize } from "viem/ens";
 import { approvalSigner, DEVICE_DOMAIN, DEVICE_TYPES, type DeviceApproval } from "./approval.ts";
+import { claimName } from "./claim.ts";
 import { loadOrCreateDevice, retireDevice, saveDevice, type DeviceFile } from "./device.ts";
 import { HASHSCAN_URL, setupPocket, type FetchFn, type SetupOptions } from "./pocket.ts";
 import { loginPage } from "./login-page.ts";
@@ -22,13 +23,17 @@ export const MIN_FUND_HBAR = 2;
 
 export type LoginOptions = SetupOptions & {
   /** The ENS name this device will act for. Its ETH address record must be the MetaMask account that approves. */
-  name: string;
+  name?: string;
+  /** Claim <claimLabel>.buymychat.eth for the approving wallet first (BMC-59), and act for that name. */
+  claimLabel?: string;
   apiUrl: string;
   fundHbar?: number;
   openBrowser?: boolean;
   /** Resolves the name's ETH address. Defaults to ENS on Sepolia. */
   resolveName?: (name: string) => Promise<Address | null>;
   log?: (line: string) => void;
+  /** Called once the page is up, with its link and the code it shows. */
+  onUrl?: (url: string, code: string) => void;
   timeoutMs?: number;
 };
 
@@ -81,8 +86,12 @@ export async function revokeThisDevice(device: DeviceFile, apiUrl: string, fetch
   return postJson<{ device: Address; revokedAt: string }>(fetchFn, `${apiUrl}/api/devices/revoke`, { ...revocation, signature }, "The API refused to remove the device");
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 export function login(options: LoginOptions): Promise<LoginResult> {
-  const name = normalize(options.name); // the API accepts only the normalized form
+  const given = options.claimLabel ? `${options.claimLabel}.buymychat.eth` : options.name;
+  if (!given) return Promise.reject(new Error("Log in with a name, or claim one."));
+  const name = normalize(given); // the API accepts only the normalized form
   const log = options.log ?? console.log;
   const resolveName = options.resolveName ?? ensResolver();
   const fetchFn: FetchFn = options.fetchFn ?? fetch;
@@ -99,8 +108,33 @@ export function login(options: LoginOptions): Promise<LoginResult> {
   };
   let recoveryTx: string | null = null;
   let fatal: Error | null = null; // ends the login: the page can't go on with this key
+  // A claim takes two calls from the page: claim hands it the typed data, claim-signature brings MetaMask's signature back.
+  let claiming: Promise<{ name: string; txHash: string }> | null = null;
+  let signClaim: ((signature: `0x${string}`) => void) | null = null;
 
   const routes: Record<string, (body: Record<string, unknown>) => Promise<Record<string, unknown>>> = {
+    claim: ({ owner }) => {
+      const label = options.claimLabel;
+      if (!label) throw new Error("This login doesn't claim a name.");
+      if (typeof owner !== "string" || !isAddress(owner)) throw new Error("Expected { owner }");
+      return new Promise((resolve, reject) => {
+        const sign = (typedData: unknown) => {
+          resolve({ typedData });
+          return new Promise<`0x${string}`>((done) => (signClaim = done));
+        };
+        claiming = claimName({ apiUrl: options.apiUrl, label, owner: getAddress(owner), sign, fetchFn });
+        claiming.catch(reject); // a failure before signing reaches the page; after it, claim-signature reports it
+      });
+    },
+    "claim-signature": async ({ signature }) => {
+      if (!claiming || !signClaim || !isHex(signature)) throw new Error("Claim the name first.");
+      signClaim(signature);
+      const claimed = await claiming;
+      log(`Claimed ${claimed.name} (Sepolia transaction ${claimed.txHash}).`);
+      // Approving the device checks the name's ETH address, so wait until ENS shows the new name.
+      for (let i = 0; i < 20 && !(await resolveName(name)); i++) await sleep(3000);
+      return claimed;
+    },
     approval: async ({ owner, signature }) => {
       if (typeof owner !== "string" || !isAddress(owner) || !isHex(signature)) throw new Error("Expected { owner, signature }");
       const approval: DeviceApproval = { owner: getAddress(owner), device: device.address, expiresAt, signature };
@@ -157,7 +191,7 @@ export function login(options: LoginOptions): Promise<LoginResult> {
       if (pathToken !== token) return send(404, { error: "Not found" });
       try {
         if (request.method === "GET" && !route) {
-          return send(200, loginPage({ name, device: device.address, code, fundHbar: options.fundHbar ?? MIN_FUND_HBAR, minFundHbar: MIN_FUND_HBAR, typedData }), "text/html; charset=utf-8");
+          return send(200, loginPage({ name, claim: Boolean(options.claimLabel), device: device.address, code, fundHbar: options.fundHbar ?? MIN_FUND_HBAR, minFundHbar: MIN_FUND_HBAR, typedData }), "text/html; charset=utf-8");
         }
         const handler = request.method === "POST" && route ? routes[route] : undefined;
         if (!handler) return send(404, { error: "Not found" });
@@ -179,6 +213,7 @@ export function login(options: LoginOptions): Promise<LoginResult> {
       const { port } = server.address() as { port: number };
       const url = `http://127.0.0.1:${port}/${token}`;
       log(`Approve this device in MetaMask: ${url}\nThe page should show the code ${code}.`);
+      options.onUrl?.(url, code);
       if (options.openBrowser !== false) openInBrowser(url);
     });
   });

@@ -44,4 +44,28 @@ server.registerTool(
   ({ listing }) => reply(() => buyer.preview(listing)),
 );
 
+server.registerTool(
+  "connect",
+  {
+    description: "Onboard this MCP so it can buy: get a <label>.buymychat.eth name (claim a free one, or use the one you have), connect this device and top up its pocket, all in MetaMask on a local page. Pass name or claimLabel; with neither it says what to ask the user.",
+    inputSchema: {
+      name: z.string().optional().describe("Your existing <label>.buymychat.eth name (a returning user on a new device)"),
+      claimLabel: z.string().optional().describe("Claim <claimLabel>.buymychat.eth for free first"),
+    },
+  },
+  ({ name, claimLabel }) => reply(() => buyer.connect(name, claimLabel)),
+);
+
+server.registerTool(
+  "ask",
+  {
+    description: "Ask one question, paid from this device's pocket. With a listing, that listing answers from its nodes with citations; without one, the Broker asks the best listings and merges their answers. The price comes from ENS and is checked before paying.",
+    inputSchema: {
+      question: z.string().describe("At most 2,000 characters"),
+      listing: listing.optional(),
+    },
+  },
+  ({ question, listing }) => reply(() => buyer.ask(question, listing)),
+);
+
 await server.connect(new StdioServerTransport());
