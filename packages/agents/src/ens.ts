@@ -1927,15 +1927,12 @@ export type SeedTreePlanOptions = {
   tyraAgentContext?: string;
   tyraHederaAccountId?: string | null;
   tyraOwner?: Address;
-  reviewerUrl?: string;
-  reviewerHederaAccountId?: string | null;
-  reviewerOwner?: Address;
   paymentChainId?: number;
   listings?: Array<FeatureNodeLike | PublishListingInput>;
   listingOverrides?: PublishListingOverrides;
 };
 
-const SEEDED_LABELS = ["broker", "tyra", "kunal", "reviewer"] as const;
+const SEEDED_LABELS = ["broker", "tyra", "kunal"] as const;
 
 /** Turns `--owner <name>=<address>` pairs into the plan's `<label>Owner` options. Only our seeded names are allowed. */
 export function ownerOptionsFromFlags(
@@ -2073,8 +2070,6 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
   const brokerUrl = cleanText(options.brokerUrl) ?? `${app}/api/broker`;
   const kunalUrl = cleanText(options.kunalUrl) ?? `${app}/api/listings?owner=kunal.${parentName}`;
   const tyraUrl = cleanText(options.tyraUrl) ?? `${app}/api/listings?owner=tyra.${parentName}`;
-  const reviewerUrl =
-    cleanText(options.reviewerUrl) ?? `${app}/api/listings?owner=reviewer.${parentName}`;
 
   const brokerHederaAccountId =
     options.brokerHederaAccountId !== undefined
@@ -2132,19 +2127,6 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
       createSubregistry: true,
       hederaAccountId: kunalHederaAccountId,
       owner: options.kunalOwner,
-      paymentChainId,
-    }),
-    buildSeedAgentSpec({
-      label: "reviewer",
-      parentName,
-      description:
-        "[SYNTHETIC] Demo reviewer agent seeded from synthetic hackathon fixtures",
-      url: reviewerUrl,
-      synthetic: true,
-      dedicatedResolver: true,
-      createSubregistry: false,
-      hederaAccountId: options.reviewerHederaAccountId,
-      owner: options.reviewerOwner,
       paymentChainId,
     }),
   ];

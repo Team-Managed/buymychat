@@ -92,10 +92,7 @@ buymychat.eth                          parent, Sepolia (mainnet if available)
 │   ├── buymychat.kunal.buymychat.eth  project · eth.buymychat.members lists teammates who may publish into it
 │   ├── <feature>.kunal.buymychat.eth  listing · summary, price, /ask URL, tags (ENSIP-26)
 │   └── x402-hedera.kunal.buymychat.eth
-├── teammate.buymychat.eth
-│   └── <feature>.teammate.buymychat.eth   DERIVED_FROM a kunal pack
-├── creator-c.buymychat.eth            dummy creator, synthetic
-└── reviewer.buymychat.eth             Review Panel persona, synthetic
+└── tyra.buymychat.eth                 knowledge agent · Tyra's creator name
 ```
 
 Enhanced Access Control lets each creator's key edit only its own records. ENSIP-25 links each name to its ERC-8004 registry entry.

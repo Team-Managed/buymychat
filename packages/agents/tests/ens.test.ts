@@ -298,7 +298,7 @@ test("buildListingRecordsPreview, listingInputFromFeatureNode, and batch calls b
   assert.equal(firstCall.functionName, "setText");
 });
 
-test("buildSeedTreePlan builds broker, tyra, kunal, and reviewer agents, unwraps JSON titles, and refuses missing prices", () => {
+test("buildSeedTreePlan builds broker, tyra and kunal agents, unwraps JSON titles, and refuses missing prices", () => {
   const plan = buildSeedTreePlan({
     parentName: "buymychat.eth",
     brokerUrl: "https://broker.buymychat.example",
@@ -306,7 +306,6 @@ test("buildSeedTreePlan builds broker, tyra, kunal, and reviewer agents, unwraps
     kunalUrl: "https://kunal.buymychat.example",
     kunalHederaAccountId: "0.0.11712677",
     tyraUrl: "https://tyra.buymychat.example",
-    reviewerUrl: "https://reviewer.buymychat.example",
     mcpEndpoint: "https://mcp.buymychat.example/mcp",
     listings: [
       {
@@ -333,7 +332,6 @@ test("buildSeedTreePlan builds broker, tyra, kunal, and reviewer agents, unwraps
       "broker.buymychat.eth",
       "tyra.buymychat.eth",
       "kunal.buymychat.eth",
-      "reviewer.buymychat.eth",
     ],
   );
 
@@ -348,7 +346,6 @@ test("buildSeedTreePlan builds broker, tyra, kunal, and reviewer agents, unwraps
   assert.equal(byEns.get("tyra.buymychat.eth")?.dedicatedResolver, true);
   assert.equal(byEns.get("tyra.buymychat.eth")?.createSubregistry, true);
   assert.equal(byEns.get("tyra.buymychat.eth")?.texts[ENS_TEXT_KEYS.synthetic], "false");
-  assert.equal(byEns.get("reviewer.buymychat.eth")?.texts[ENS_TEXT_KEYS.synthetic], "true");
 
   assert.equal(plan.listings.length, 1);
   assert.equal(
