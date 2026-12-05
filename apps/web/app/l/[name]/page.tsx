@@ -1,14 +1,53 @@
 import { notFound } from "next/navigation";
-import { getSql, handlePreview } from "@buymychat/agents";
+import { createPublicClient, http } from "viem";
+import { sepolia } from "viem/chains";
+import { normalize } from "viem/ens";
 import BrowserPurchaseActions from "@/components/BrowserPurchaseActions";
-import { NodeTypeChip, SyntheticBadge } from "@/components/ui/domain";
+import { SyntheticBadge } from "@/components/ui/domain";
+import RecentListingSales from "./recent-sales";
 import styles from "./listing-purchase.module.css";
+import { publicApiUrl } from "@/lib/public-api";
 
 type Preview = {
-  feature: { listing: string; title: string | null; synthetic: boolean; nodeCount: number };
+  feature: { listing: string; owner: string; project: string; title: string | null; synthetic: boolean; nodeCount: number };
   nodes: Array<{ id: string; type: string; title: string }>;
   edges: Array<{ src: string; dst: string; type: string }>;
 };
+
+type ListingEnsRecords = {
+  description: string | null;
+  askPrice: string | null;
+  packPrice: string | null;
+  tags: string[];
+  synthetic: boolean;
+  project: string | null;
+};
+
+const ensClient = createPublicClient({ chain: sepolia, transport: http(process.env.SEPOLIA_RPC_URL || undefined) });
+
+async function readEnsRecords(nameInput: string): Promise<ListingEnsRecords> {
+  try {
+    const name = normalize(nameInput);
+    const [description, askPrice, packPrice, tags, synthetic, project] = await Promise.all([
+      ensClient.getEnsText({ name, key: "description" }),
+      ensClient.getEnsText({ name, key: "eth.buymychat.price" }),
+      ensClient.getEnsText({ name, key: "eth.buymychat.pack_price" }),
+      ensClient.getEnsText({ name, key: "eth.buymychat.tags" }),
+      ensClient.getEnsText({ name, key: "eth.buymychat.synthetic" }),
+      ensClient.getEnsText({ name, key: "eth.buymychat.project" }),
+    ]);
+    return {
+      description: description?.trim() || null,
+      askPrice: askPrice?.trim() || null,
+      packPrice: packPrice?.trim() || null,
+      tags: (tags ?? "").split(",").map((tag) => tag.trim()).filter(Boolean),
+      synthetic: synthetic?.trim().toLowerCase() === "true",
+      project: project?.trim() || null,
+    };
+  } catch {
+    return { description: null, askPrice: null, packPrice: null, tags: [], synthetic: false, project: null };
+  }
+}
 
 function maxSpendUsdFromEnvironment() {
   const value = Number(process.env.BUYMYCHAT_MAX_SPEND ?? "0.50");
@@ -17,36 +56,76 @@ function maxSpendUsdFromEnvironment() {
 
 export default async function ListingPurchasePage({ params }: { params: Promise<{ name: string }> }) {
   const { name } = await params;
-  const result = await handlePreview(getSql(), name);
-  if (result.status === 404) notFound();
-  if (result.status !== 200) throw new Error("The listing preview is unavailable.");
-  const preview = result.body as Preview;
-  const title = preview.feature.title ?? preview.feature.listing;
-
+  const [response, records] = await Promise.all([
+    fetch(publicApiUrl(`/api/l/${encodeURIComponent(name)}/preview`), { next: { revalidate: 30 } }),
+    readEnsRecords(name),
+  ]);
+  if (response.status === 404) notFound();
+  if (!response.ok) throw new Error("The listing preview is unavailable.");
+  const preview = await response.json() as Preview;
+  const title = preview.feature.title ?? records.description ?? preview.feature.listing;
+  const project = records.project ?? preview.feature.project;
+  const synthetic = records.synthetic || preview.feature.synthetic;
+  const sampleNodes = preview.nodes.slice(0, 5);
+  const sampleRelations = preview.edges.slice(0, 5);
+  const nodeTitles = new Map(preview.nodes.map((node) => [node.id, node.title]));
+  const titleForNode = (id: string) => nodeTitles.get(id)
+    ?? preview.nodes.find((node) => node.id.startsWith(id) || id.startsWith(node.id))?.title
+    ?? "Related node";
   return (
     <main className={styles.page}>
-      
       <div className={styles.layout}>
         <section className={styles.listing}>
-          <p className={styles.eyebrow}>FEATURE LISTING / BUY FROM THE BROWSER</p>
-          <h1>{title}</h1>
-          <p className={styles.name}>{preview.feature.listing}</p>
-          {preview.feature.synthetic ? <SyntheticBadge /> : null}
-          <p className={styles.summary}>{preview.feature.nodeCount} approved graph nodes. Preview shows titles and relationships only; paid content is delivered after x402 settlement.</p>
-          <div className={styles.nodeList}>
-            {preview.nodes.map((node) => (
-              <article className={styles.node} key={node.id}>
-                <NodeTypeChip type={node.type} />
-                <strong>{node.title}</strong>
-              </article>
-            ))}
+          <p className={styles.eyebrow}><a href="/listing">Listing</a><span aria-hidden="true">/</span> Details</p>
+          <div className={styles.titleRow}>
+            <h1>{title}</h1>
+            {synthetic ? <SyntheticBadge /> : null}
           </div>
-          {!preview.nodes.length ? <p className={styles.empty}>This published listing has no preview nodes yet.</p> : null}
-          <p className={styles.edgeCount}>{preview.edges.length} graph relationships · bodies and quotes stay behind payment.</p>
+          <p className={styles.name}>{preview.feature.listing}</p>
+          <p className={styles.summary}>{records.description || `${preview.feature.nodeCount} approved graph nodes. Preview shows titles and relationships only; paid content is delivered after x402 settlement.`}</p>
+          <div className={styles.recordSummary}>
+            <span><small>Creator</small><b>{preview.feature.owner}</b></span>
+            <span><small>Project</small><b>{project || "—"}</b></span>
+            {records.askPrice ? <span><small>Ask price</small><b>${records.askPrice} USD</b></span> : null}
+            {records.packPrice ? <span><small>Pack price</small><b>${records.packPrice} USD</b></span> : null}
+          </div>
+          {records.tags.length ? <div className={styles.tags}>{records.tags.map((tag) => <span key={tag}>{tag}</span>)}</div> : null}
+          <section className={styles.preview} aria-label="Small public listing preview">
+            <div className={styles.previewColumns}>
+              <section className={styles.previewColumn} aria-labelledby="free-preview-title">
+                <div className={styles.previewColumnHead}>
+                  <div><p className={styles.sectionKicker}>Free preview</p><h2 id="free-preview-title">A few node titles</h2></div>
+                  <span className={styles.previewCount}>{sampleNodes.length} samples</span>
+                </div>
+                <p className={styles.previewNote}>A graph node is one useful piece from a build chat, such as a decision, a fix, or a dead end.</p>
+                {sampleNodes.length ? (
+                  <ul className={styles.previewList}>{sampleNodes.map((node) => (
+                    <li key={node.id}><span>{node.type.replaceAll("_", " ")}</span><strong>{node.title}</strong></li>
+                  ))}</ul>
+                ) : <p className={styles.previewNote}>No public preview titles are available.</p>}
+              </section>
+              <section className={styles.previewColumn} aria-labelledby="graph-relations-title">
+                <div className={styles.previewColumnHead}>
+                  <div><p className={styles.sectionKicker}>Graph relation</p><h2 id="graph-relations-title">A few connections</h2></div>
+                  <span className={styles.previewCount}>{sampleRelations.length} samples</span>
+                </div>
+                <p className={styles.previewNote}>A relation shows how two pieces of build knowledge connect.</p>
+                {sampleRelations.length ? (
+                  <ul className={styles.relationList}>{sampleRelations.map((relation, index) => (
+                    <li key={`${relation.src}-${relation.dst}-${relation.type}-${index}`}>
+                      <strong>{titleForNode(relation.src)}</strong>
+                      <span>{relation.type.replaceAll("_", " ")}</span>
+                      <strong>{titleForNode(relation.dst)}</strong>
+                    </li>
+                  ))}</ul>
+                ) : <p className={styles.previewNote}>No public graph connections are available.</p>}
+              </section>
+            </div>
+          </section>
+          <RecentListingSales listing={preview.feature.listing} />
         </section>
-        <BrowserPurchaseActions listing={preview.feature.listing} synthetic={preview.feature.synthetic} maxSpendUsd={maxSpendUsdFromEnvironment()} />
+        <BrowserPurchaseActions listing={preview.feature.listing} synthetic={synthetic} maxSpendUsd={maxSpendUsdFromEnvironment()} />
       </div>
-      
     </main>
   );
 }
