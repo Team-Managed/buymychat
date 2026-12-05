@@ -73,7 +73,7 @@ export function approveChats(
   }
   const jsonlPath = path.join(options.dir ?? DEFAULT_CHATS_DIR, `${chatHash}.jsonl`);
   if (!fs.existsSync(jsonlPath)) {
-    throw new Error(`No export at ${jsonlPath}. Run vault trajectory export first.`);
+    throw new Error(`No export at ${jsonlPath}. Run vault chats export first.`);
   }
   const approvalsPath = options.approvalsPath ?? DEFAULT_APPROVALS_FILE;
   const approval: ChatsApproval = {
