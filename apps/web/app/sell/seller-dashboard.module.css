@@ -183,3 +183,12 @@
 .draftList li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; }
 .draftList .listingName { margin: 0; }
 .draftList a { margin-left: auto; color: var(--mint); font-size: 13px; text-underline-offset: 3px; }
+.projectGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; margin-top: 14px; }
+.projectCard { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--seller-border); border-radius: var(--radius-md); background: var(--surface); }
+.projectHead { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.projectHead b { display: flex; align-items: center; gap: 6px; font: 13px ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }
+.memberList { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.memberList li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.memberList code { color: var(--foreground); font: 13px ui-monospace, SFMono-Regular, Consolas, monospace; }
+.memberAdd { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.memberAdd .input { margin: 0; }

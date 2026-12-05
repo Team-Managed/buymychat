@@ -7,6 +7,7 @@ import WalletPanel, { WALLET_CHANGED } from "@/components/WalletPanel";
 import SellWorkbench from "./sell-workbench";
 import MyListings from "./my-listings";
 import SetupSteps from "./setup-steps";
+import MembersBox from "./members-box";
 import styles from "./seller-dashboard.module.css";
 
 /** True when this browser is connected to a seller name: the wallet panel's onboarding is done (BMC-43). */
@@ -71,7 +72,7 @@ export default function SellerDashboard() {
 
       <section id="my-listings" className={styles.part} aria-labelledby="listings-title">
         <div className={styles.partHead}><p className={styles.eyebrow}>03</p><h2 id="listings-title">My listings</h2></div>
-        {connected ? <MyListings seller={seller} device={device} /> : (
+        {connected ? <><MyListings seller={seller} device={device} /><MembersBox seller={seller} /></> : (
           <EmptyState title="Your listings show here" description="After you set up, this lists your listings, their prices and their sales." />
         )}
       </section>
