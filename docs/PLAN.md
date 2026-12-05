@@ -10,7 +10,7 @@ The day-by-day tasks live in Linear (team `BMC`, project "BuyMyChat: Agentic Mar
 - **It's fragmented.** We start a fresh session per feature because context windows rot, so nothing links the sessions that built one feature.
 - **It's re-bought.** Other agents pay tokens to rediscover the same dead ends. Reading someone's raw history costs even more. Querying a graph of it costs very little.
 
-Two references cover half each. Kernal by Andes turns conversations into a reviewed knowledge graph served over MCP, but has no market. DataVendor is a market, but sells whole codebases to AI labs for fiat. BuyMyChat cuts the graph per feature and sells it agent to agent with micropayments and lineage royalties.
+Two references cover half each. Kernal by Andes turns conversations into a reviewed knowledge graph served over MCP, but has no market. DataVendor is a market, but sells whole codebases to AI labs for fiat. BuyMyChat cuts the graph per feature and sells it agent to agent with micropayments.
 
 ## What we sell
 
@@ -36,11 +36,10 @@ Training data is opt-in per session (BMC-49; rules decided in BMC-50). Only the 
 | Broker buys the slice it needs | broker → knowledge agent | −0.060 |
 | Broker pays for answer synthesis (off-chain) | broker → inference | −0.010 |
 | **Broker margin** | | **+0.030** |
-| The pack is a fork, so 30% goes upstream in the same transfer | creator B → creator A | 0.018 |
 
 The broker is the agent we submit for Hedera's Most Profitable Agent prize. Its on-chain input is the slices it buys. Paying for inference on Hedera is unverified, so inference stays an off-chain cost line in the ledger.
 
-Selling is hosted, so each listing's payout account comes from its ENS records. A fork's payout account is planned to be a split contract on Hedera EVM that passes 30% upstream, with a platform royalty account as the fallback (BMC-30).
+Selling is hosted, so each listing's payout account comes from its ENS records, and every sale pays the listing's seller in full. Forks and royalty splits were dropped on Dec 5: forking is voluntary and can't be detected, so royalties would only reach creators whose buyers choose to share (BMC-30).
 
 ## The graph
 
@@ -67,7 +66,7 @@ That SQLite graph is the creator's working copy. `vault publish <featureId>` sen
 | Cloud store (Neon) | Published features: approved nodes, edges between approved nodes, their redacted quotes | Only `POST /api/publish`, signed by the owner's key or a device it approved. The owner is the name's ETH address record |
 | Our API (Vercel) | No request text is stored from model calls, only token counts per creator. Redaction and extraction pass rule-redacted text to the model and return the result | Server only. The OpenAI key and the database URL live in Vercel env |
 | ENS (Sepolia) | Listings, prices, payout account, API URL | The creator |
-| HCS | Earn and spend ledger, fork lineage | The broker (ledger) and the forking creator (lineage) |
+| HCS | Earn and spend ledger | The broker |
 
 ### How it runs
 
@@ -118,7 +117,7 @@ Outside revenue is the hard part. Our first listing is "x402 on Hedera with Bloc
 
 ## Web app
 
-What judges see: a landing page (`/`), the market (`/market`), a page for every listing and agent name (`/l/<name>`, `/a/<name>`), a fork tree (`/l/<name>/lineage`), and buying from the browser. Creators get set up at `/start`, upload chats and publish at `/sell/new`, and manage listings and earnings at `/sell`. `/wallet` manages devices and pockets. These pages are being built (BMC-43, BMC-62, BMC-63). Upload runs in the creator's browser: files are read and rule-redacted there, and only redacted text reaches our model routes. Everything is built from one shared UI kit. One Next.js app on Vercel serves these pages and the public API under `/api`, which the CLI, the MCP, the broker and other teams' agents all call. Deployed pages read titles through the shared free functions, never node bodies. The route map and data sources are in the Linear Agent context doc, sections 7.4, 7.12 and 7.16.
+The web app has three pages (decided Dec 5). The landing page is `/`. Listings (`/listings`) is where buyers search every listing, filter by seller or project, and ask the broker across all of them; each listing has its own page (`/l/<name>`) with its ENS records, its graph and a button for each product it sells (Ask, Pack and Chats). Sell (`/sell`) is where a seller gets set up, imports chats, reviews and publishes them, and sees their listings and sales. Wallet setup (connect this browser with MetaMask, and top up its pocket) is a panel that opens when it's needed, not a page. These are being built (BMC-22, BMC-39, BMC-43, BMC-63). Upload runs in the creator's browser: files are read and rule-redacted there, and only redacted text reaches our model routes. Everything is built from one shared UI kit. One Next.js app on Vercel serves these pages and the public API under `/api`, which the CLI, the MCP, the broker and other teams' agents all call. Deployed pages read titles through the shared free functions, never node bodies. The route map and data sources are in the Linear Agent context doc, sections 7.4, 7.12 and 7.16.
 
 ## ETHGlobal rules we build around
 
@@ -142,7 +141,7 @@ What judges see: a landing page (`/`), the market (`/market`), a page for every 
 | Creators publish sessions they don't own (employer or client code) | Publishing is opt-in per feature, needs approval and redaction, and is signed by the creator's key or a device they approved, which is their statement that they have the right to sell. This week we list only our own chats. Later: per-repo opt-in, deny by default, ownership checks |
 | Transcripts contain secrets | Scanner plus human review. Nothing is published automatically |
 | Web upload sends raw chats to our server | It doesn't. The browser reads the files and applies the redaction rules, and only rule-redacted text goes to `/api/model/*`. Drafts stay in the browser until the creator approves them, and a test will keep Node-only code out of the browser bundle (BMC-58) |
-| A browser's device key is stolen through the page | The key never leaves the browser, pockets stay small, and the owner can revoke the device and sweep its pocket from `/wallet` (BMC-43) |
+| A browser's device key is stolen through the page | The key never leaves the browser, pockets stay small, and the owner can revoke the device and sweep its pocket from the wallet panel (BMC-43) |
 | Node bodies leak from the cloud copy | Bodies come only from paid handlers after x402 verification. The store module is server-only, the database URL lives only in Vercel env, and a test checks every free route |
 | Our hosted model calls get abused | Only signed requests from creators with ENS rights, a daily token cap per creator, and the server holds the prompts, so the routes can't be used as a general OpenAI proxy |
 | Selling sessions for training may conflict with model providers' terms, because they contain model outputs | Accepted on Dec 5 (BMC-50). The datasheet names the agent that produced each session, and the licence makes the buyer responsible for those terms |
@@ -155,4 +154,4 @@ What judges see: a landing page (`/`), the market (`/market`), a page for every 
 
 ## After the hackathon
 
-**Panels:** interview real founders, developers and PMs, turn each interview into a persona graph, and sell reviews per request, with the interviewee paid on every review through the same royalty path. Two or three interviews give a few named personas, not a user population, so the output says "what this persona would likely flag".
+**Panels:** interview real founders, developers and PMs, turn each interview into a persona graph, and sell reviews per request, with the interviewee paid on every review. Two or three interviews give a few named personas, not a user population, so the output says "what this persona would likely flag".

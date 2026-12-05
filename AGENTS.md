@@ -40,16 +40,23 @@ ETHGlobal can disqualify a project whose history shows large single commits or m
 
 Specs, prompts and planning artifacts belong in the repo (`docs/specs/`, BMC-45).
 
+## Names
+
+We use one word for each thing, the same in the UI, CLI, MCP, API, ENS, database and code (decided Dec 5). The full list, how the things relate, and the old-to-new map are in the Agent context doc, section 9. The core words are seller, buyer, wallet, device, pocket, chat, node, feature, listing and project, and the three products Ask, Pack and Chats. Code merged before Dec 5 still uses some old names until BMC-49's rename pass lands. Write new code, copy and docs with the new names.
+
+- **Kept on purpose:** the package `@buymychat/vault` (folder `packages/vault`, browser entry `@buymychat/vault/core`). It's the seller-side library that imports, redacts, extracts, reviews and publishes chats. "vault" is only a package name. The CLI command becomes `buymychat` in BMC-64; until then it's still `vault`.
+- **Any coding agent:** chats come from Claude Code, Codex, Antigravity and others through one source adapter per agent. Only the adapter uses that agent's own field names (such as Claude Code's `sessionId`).
+
 ## Repo
 
 | Path | What's in it |
 | --- | --- |
 | `packages/vault` | Transcript parser, redaction, graph extraction, `vault publish` (working graph in `data/graph.sqlite`, gitignored) |
 | `packages/agents` | Knowledge agent, broker, x402, Hedera, HCS ledgers, ENS helpers, the server-only Neon store (`import "server-only"`), hosted model calls |
-| `packages/wallet` | Device keys, pockets, x402 payments and the local login page; a browser entry for the web app is coming (BMC-58) |
+| `packages/wallet` | Device keys, pockets, x402 payments and the local login page; `@buymychat/wallet/browser` is the web app's entry (BMC-58) |
 | `packages/governed` | ParticleCS demo: a Bloxchain account governs a name's ENS records (scripts only, BMC-55) |
 | `packages/mcp` | MCP server: buyer, setup and seller tools (BMC-23, BMC-65; not built yet) |
-| `apps/web` | Next.js on Vercel: pages and the public API under `/api`. The creator flow (`/start`, `/sell`, `/sell/new`, `/wallet`; being built in BMC-43, BMC-62 and BMC-63) runs in the creator's browser; only `/kit` is local |
+| `apps/web` | Next.js on Vercel: three pages (landing `/`, listings `/listings` with each listing's page `/l/<name>`, and sell `/sell`) and a wallet panel (BMC-22, BMC-39, BMC-43, BMC-63), plus the public API under `/api`. Selling runs in the seller's browser. Only `/kit` and `/kit/browser-check` are local |
 
 The published copy of each listing lives in Neon Postgres, and only `POST /api/publish` writes it. No database credentials ever go on a creator's laptop. Since BMC-47, creators don't need an OpenAI key either; team members may still set one locally for development.
 
