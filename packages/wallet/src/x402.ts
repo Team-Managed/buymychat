@@ -1,9 +1,9 @@
-import { PrivateKey } from "@hiero-ledger/sdk";
+import { Hbar, PrivateKey, TransferTransaction } from "@hiero-ledger/sdk";
 import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
 import { createClientHederaSigner } from "@x402/hedera";
 import { ExactHederaScheme } from "@x402/hedera/exact/client";
 import type { DeviceFile } from "./device.ts";
-import { accountOf, type MirrorOptions } from "./pocket.ts";
+import { accountOf, deviceClient, type MirrorOptions } from "./pocket.ts";
 
 // The device pays x402 from its pocket (BMC-53): a Hedera cryptoTransfer signed by the device key alone. Blocky402,
 // the facilitator, submits it and pays the network fee, so a payment costs the device only its price.
@@ -41,4 +41,19 @@ export async function createPayment(
   const signer = createClientHederaSigner(device.pocket, PrivateKey.fromStringECDSA(device.privateKey.slice(2)), { network: X402_NETWORK });
   const created = await new ExactHederaScheme(signer).createPaymentPayload(2, requirements);
   return { x402Version: 2, resource, accepted: requirements, payload: created.payload };
+}
+
+/** Pays `tinybars` back from the device's account to `to`, for a sale that took payment but delivered nothing. */
+export async function refundPayment(device: DeviceFile, to: string, tinybars: bigint): Promise<string> {
+  const client = deviceClient(device);
+  try {
+    const response = await new TransferTransaction()
+      .addHbarTransfer(device.pocket!, Hbar.fromTinybars((-tinybars).toString()))
+      .addHbarTransfer(to, Hbar.fromTinybars(tinybars.toString()))
+      .execute(client);
+    await response.getReceipt(client);
+    return response.transactionId.toString();
+  } finally {
+    client.close();
+  }
 }

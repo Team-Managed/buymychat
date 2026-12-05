@@ -14,6 +14,10 @@
     "./paid": {
       "types": "./dist/paid.d.ts",
       "default": "./dist/paid.js"
+    },
+    "./broker": {
+      "types": "./dist/broker.d.ts",
+      "default": "./dist/broker.js"
     }
   },
   "scripts": {

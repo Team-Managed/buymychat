@@ -21,7 +21,7 @@ const ANSWER_SYSTEM = `You answer technical questions strictly from the approved
 - If the nodes don't cover the question, say so in one sentence and cite nothing.
 - Stay under about 250 words.`;
 
-const ANSWER_SCHEMA = {
+export const ANSWER_SCHEMA = {
   type: "object",
   properties: { answer: { type: "string" } },
   required: ["answer"],

@@ -3,6 +3,7 @@ export * from "./auth.ts";
 export * from "./db.ts";
 export * from "./devices.ts";
 export * from "./free.ts";
+export * from "./ledger.ts";
 export * from "./model.ts";
 export * from "./publish.ts";
 export * from "./store.ts";
