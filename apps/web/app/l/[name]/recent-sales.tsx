@@ -8,8 +8,6 @@ import styles from "./listing-purchase.module.css";
 type Sale = {
   id: string;
   kind: string;
-  amount: string;
-  asset: string;
   createdAt: string;
   txId: string | null;
   hashscan: string;
@@ -88,10 +86,11 @@ export default function RecentListingSales({ listing }: { listing: string }) {
   return (
     <section className={styles.sales} aria-labelledby="recent-sales-title">
       <h2 id="recent-sales-title">Recent sales</h2>
+      <p className={styles.previewNote}>Each sale links to its payment on HashScan.</p>
       {refreshMessage ? <p className={styles.salesStatus} role="status">{refreshMessage}</p> : null}
       {error ? <p className={styles.empty}>{error}</p> : loading ? <p className={styles.empty}>Loading sales…</p> : sales.length ? (
         <ul>{sales.map((sale) => <li key={sale.id}>
-          <div><strong>{sale.kind}</strong><span>{sale.asset === "0.0.0" && /^\d+$/.test(sale.amount) ? `${(Number(sale.amount) / 1e8).toFixed(4)} HBAR` : `${sale.amount} ${sale.asset}`}</span><time dateTime={sale.createdAt}>{new Date(sale.createdAt).toLocaleDateString()}</time></div>
+          <div><strong>{sale.kind}</strong><time dateTime={sale.createdAt}>{new Date(sale.createdAt).toLocaleDateString()}</time></div>
           {sale.txId ? <TxLink txId={sale.txId} /> : <small>Transaction pending</small>}
         </li>)}</ul>
       ) : <p className={styles.empty}>No sales recorded for this listing yet.</p>}

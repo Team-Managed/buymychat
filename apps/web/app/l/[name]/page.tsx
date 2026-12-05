@@ -1,11 +1,12 @@
 import { notFound } from "next/navigation";
 import { NodeTypeChip, Price, SyntheticBadge } from "@/components/ui/domain";
 import { EnsName } from "@/components/ui/ens-name";
+import { Table } from "@/components/ui/components";
 import { shortenAddress } from "@/lib/format-address";
 import RecentListingSales from "./recent-sales";
 import styles from "./listing-purchase.module.css";
 import "../../home-palette.css";
-import { loadListing } from "./listing-data";
+import { loadListing, RECORD_KEYS } from "./listing-data";
 import ListingGraph from "./listing-graph";
 import ListingBuy from "./listing-buy";
 import ListingSnippets from "./listing-snippets";
@@ -87,6 +88,21 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
         ) : null}
         {listing.ens ? <ListingSnippets listing={listing.name} prices={prices} /> : null}
         <RecentListingSales listing={listing.name} />
+        {listing.ens ? (
+          <section className={styles.preview} aria-labelledby="ens-title">
+            <p className={styles.sectionKicker}>Live from ENS</p>
+            <h2 id="ens-title">ENS records</h2>
+            <p className={styles.previewNote}>
+              Every text record this page reads for {listing.name}, straight from its resolver on Sepolia. The prices, tags and synthetic flag above come from here.
+              {listing.ens.resolver ? <> Resolver: <a className="ui-mono-link" href={`https://sepolia.etherscan.io/address/${listing.ens.resolver}`} target="_blank" rel="noreferrer">{listing.ens.resolver}</a></> : null}
+            </p>
+            <div className={styles.ensTable}><Table
+              caption={`Text records of ${listing.name}`}
+              columns={[{ key: "key", label: "Record" }, { key: "value", label: "Value" }]}
+              rows={RECORD_KEYS.map((key) => ({ key: <code>{key}</code>, value: listing.ens?.texts[key] || "not set" }))}
+            /></div>
+          </section>
+        ) : null}
       </div>
     </main>
   );
