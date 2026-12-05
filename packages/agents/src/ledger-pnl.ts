@@ -16,6 +16,8 @@ for (const e of entries) {
   const tinybars = BigInt(Math.round(Number(e.amount) * 1e8));
   totals[e.kind] += tinybars;
   if (e.kind === "earn" && !team.has(e.counterparty)) totals.outside += tinybars;
+  // A refund pays an outside buyer back (Agent context §7.5), so that payment was never revenue.
+  if (e.kind === "spend" && e.note.startsWith("refund:") && !team.has(e.counterparty)) totals.outside -= tinybars;
   const who = team.has(e.counterparty) ? `${e.counterparty} (team)` : e.counterparty;
   const link = e.txId ? `${HASHSCAN}/transaction/${e.txId}` : "off-chain";
   console.log(`#${e.seq}  ${e.ts}  ${e.kind.padEnd(13)} ${hbar(tinybars).padStart(14)} HBAR  ${who}  ${e.listing}  ${link}${e.note ? `  (${e.note})` : ""}`);
