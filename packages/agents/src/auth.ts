@@ -1,0 +1,131 @@
+import { createPublicClient, http, isAddressEqual, isHex, recoverTypedDataAddress, type Address, type Hex } from "viem";
+import { sepolia } from "viem/chains";
+import { normalize } from "viem/ens";
+import {
+  contentHash,
+  isListingOf,
+  publishContent,
+  SIGNATURE_MAX_AGE_SECONDS,
+  SIGNED_TYPES,
+  SIGNING_DOMAIN,
+  type SignedModelCall,
+  type SignedPublish,
+} from "@buymychat/vault";
+
+// One verifier for every signed creator request: POST /api/publish and the hosted model calls (BMC-47).
+
+export class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** Does this signer control the creator's ENS name? */
+export type ControllerCheck = (owner: string, signer: Address) => Promise<boolean>;
+
+// shortcut: checks the name's ETH address record on Sepolia. Swap in BMC-16's verifySubtreePermissions
+// (Enhanced Access Control rights on the subtree) once PR #7 is merged.
+export function ensAddressCheck(rpcUrl = process.env.SEPOLIA_RPC_URL): ControllerCheck {
+  const client = createPublicClient({ chain: sepolia, transport: http(rpcUrl) });
+  return async (owner, signer) => {
+    const address = await client.getEnsAddress({ name: normalize(owner) });
+    return Boolean(address) && isAddressEqual(address!, signer);
+  };
+}
+
+export type VerifyOptions = { isController: ControllerCheck; now?: Date };
+
+const isString = (value: unknown): value is string => typeof value === "string" && value.length > 0;
+
+function requireFields(request: Record<string, unknown>, fields: Record<string, (value: unknown) => boolean>): void {
+  for (const [name, check] of Object.entries(fields)) {
+    if (!check(request[name])) throw new HttpError(400, `Invalid or missing field: ${name}`);
+  }
+}
+
+async function checkSigner(
+  primaryType: keyof typeof SIGNED_TYPES,
+  message: Record<string, unknown>,
+  signature: Hex,
+  owner: string,
+  signedAt: number,
+  options: VerifyOptions,
+): Promise<void> {
+  const age = Math.floor((options.now ?? new Date()).getTime() / 1000) - signedAt;
+  if (age > SIGNATURE_MAX_AGE_SECONDS || age < -60) {
+    throw new HttpError(403, "The signature is too old or from the future. Sign the request again.");
+  }
+  let signer: Address;
+  try {
+    signer = await recoverTypedDataAddress({
+      domain: SIGNING_DOMAIN,
+      types: SIGNED_TYPES,
+      primaryType,
+      message: { ...message, signedAt: BigInt(signedAt) } as never,
+      signature,
+    });
+  } catch {
+    throw new HttpError(403, "The signature is not valid.");
+  }
+  if (!(await options.isController(owner, signer))) {
+    throw new HttpError(403, `The signing key does not control ${owner}.`);
+  }
+}
+
+const SIGNED_FIELDS = {
+  owner: isString,
+  contentHash: (v: unknown) => isHex(v) && v.length === 66,
+  signedAt: Number.isSafeInteger,
+  signature: (v: unknown) => isHex(v),
+};
+
+export async function verifyPublish(request: unknown, options: VerifyOptions): Promise<SignedPublish> {
+  if (!request || typeof request !== "object") throw new HttpError(400, "Expected a JSON object");
+  const r = request as Record<string, unknown>;
+  requireFields(r, {
+    ...SIGNED_FIELDS,
+    featureId: isString,
+    listing: isString,
+    synthetic: (v) => typeof v === "boolean",
+    nodes: (v) => Array.isArray(v) && v.length > 0,
+    edges: Array.isArray,
+    provenance: Array.isArray,
+  });
+  const signed = r as SignedPublish;
+  if (!isListingOf(signed.listing, signed.owner)) {
+    throw new HttpError(400, `The listing ${signed.listing} must be a subname of ${signed.owner}`);
+  }
+  if (contentHash(publishContent(signed)) !== signed.contentHash) {
+    throw new HttpError(400, "contentHash does not match the body");
+  }
+  await checkSigner(
+    "Publish",
+    { owner: signed.owner, featureId: signed.featureId, contentHash: signed.contentHash },
+    signed.signature,
+    signed.owner,
+    signed.signedAt,
+    options,
+  );
+  return signed;
+}
+
+export async function verifyModelCall(request: unknown, options: VerifyOptions): Promise<SignedModelCall> {
+  if (!request || typeof request !== "object") throw new HttpError(400, "Expected a JSON object");
+  const r = request as Record<string, unknown>;
+  requireFields(r, { ...SIGNED_FIELDS, task: (v) => v === "redact" || v === "extract", input: (v) => v !== undefined });
+  const signed = r as SignedModelCall;
+  if (contentHash(signed.input) !== signed.contentHash) {
+    throw new HttpError(400, "contentHash does not match the input");
+  }
+  await checkSigner(
+    "ModelCall",
+    { owner: signed.owner, task: signed.task, contentHash: signed.contentHash },
+    signed.signature,
+    signed.owner,
+    signed.signedAt,
+    options,
+  );
+  return signed;
+}
