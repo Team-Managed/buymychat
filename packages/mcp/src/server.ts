@@ -68,4 +68,24 @@ server.registerTool(
   ({ question, listing }) => reply(() => buyer.ask(question, listing)),
 );
 
+const product = z.enum(["pack", "chats"]).describe("pack: all of the listing's nodes as Markdown and JSON. chats: the redacted full chats behind it, as JSONL.");
+
+server.registerTool(
+  "buy",
+  {
+    description: "Buy a listing's Pack or Chats from this device's pocket and save it to .buymychat/ in this project. Returns the saved path, not the content. The price comes from ENS, is checked before paying, and counts against this session's spend cap.",
+    inputSchema: { listing, product },
+  },
+  ({ listing, product }) => reply(() => buyer.buy(listing, product)),
+);
+
+server.registerTool(
+  "download",
+  {
+    description: "Download a Pack or Chats again, free, from any device of the wallet that bought it.",
+    inputSchema: { listing, product },
+  },
+  ({ listing, product }) => reply(() => buyer.download(listing, product)),
+);
+
 await server.connect(new StdioServerTransport());
