@@ -3,7 +3,7 @@ import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
 import { createClientHederaSigner } from "@x402/hedera";
 import { ExactHederaScheme } from "@x402/hedera/exact/client";
 import type { DeviceFile } from "./device.ts";
-import { accountOf, type MirrorOptions } from "./pocket.ts";
+import { accountOf, type MirrorOptions } from "./mirror.ts";
 
 // The device pays x402 from its pocket (BMC-53): a Hedera cryptoTransfer signed by the device key alone. Blocky402,
 // the facilitator, submits it and pays the network fee, so a payment costs the device only its price.
