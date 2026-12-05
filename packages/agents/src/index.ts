@@ -5,5 +5,6 @@ export * from "./devices.ts";
 export * from "./free.ts";
 export * from "./ledger.ts";
 export * from "./model.ts";
+export * from "./names.ts";
 export * from "./publish.ts";
 export * from "./store.ts";

@@ -74,6 +74,57 @@ test("login: the owner approves in the page, the API gets the approval, and the 
   assert.equal(readDevice({ dir })?.name, "kunal.buymychat.eth");
 });
 
+test("login with claimLabel: the page signs ClaimName, the API registers the name, then the device is approved for it", async () => {
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bmc-claim-")), "buymychat");
+  const claims: Array<Record<string, unknown>> = [];
+  let claimed = false;
+  const fetchFn = (async (url: string, init?: RequestInit) => {
+    if (url === `${API}/api/names`) {
+      claims.push(JSON.parse(String(init?.body)));
+      claimed = true;
+      return Response.json({ name: "newbie.buymychat.eth", txHash: "0xabc" });
+    }
+    if (url === `${API}/api/devices`) return Response.json({ ok: true });
+    return stubMirror({})(url, init);
+  }) as FetchFn;
+
+  let pageUrl = "";
+  login({
+    claimLabel: "newbie",
+    apiUrl: API,
+    dir,
+    fetchFn,
+    openBrowser: false,
+    resolveName: async () => (claimed ? OWNER.address : null), // ENS shows the name only once it's claimed
+    log: () => {},
+    onUrl: (url) => { pageUrl = url; },
+    timeoutMs: 5_000,
+  }).catch(() => {}); // never finished here: it times out after the test
+  for (let i = 0; i < 50 && !pageUrl; i++) await new Promise((r) => setTimeout(r, 10));
+  const post = async (route: string, body: unknown = {}) => {
+    const response = await fetch(`${pageUrl}/${route}`, { method: "POST", body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() };
+  };
+
+  const config = JSON.parse((await (await fetch(pageUrl)).text()).match(/const config = (.*);\n/)![1]!);
+  assert.equal(config.name, "newbie.buymychat.eth");
+  assert.equal(config.claim, true);
+  assert.equal((await post("claim-signature", { signature: "0x00" })).status, 400); // no claim started yet
+
+  const { body } = await post("claim", { owner: OWNER.address });
+  assert.equal(body.typedData.primaryType, "ClaimName");
+  assert.equal(body.typedData.message.label, "newbie");
+  const { types, primaryType, message, domain } = body.typedData;
+  const signature = await OWNER.signTypedData({ domain, types: { ClaimName: types.ClaimName }, primaryType, message: { ...message, signedAt: BigInt(message.signedAt) } });
+  const reply = await post("claim-signature", { signature });
+  assert.deepEqual(reply, { status: 200, body: { name: "newbie.buymychat.eth", txHash: "0xabc" } });
+  assert.deepEqual(claims, [{ label: "newbie", owner: OWNER.address, signedAt: Number(message.signedAt), signature }]);
+
+  const approval = await OWNER.signTypedData({ domain: DEVICE_DOMAIN, types: DEVICE_TYPES, primaryType: "AuthorizeDevice", message: { owner: OWNER.address, device: config.device, expiresAt: BigInt(config.typedData.message.expiresAt) } });
+  assert.equal((await post("approval", { owner: OWNER.address, signature: approval })).status, 200);
+  assert.equal(readDevice({ dir })?.name, "newbie.buymychat.eth");
+});
+
 test("vault logout's revocation is signed by the device key and names its owner", async () => {
   const device = loadOrCreateDevice({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "bmc-logout-")) });
   const approved = { ...device, approval: { owner: OWNER.address, device: device.address, expiresAt: 2_000_000_000, signature: "0x00" as const } };
