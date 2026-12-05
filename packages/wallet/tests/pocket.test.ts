@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadOrCreateDevice, readDevice, type DeviceFile } from "../src/device.ts";
-import { pocketStatus, setupPocket, waitForAccount } from "../src/pocket.ts";
+import { pocketStatus, refill, setupPocket, waitForAccount } from "../src/pocket.ts";
 import { stubMirror } from "./helpers.ts";
 
 const OWNER = "0x99230d725DaEFb3571917661755feBB309822ECb";
@@ -49,4 +49,13 @@ test("setup saves the pocket and doesn't grant a second recovery allowance", asy
   assert.equal(result.recoveryTx, null);
   assert.equal(readDevice({ dir })?.pocket, "0.0.200");
   await assert.rejects(setupPocket({ ...device, approval: undefined }, { dir, fetchFn }), /no owner approval/);
+});
+
+test("refill stays inside the owner's budget and says why before sending anything", async () => {
+  const device = { ...approvedDevice(fs.mkdtempSync(path.join(os.tmpdir(), "bmc-pocket-"))), pocket: "0.0.200" };
+  const accounts = { [device.address.toLowerCase()]: { id: "0.0.200", tinybars: 1e8 }, [OWNER.toLowerCase()]: { id: "0.0.100", tinybars: 5e8 } };
+  await assert.rejects(refill(device, 0.2, { fetchFn: stubMirror(accounts) }), /no refill budget/);
+  await assert.rejects(refill(device, 0.6, { fetchFn: stubMirror(accounts, { "0.0.100>0.0.200": 50_000_000 }) }), /Only 0.5 HBAR is left/);
+  await assert.rejects(refill(device, 0, { fetchFn: stubMirror(accounts) }), /positive amount/);
+  await assert.rejects(refill(device, 0.2, { fetchFn: stubMirror({}) }), /no pocket yet/);
 });

@@ -59,6 +59,8 @@ test("login: the owner approves in the page, the API gets the approval, and the 
   assert.equal((await post("approval", { owner: OWNER.address, signature: await sign(OWNER) })).status, 200);
   assert.equal(registered.length, 1);
   assert.equal(readDevice({ dir })?.approval?.owner, OWNER.address);
+  assert.equal((await (await post("budget", { hbar: 0.5 })).json()).to, "0x000000000000000000000000000000000000016a");
+  assert.equal((await post("budget", { hbar: -1 })).status, 400);
 
   // The owner funded the pocket and already holds a recovery allowance, so no transaction is sent here.
   mirror = stubMirror(

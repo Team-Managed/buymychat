@@ -48,6 +48,8 @@ export function loginPage(config: LoginPageConfig): string {
     <li>Approve the device. MetaMask asks you to sign a message; there's no fee.<br><button id="approve" disabled>Approve</button><span class="out" id="approve-out"></span></li>
     <li>Fund its pocket with <input id="fund" type="number" step="0.1"> HBAR. The device pays for itself from this, and you can take it back at any time.<br>
       <button id="send" disabled>Fund the pocket</button><button class="link" id="skip" disabled>It's already funded</button><span class="out" id="fund-out"></span></li>
+    <li>Optional: let the device top itself up by up to <input id="budget" type="number" step="0.1" value="1"> HBAR from your wallet. Each budget change costs about 1.5 testnet HBAR, so you can also just fund the pocket again later.<br>
+      <button id="set-budget" disabled>Set a refill budget</button><span class="out" id="budget-out"></span></li>
     <li>Finish, and go back to your terminal.<br><button id="finish" disabled>Finish</button><span class="out" id="finish-out"></span></li>
   </ol>
 </main>
@@ -111,8 +113,16 @@ step("send", "fund-out", async () => {
   const r = await receipt(hash);
   if (r.status !== "0x1") throw new Error("The transfer failed on-chain.");
   return setup();
-}, ["finish"]);
-step("skip", "fund-out", setup, ["finish"]);
+}, ["finish", "set-budget"]);
+step("skip", "fund-out", setup, ["finish", "set-budget"]);
+step("set-budget", "budget-out", async () => {
+  const call = await post("budget", { hbar: Number($("budget").value) });
+  const hash = await eth.request({ method: "eth_sendTransaction", params: [{ from: me, ...call }] });
+  $("budget-out").textContent = "Waiting for the transaction…";
+  const r = await receipt(hash);
+  if (r.status !== "0x1") throw new Error("Setting the budget failed on-chain.");
+  return "Budget set. The device can refill itself by up to " + $("budget").value + " HBAR.";
+}, []);
 step("finish", "finish-out", async () => { await post("done"); return "Done. You can close this tab."; }, []);
 </script>
 </body>

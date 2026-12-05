@@ -1,9 +1,7 @@
-import { HASHSCAN_URL, login, pocketStatus, readDevice } from "@buymychat/wallet";
+import { HASHSCAN_URL, login, pocketStatus, readDevice, refill } from "@buymychat/wallet";
 
 // Device commands (BMC-53, BMC-54): approve this computer as a device of your ENS name, and look after its pocket.
 // cli.ts loads this file only for these commands, so the rest of the vault never loads the Hedera SDK.
-
-export const DEVICE_COMMANDS = new Set(["login", "device"]);
 
 const flag = (argv: string[], name: string) => {
   const i = argv.indexOf(name);
@@ -27,6 +25,12 @@ export async function runDeviceCli(argv: string[], runtime: { fetchFn?: typeof f
   if (!device) {
     console.error("This computer has no device key yet. Run: vault login --name <your-name.eth>");
     return 1;
+  }
+  if (argv[0] === "refill") {
+    const hbar = Number(argv[1]);
+    const result = await refill(device, hbar, { fetchFn: runtime.fetchFn });
+    console.log(JSON.stringify({ command: "refill", hbar, ...result, hashscan: `${HASHSCAN_URL}/transaction/${result.txId}` }, null, 2));
+    return 0;
   }
   const status = await pocketStatus(device, { fetchFn: runtime.fetchFn });
   console.log(

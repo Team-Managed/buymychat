@@ -9,6 +9,7 @@ import { approvalSigner, DEVICE_DOMAIN, DEVICE_TYPES, type DeviceApproval } from
 import { loadOrCreateDevice, saveDevice, type DeviceFile } from "./device.ts";
 import { HASHSCAN_URL, setupPocket, type FetchFn, type SetupOptions } from "./pocket.ts";
 import { loginPage } from "./login-page.ts";
+import { budgetCall } from "./owner-calls.ts";
 
 // vault login (BMC-54, Agent context §7.15). The device asks its owner for approval in MetaMask, on a page this
 // process serves on 127.0.0.1 until BMC-43's dashboard exists. The owner signs AuthorizeDevice and funds the
@@ -116,6 +117,11 @@ export function login(options: LoginOptions): Promise<LoginResult> {
         pocketUrl: `${HASHSCAN_URL}/account/${setup.pocket}`,
         recoveryUrl: setup.recoveryTx ? `${HASHSCAN_URL}/transaction/${setup.recoveryTx}` : null,
       };
+    },
+    budget: async ({ hbar }) => {
+      if (!device.approval) throw new Error("Approve the device first.");
+      if (typeof hbar !== "number" || !(hbar > 0) || hbar > 1000) throw new Error("Choose a budget between 0 and 1000 HBAR.");
+      return budgetCall(device.approval.owner, device.address, hbar);
     },
     done: async () => {
       if (!device.approval || !device.pocket) throw new Error("Approve the device and fund its pocket first.");

@@ -1,4 +1,4 @@
-import { AccountAllowanceApproveTransaction, AccountId, Client, Hbar, HbarUnit, PrivateKey } from "@hiero-ledger/sdk";
+import { AccountAllowanceApproveTransaction, AccountId, Client, Hbar, HbarUnit, PrivateKey, TransferTransaction } from "@hiero-ledger/sdk";
 import type { Address } from "viem";
 import { saveDevice, type DeviceFile, type DeviceOptions } from "./device.ts";
 
@@ -108,4 +108,28 @@ export async function setupPocket(device: DeviceFile, options: SetupOptions = {}
   // Blocky402 reads the payer's key from the mirror node, so give it time to catch up before the first payment.
   await sleep(options.settleMs ?? 10_000);
   return { device: saved, pocket, ownerAccount, recoveryTx };
+}
+
+/**
+ * Tops the pocket up from the owner's refill budget. The ledger enforces the cap; checking first gives the device a
+ * clear message instead of a failed, fee-charging transaction.
+ */
+export async function refill(device: DeviceFile, hbar: number, options: MirrorOptions = {}): Promise<{ txId: string; budgetLeftHbar: number }> {
+  if (!(hbar > 0)) throw new Error("Refill a positive amount of HBAR.");
+  const status = await pocketStatus(device, options);
+  if (!status.pocket || !status.ownerAccount) throw new Error("This device has no pocket yet. Run vault login.");
+  const budget = status.budgetHbar ?? 0;
+  if (budget === 0) throw new Error("There's no refill budget. The owner can set one in MetaMask during vault login.");
+  if (hbar > budget) throw new Error(`Only ${budget} HBAR is left in the refill budget.`);
+  const client = deviceClient({ ...device, pocket: status.pocket });
+  try {
+    const response = await new TransferTransaction()
+      .addApprovedHbarTransfer(status.ownerAccount, Hbar.from(-hbar, HbarUnit.Hbar))
+      .addHbarTransfer(status.pocket, Hbar.from(hbar, HbarUnit.Hbar))
+      .execute(client);
+    await response.getReceipt(client);
+    return { txId: response.transactionId.toString(), budgetLeftHbar: budget - hbar };
+  } finally {
+    client.close();
+  }
 }
