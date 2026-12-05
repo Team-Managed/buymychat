@@ -14,23 +14,22 @@ type ListingRecord = {
   askPrice: number | null;
   packPrice: number | null;
   tags: string[];
-  project: string | null;
   synthetic: boolean;
   status: "loading" | "ready" | "unavailable";
 };
 
-type ListingCardData = { listing: string; seller: string; project: string; title: string | null; synthetic: boolean; nodeCount: number };
+// project is the store's, live-checked against the members list (BMC-60); never the listing's own ENS record.
+type ListingCardData = { listing: string; seller: string; project: string | null; title: string | null; synthetic: boolean; nodeCount: number };
 
 const recordKeys = {
   description: "description",
   packPrice: "eth.buymychat.pack_price",
   tags: "eth.buymychat.tags",
-  project: "eth.buymychat.project",
   synthetic: "eth.buymychat.synthetic",
 } as const;
 
 function emptyRecord(): ListingRecord {
-  return { description: null, askPrice: null, packPrice: null, tags: [], project: null, synthetic: false, status: "loading" };
+  return { description: null, askPrice: null, packPrice: null, tags: [], synthetic: false, status: "loading" };
 }
 
 function readPrice(value: string | null) {
@@ -98,12 +97,11 @@ export default function ListingGrid({ initialListings, initialError }: { initial
           const values = await Promise.all(batch.map(async (listing) => {
             try {
               const name = normalize(listing.listing);
-              const [description, askPrice, packPrice, tags, project, synthetic] = await Promise.all([
+              const [description, askPrice, packPrice, tags, synthetic] = await Promise.all([
                 client.getEnsText({ name, key: recordKeys.description }),
                 readAskPrice(client, name),
                 client.getEnsText({ name, key: recordKeys.packPrice }),
                 client.getEnsText({ name, key: recordKeys.tags }),
-                client.getEnsText({ name, key: recordKeys.project }),
                 client.getEnsText({ name, key: recordKeys.synthetic }),
               ]);
               return [listing.listing, {
@@ -111,7 +109,6 @@ export default function ListingGrid({ initialListings, initialError }: { initial
                 askPrice: readPrice(askPrice),
                 packPrice: readPrice(packPrice),
                 tags: (tags ?? "").split(",").map((tag) => tag.trim()).filter(Boolean),
-                project: project?.trim() || null,
                 synthetic: synthetic?.trim().toLowerCase() === "true",
                 status: "ready",
               } satisfies ListingRecord] as const;
@@ -162,7 +159,7 @@ export default function ListingGrid({ initialListings, initialError }: { initial
                   <p className={styles.description}>{record.status === "loading" ? "Reading listing details from ENS…" : record.description || "No description is set for this listing."}</p>
                   <div className={styles.cardMeta}>
                     <span>Seller <b>{listing.seller}</b></span>
-                    <span>Project <b>{record.project || listing.project || "—"}</b></span>
+                    <span>Project <b>{listing.project || "—"}</b></span>
                   </div>
                   {record.tags.length ? <div className={styles.tags}>{record.tags.map((tag) => <span key={tag}>{tag}</span>)}</div> : null}
                   <div className={styles.prices}>

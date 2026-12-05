@@ -2,6 +2,7 @@ import { sha256, toBytes } from "viem";
 import { postToApi } from "./api-client.ts";
 import { signPublishChat, type TypedDataSigner } from "./sign.ts";
 import { redactChatCore, scanForLeaks, type ContextualPiiOptions, type RedactOptions } from "./redact-core.ts";
+import { antigravitySource, claudeCodeSource } from "./sources-core.ts";
 import type { ParsedChat, RedactionSpan, Turn } from "./types.ts";
 
 export function sha256Bytes(bytes: Uint8Array): string {
@@ -19,19 +20,19 @@ export function sha256Text(text: string): string {
 // Output is kept only from tools that work on the seller's own machine: terminal, files, todos, and the
 // user's own answers. Everything else is dropped: web, browser, connectors, subagent reports (they summarize
 // web pages), artifact reads, skills, chat listings, and any tool we don't know.
-const LOCAL_TOOLS = new Set([
-  // Claude Code
-  "Bash", "BashOutput", "Read", "Edit", "MultiEdit", "Write", "NotebookEdit", "NotebookRead",
-  "Glob", "Grep", "LS", "TodoWrite", "AskUserQuestion",
-  // Antigravity (local-agent)
-  "run_command", "command_status", "read_file", "view_file", "view_file_outline", "write_to_file",
-  "replace_file_content", "multi_replace_file_content", "list_dir", "find_by_name", "grep_search",
-]);
+// Each source adapter carries its own list (sources-core.ts).
+const LOCAL_TOOLS = new Set([...claudeCodeSource.localTools, ...antigravitySource.localTools]);
 export const DROPPED_THIRD_PARTY = "[DROPPED:third_party]";
 export const TOOL_OUTPUT_CAP = 2_000;
 
-/** Replaces the output of every tool that isn't a known local tool with a placeholder. The call itself stays. */
-export function dropThirdPartyOutput(turns: Turn[]): { turns: Turn[]; dropped: number; spans: RedactionSpan[] } {
+/**
+ * Replaces the output of every tool that isn't a known local tool with a placeholder. The call itself stays.
+ * `localTools` is the chat's source's allow list (a ChatSource's), or Claude Code's and Antigravity's by default.
+ */
+export function dropThirdPartyOutput(
+  turns: Turn[],
+  localTools: ReadonlySet<string> = LOCAL_TOOLS,
+): { turns: Turn[]; dropped: number; spans: RedactionSpan[] } {
   const toolNameById = new Map<string, string>();
   for (const turn of turns) {
     if (turn.toolName) toolNameById.set(turn.id, turn.toolName);
@@ -41,7 +42,7 @@ export function dropThirdPartyOutput(turns: Turn[]): { turns: Turn[]; dropped: n
   const out = turns.map((turn) => {
     if (turn.role !== "tool_result") return turn;
     const tool = turn.parentId ? toolNameById.get(turn.parentId) : undefined;
-    if (tool && LOCAL_TOOLS.has(tool)) return turn;
+    if (tool && localTools.has(tool)) return turn;
     dropped++;
     spans.push({
       turnId: turn.id,

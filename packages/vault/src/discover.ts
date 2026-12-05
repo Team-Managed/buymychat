@@ -19,7 +19,7 @@ export type DiscoveredChat = {
 };
 
 export type DiscoveryResult = {
-  source: "claude-code" | "conversation-service" | "allowlist" | "explicit";
+  source: "claude-code" | "conversation-service" | "allowlist" | "explicit" | "codex";
   chats: DiscoveredChat[];
   skipped: Array<{ id: string; reason: string }>;
 };
@@ -73,7 +73,7 @@ export function claudeCodeProjectDir(repoRoot: string = process.cwd()): string {
 }
 
 /** The repo's own folder plus every git worktree of it, which can live outside the repo folder. */
-function repoWorktrees(repoRoot: string): string[] {
+export function repoWorktrees(repoRoot: string): string[] {
   const roots = new Set([path.resolve(repoRoot)]);
   try {
     const list = execFileSync("git", ["-C", repoRoot, "worktree", "list", "--porcelain"], {
@@ -89,7 +89,7 @@ function repoWorktrees(repoRoot: string): string[] {
   return [...roots];
 }
 
-function isInside(folder: string, root: string): boolean {
+export function isInside(folder: string, root: string): boolean {
   const rel = path.relative(root, folder);
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }

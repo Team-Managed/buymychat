@@ -12,6 +12,7 @@ export const QUOTE_MAX_CHARS = 240;
 export type PublishBody = {
   owner: string;
   featureId: string;
+  /** The project's ENS name, or "" for none. The seller must be in its eth.buymychat.members (BMC-60). */
   project: string;
   listing: string;
   synthetic: boolean;
@@ -30,14 +31,6 @@ export function isNormalizedEnsName(name: string): boolean {
   }
 }
 
-// A project is any repo, named by an ENS name so it is unique across the whole market. By default it sits
-// under its seller: <package-name>.<seller>. Other sellers can publish into it only if the project's
-// ENS record eth.buymychat.members lists them (checked by the API), so teams of any size share one project.
-export function defaultProjectName(packageName: string, owner: string): string {
-  const label = packageName.toLowerCase().replace(/^@/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "project";
-  return `${label}.${owner}`;
-}
-
 /** A listing is a subname of its seller, so a seller can only publish under their own name. */
 export function isListingOf(listing: string, owner: string): boolean {
   return listing.length > owner.length + 1 && listing.endsWith(`.${owner}`);
@@ -48,7 +41,7 @@ export function buildPublishBody(
   featureId: string,
   target: { owner: string; listing: string; project: string },
 ): PublishBody {
-  if (!isNormalizedEnsName(target.project)) {
+  if (target.project && !isNormalizedEnsName(target.project)) {
     throw new Error(`The project "${target.project}" must be a normalized ENS name, like buymychat.${target.owner}`);
   }
   if (!isNormalizedEnsName(target.listing)) {
@@ -59,11 +52,11 @@ export function buildPublishBody(
   }
   const graph = getFeatureSubgraph(db, featureId, { status: "approved" });
   if (graph.nodes.length === 0) {
-    throw new Error(`Feature ${featureId} has no approved nodes. Approve them first, then publish.`);
+    throw new Error(`The listing ${featureId} has no approved nodes. Approve them first, then publish.`);
   }
   // The store takes the listing's title from the feature node, so a listing without it would have no title.
   if (!graph.nodes.some((node) => node.id === featureId)) {
-    throw new Error(`Approve the feature node ${featureId} itself before publishing: vault review ${featureId}`);
+    throw new Error(`Approve the listing's own node ${featureId} before publishing: buymychat review ${featureId}`);
   }
   // Fields are copied one by one, so a new column in the local graph never leaks by default.
   return {

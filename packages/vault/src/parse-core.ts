@@ -36,11 +36,12 @@ type RawRecord = {
   tool_calls?: unknown;
 };
 
-// The source id each format hashes with. Antigravity's chats are `local-agent` today; BMC-78 adopts `antigravity`.
-const SOURCE_IDS: Record<ChatMetadata["source"], string> = { "claude-code": "claude-code", "local-agent": "antigravity" };
+// The source id each format hashes with. Antigravity's chats are `local-agent` in ChatMetadata until the import
+// switches to the adapters (BMC-78); its adapter's id, `antigravity`, is what it already hashes with.
+const SOURCE_IDS: Record<ChatMetadata["source"] | "codex", string> = { "claude-code": "claude-code", "local-agent": "antigravity", codex: "codex" };
 
 /** A chat's id: a hash of the source agent plus that agent's own session id (Agent context §9). */
-export function chatHash(source: ChatMetadata["source"], sessionId: string): string {
+export function chatHash(source: ChatMetadata["source"] | "codex", sessionId: string): string {
   return sha256(toBytes(`${SOURCE_IDS[source]}:${sessionId}`)).slice(2, 18);
 }
 
@@ -293,7 +294,8 @@ function toolResultText(content: unknown): string {
     .join("\n");
 }
 
-function repoRelativeCwd(cwd: unknown, repoRoot: string | undefined): string | undefined {
+/** The working folder relative to the repo root, or undefined when it's outside it. */
+export function repoRelativeCwd(cwd: unknown, repoRoot: string | undefined): string | undefined {
   if (typeof cwd !== "string" || !repoRoot) {
     return undefined;
   }
