@@ -1,7 +1,7 @@
 import "server-only";
-import { getSql, handleListings, liveProject, sepoliaClient, type ListingSummary } from "@buymychat/agents";
+import { getSql, handleListings, sepoliaClient, type ListingSummary } from "@buymychat/agents";
 import { normalize } from "viem/ens";
-import { isCurrentMember, projectMembers } from "@/lib/api";
+import { isMember, projectMembers } from "@/lib/api";
 import { parseGithub, type GithubRef } from "@/lib/github";
 import { askPriceFrom, usdPrice } from "@/lib/listing-ens";
 
@@ -59,10 +59,9 @@ async function readTexts(name: string, keys: string[]): Promise<Record<string, s
 }
 
 async function toCard(summary: ListingSummary): Promise<ListingCard> {
-  const [texts, project] = await Promise.all([
-    readTexts(summary.listing, CARD_KEYS),
-    liveProject(summary.project, summary.seller, isCurrentMember),
-  ]);
+  // handleListings ran with the live membership check, so this is the project only while the seller is a member.
+  const project = summary.project;
+  const texts = await readTexts(summary.listing, CARD_KEYS);
   // The repo can be the listing's own or, while the project tag shows, the project's (Agent context 7.8).
   const github = parseGithub(texts?.["com.github"]) ?? (project ? parseGithub((await readTexts(project, ["com.github"]))?.["com.github"]) : null);
   return {
@@ -82,12 +81,12 @@ async function toCard(summary: ListingSummary): Promise<ListingCard> {
 export async function loadListings(filters: { q?: string; seller?: string; project?: string }): Promise<ListingsPage> {
   const sql = getSql();
   const [first, members, broker] = await Promise.all([
-    handleListings(sql, filters, isCurrentMember),
+    handleListings(sql, filters, isMember),
     filters.project ? projectMembers(filters.project.toLowerCase()).catch(() => null) : null,
     readTexts(BROKER, ["eth.buymychat.ask_price", "eth.buymychat.price"]),
   ]);
   // Neon's HTTP driver drops a request now and then ("fetch failed"), so a 500 gets one more try.
-  const result = first.status === 500 ? await handleListings(sql, filters, isCurrentMember) : first;
+  const result = first.status === 500 ? await handleListings(sql, filters, isMember) : first;
   const brokerPrice = usdPrice(askPriceFrom(broker ?? {}));
   if (result.status !== 200) {
     const error = result.status === 400 ? String(result.body.error) : "Listings are unavailable right now. Try again in a moment.";

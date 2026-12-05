@@ -36,13 +36,8 @@ export function handleListings(
       ...(ranked ? { listings: ranked } : {}),
     });
     if (ranked) listings.sort((a, b) => ranked.indexOf(a.listing) - ranked.indexOf(b.listing));
-    return { listings: filters.project && isMember ? await currentMembersOnly(listings, isMember) : listings };
+    return { listings: await withLiveProjects(listings, isMember, Boolean(filters.project)) };
   });
-}
-
-async function currentMembersOnly(listings: ListingSummary[], isMember: MembershipCheck): Promise<ListingSummary[]> {
-  const kept = await Promise.all(listings.map(async (l) => ((await liveProject(l.project, l.seller, isMember)) ? l : null)));
-  return kept.filter((l): l is ListingSummary => l !== null);
 }
 
 /** The 404 for a name the store doesn't hold: "withdrawn" once its seller withdrew it (BMC-80), else "not published". */
@@ -64,16 +59,25 @@ export function handlePreview(sql: Sql, name: string): Promise<HandlerResult> {
  * seller is still in the project's eth.buymychat.members. Never the listing's own eth.buymychat.project record, which
  * the seller writes freely. Shared by /l/<name> and /listings (BMC-22). An ENS failure hides the tag rather than guess.
  */
-export async function liveProject(project: string, seller: string, isMember: MembershipCheck): Promise<string | null> {
+export async function liveProject(project: string | null, seller: string, isMember: MembershipCheck): Promise<string | null> {
   if (!project) return null;
   return (await isMember(project, seller).catch(() => false)) ? project : null;
+}
+
+/**
+ * Each listing's project tag, live: a seller removed from a project's members leaves its view (and its filter) but
+ * stays on sale. Without a members check the store's tags pass through as they are.
+ */
+async function withLiveProjects(listings: ListingSummary[], isMember: MembershipCheck | undefined, dropOthers: boolean): Promise<ListingSummary[]> {
+  if (!isMember) return listings;
+  const live = await Promise.all(listings.map(async (l) => ({ ...l, project: await liveProject(l.project, l.seller, isMember) })));
+  return dropOthers ? live.filter((l) => l.project) : live;
 }
 
 export function handleProject(sql: Sql, project: string, isMember?: MembershipCheck): Promise<HandlerResult> {
   return respond("project", async () => {
     const name = project.toLowerCase();
-    const stored = await listListings(sql, { project: name });
-    const listings = isMember ? await currentMembersOnly(stored, isMember) : stored;
+    const listings = await withLiveProjects(await listListings(sql, { project: name }), isMember, true);
     if (listings.length === 0) throw new HttpError(404, `Nothing is published for ${project}`);
     return { project: name, sellers: [...new Set(listings.map((l) => l.seller))], listings };
   });
