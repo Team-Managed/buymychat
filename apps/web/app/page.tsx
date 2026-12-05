@@ -108,7 +108,7 @@ export default function HomePage() {
             </details>
             <details>
               <summary>How are listings priced?</summary>
-              <p>Creators set their listing prices. Purchases use x402 payments on Hedera; forked knowledge packs can also pay royalties to upstream creators.</p>
+              <p>Sellers set a price for each product: Ask, Pack and Chats. Every sale pays the seller in full, with x402 on Hedera.</p>
             </details>
             <details>
               <summary>Which chains are involved?</summary>

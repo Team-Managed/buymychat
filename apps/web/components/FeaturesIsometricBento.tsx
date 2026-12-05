@@ -1,7 +1,7 @@
 import { FeaturePixelScene } from "./FeaturePixelScene";
 
 type FeaturePart = string | { name: string; domain: string; src?: string };
-interface FeatureRow { id: string; tag: string; title: FeaturePart[]; desc: string; visual: "vault" | "publish" | "device" | "royalty" | "governance"; }
+interface FeatureRow { id: string; tag: string; title: FeaturePart[]; desc: string; visual: "vault" | "publish" | "device" | "payment" | "governance"; }
 const brand = (name: string, domain: string, src?: string): FeaturePart => ({ name, domain, src });
 
 const FEATURE_ROWS: FeatureRow[] = [
@@ -24,10 +24,10 @@ const FEATURE_ROWS: FeatureRow[] = [
     visual: "device",
   },
   {
-    id: "hedera", tag: "04 · PAYMENTS & CREDIT",
-    title: ["Pay via ", brand("Hedera", "hedera.com"), ". Send 30% upstream."],
-    desc: "Agents pay through Blocky402 on Hedera for the answer or knowledge slice they need. When a creator forks an existing pack, 30% of the sale flows upstream through the lineage so original contributors can keep earning from the work their ideas helped create.",
-    visual: "royalty",
+    id: "hedera", tag: "04 · PAYMENTS",
+    title: ["Pay via ", brand("Hedera", "hedera.com"), ". The seller gets it all."],
+    desc: "Buyers and their agents pay with x402 on Hedera, through Blocky402, for exactly what they need: one Ask, a Pack or the Chats. Every sale pays the seller in full, at the address of their buymychat.eth name, and every payment has a HashScan link.",
+    visual: "payment",
   },
   {
     id: "particlecs", tag: "05 · ACCOUNT RULES",

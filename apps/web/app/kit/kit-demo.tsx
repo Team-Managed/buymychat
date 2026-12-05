@@ -95,7 +95,7 @@ export default function KitDemo() {
                 label="Example records"
                 items={[
                   { id: 'overview', label: 'Overview', content: <p className="token-note">One feature, one listing, clear provenance.</p> },
-                  { id: 'lineage', label: 'Lineage', content: <p className="token-note">Parent records and royalty paths belong together.</p> },
+                  { id: 'chats', label: 'Chats', content: <p className="token-note">Redacted full chats, approved one by one by the seller.</p> },
                   { id: 'activity', label: 'Activity', content: <p className="token-note">Recent ledger events with readable timestamps.</p> },
                 ]}
               />

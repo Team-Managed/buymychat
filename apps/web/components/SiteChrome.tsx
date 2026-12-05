@@ -27,7 +27,7 @@ export function SiteFooter() {
               <a className="home-brand" href="/">
                 <img src="/brand/app-icon.svg" alt="" />
               </a>
-              <p>Turn expired coding-agent sessions into verifiable, forkable knowledge packs with upstream royalties.</p>
+              <p>Sell what your coding-agent chats learned before they expire. Agents buy it with x402 on Hedera.</p>
             </div>
             <div className="footer-col">
               <span className="footer-col-title">Product</span>

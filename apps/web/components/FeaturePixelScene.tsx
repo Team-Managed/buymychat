@@ -3,13 +3,13 @@
 import { useEffect, useRef } from "react";
 import { animateWhenVisible } from "./animate-when-visible";
 
-type Scene = "vault" | "publish" | "device" | "royalty" | "governance";
+type Scene = "vault" | "publish" | "device" | "payment" | "governance";
 const COLORS = ["#FDFCDC", "#00AFB9", "#0081A7", "#FED9B7", "#F07167", "#00AFB9", "#FDFCDC"];
 const LABELS: Record<Scene, string> = {
   vault: "Pixel rows of Claude Code, Codex, and Antigravity sessions flow through redaction into Neon Cloud Store",
   publish: "Approved notes move from review into the store",
   device: "Kunal and Tyra ENS names connect through diagonal pixel branches to a shared project with the Claude Code logo",
-  royalty: "A sale flows to the original creator and the new seller",
+  payment: "A payment crosses a pixel bridge from the buyer to the seller",
   governance: "A vertical pixel graph branches from one connected device to several listing nodes",
 };
 const BRAND_MARKS = {
@@ -203,7 +203,7 @@ export function FeaturePixelScene({ kind }: { kind: Scene }) {
               y = middle + offset * rows * (1 - converge * 0.92) + wave * 0.28;
               if (x > 0.43 && x < 0.57 && strand !== 3) continue;
               if (Math.abs(x - 0.5) < 0.09) color = "#FED9B7";
-            } else if (kind === "royalty") {
+            } else if (kind === "payment") {
               const spread = x < 0.52 ? 0.16 : 0.16 + ((x - 0.52) / 0.48) * 0.68;
               const branch = x < 0.52 ? 0 : strand < 3 ? -1 : strand > 3 ? 1 : 0;
               y = middle + offset * rows * spread + branch * Math.max(0, x - 0.52) * rows * 0.6 + wave * 0.2;
@@ -357,7 +357,7 @@ export function FeaturePixelScene({ kind }: { kind: Scene }) {
           ctx.font = "700 8px ui-monospace, SFMono-Regular, Consolas, monospace";
           ctx.textAlign = "center";
           ctx.fillText("SHARED PROJECT", 192, 166);
-        } else if (kind === "royalty") {
+        } else if (kind === "payment") {
           ctx.clearRect(0, 0, width, height);
           ctx.save();
           ctx.translate(width / 2, height / 2);
@@ -399,7 +399,7 @@ export function FeaturePixelScene({ kind }: { kind: Scene }) {
           ctx.font = "700 8px ui-monospace, SFMono-Regular, Consolas, monospace";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillText("30% UPSTREAM", width / 2, 188);
+          ctx.fillText("PAID TO THE SELLER", width / 2, 188);
         } else if (kind === "governance") {
           ctx.clearRect(0, 0, width, height);
           const drawPixelPath = (points: Array<[number, number]>, color: string, seed: number) => {
