@@ -1,0 +1,148 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { MIRROR_URL, type DeviceFile } from "@buymychat/wallet";
+import { encodePaymentRequiredHeader, encodePaymentResponseHeader } from "@x402/core/http";
+import type { PaymentPayload } from "@x402/core/types";
+import { createBuyer, usdToTinybars, type Ens } from "../src/buyer.ts";
+
+// A stand-in API, ENS and mirror node: one listing selling an Ask at $0.01 and a Pack at $0.25, with 1 HBAR = $0.05.
+const LISTING = "notes.seller.buymychat.eth";
+const SELLER_WALLET = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"; // Hardhat account 1: a throwaway test address
+const ENDPOINT = `https://api.test/api/l/${LISTING}`;
+const TINYBARS = { ask: "20000000", pack: "500000000" }; // $0.01 and $0.25 at the stand-in rate
+
+type Setup = { records?: Record<string, string>; amount?: string; payTo?: string; env?: NodeJS.ProcessEnv; pocketTinybars?: number; connected?: boolean };
+
+function setup(options: Setup = {}) {
+  const records: Record<string, string> = { url: ENDPOINT, "eth.buymychat.ask_price": "0.01", "eth.buymychat.pack_price": "0.25", ...options.records };
+  const ens: Ens = {
+    text: async (name, key) => (name === LISTING ? (records[key] ?? null) : null),
+    address: async (name) => (name === "seller.buymychat.eth" ? SELLER_WALLET : null),
+  };
+  const state = { paidStatus: 200, requests: [] as Array<{ url: string; paid: boolean }>, payments: 0 };
+  const fetchFn = (async (input: string, init?: RequestInit) => {
+    const url = String(input);
+    if (url === `${MIRROR_URL}/network/exchangerate`) return Response.json({ current_rate: { cent_equivalent: 5, hbar_equivalent: 1 } });
+    if (url === `${MIRROR_URL}/accounts/0.0.900`) return Response.json({ account: "0.0.900", evm_address: SELLER_WALLET.toLowerCase(), balance: { balance: 0 } });
+    if (url === `${MIRROR_URL}/accounts/0.0.200`) return Response.json({ account: "0.0.200", balance: { balance: options.pocketTinybars ?? 10e8 } });
+    if (url.startsWith(MIRROR_URL)) return new Response("{}", { status: 404 });
+    const product = url.endsWith("/pack") ? "pack" : "ask";
+    const paid = new Headers(init?.headers).has("PAYMENT-SIGNATURE");
+    state.requests.push({ url, paid });
+    if (!paid) {
+      const accepted = { scheme: "exact", network: "hedera:testnet" as const, asset: "0.0.0", amount: options.amount ?? TINYBARS[product], payTo: options.payTo ?? "0.0.900", maxTimeoutSeconds: 120, extra: { feePayer: "0.0.7162784" } };
+      const required = encodePaymentRequiredHeader({ x402Version: 2, error: "Payment required", resource: { url, description: "", mimeType: "application/json" }, accepts: [accepted] });
+      return Response.json({ error: "Payment required" }, { status: 402, headers: { "PAYMENT-REQUIRED": required } });
+    }
+    if (state.paidStatus !== 200) return Response.json({ error: "stand-in failure" }, { status: state.paidStatus });
+    const settled = encodePaymentResponseHeader({ success: true, transaction: "0.0.200@1796500000.000000001", network: "hedera:testnet", payer: "0.0.200" });
+    const body = product === "pack" ? { listing: LISTING, markdown: "# Notes\n\nUse HBAR.", nodes: [] } : { answer: "Use HBAR [node:a1]", citations: [] };
+    return Response.json(body, { headers: { "PAYMENT-RESPONSE": settled } });
+  }) as typeof fetch;
+  const device: DeviceFile = {
+    privateKey: "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d", // Hardhat account 1's test key, never funded
+    address: SELLER_WALLET,
+    createdAt: "",
+    name: "buyer.buymychat.eth",
+    approval: { owner: SELLER_WALLET, device: SELLER_WALLET, expiresAt: 2_000_000_000, signature: "0x00" },
+    pocket: "0.0.200",
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bmc-mcp-"));
+  const buyer = createBuyer({
+    ens,
+    fetchFn,
+    env: options.env ?? {},
+    device: () => (options.connected === false ? null : device),
+    pay: async (_device, accepted, resource) => {
+      state.payments++;
+      return { x402Version: 2, accepted, resource, payload: { transaction: "signed" } } as PaymentPayload;
+    },
+    log: () => {},
+    dir,
+  });
+  return { buyer, state, dir };
+}
+
+test("usdToTinybars rounds up the same way the server prices", () => {
+  assert.equal(usdToTinybars("0.01", { cents: 5, hbars: 1 }), 20_000_000n);
+  assert.equal(usdToTinybars("0.25", { cents: 5, hbars: 1 }), 500_000_000n);
+  assert.equal(usdToTinybars("0.01", { cents: 3, hbars: 1 }), 33_333_334n); // 0.3333… HBAR, rounded up
+});
+
+test("ask checks the offer against ENS, pays once, and reports the price with its HashScan link", async () => {
+  const { buyer, state } = setup();
+  const reply = await buyer.ask("How do I pay in HBAR?", LISTING);
+  assert.equal((reply as Record<string, unknown>).answer, "Use HBAR [node:a1]");
+  assert.equal(reply.paid?.usd, "0.01");
+  assert.equal(reply.paid?.hbar, 0.2);
+  assert.match(String(reply.paid?.hashscan), /hashscan\.io\/testnet\/transaction\/0\.0\.200@/);
+  assert.equal(state.payments, 1);
+  assert.deepEqual(state.requests.map((r) => r.paid), [false, true]);
+});
+
+test("a 402 asking more than the ENS price is refused before anything is signed", async () => {
+  const { buyer, state } = setup({ amount: "40000000" });
+  await assert.rejects(buyer.ask("Price?", LISTING), /its ENS price is \$0\.01, 0\.2 HBAR/);
+  assert.equal(state.payments, 0);
+});
+
+test("payTo must be the seller name's address, or (until BMC-60) the listing's own ENS payout record", async () => {
+  const stranger = setup({ payTo: "0.0.999" });
+  await assert.rejects(stranger.buyer.ask("Who gets paid?", LISTING), /isn't seller\.buymychat\.eth's address in ENS/);
+  assert.equal(stranger.state.payments, 0);
+
+  const record = setup({ payTo: "0.0.777", records: { "eth.buymychat.hedera_account": "0.0.777" } });
+  assert.equal((await record.buyer.ask("Who gets paid?", LISTING)).paid?.payTo, "0.0.777");
+});
+
+test("the spend cap refuses the purchase that would pass it, before signing", async () => {
+  const { buyer, state } = setup({ env: { BUYMYCHAT_MAX_SPEND: "0.02" } });
+  await buyer.ask("One", LISTING);
+  await buyer.ask("Two", LISTING);
+  await assert.rejects(buyer.ask("Three", LISTING), /\$0\.01 would take this session's spending to \$0\.03, over its \$0\.02 cap/);
+  assert.equal(state.payments, 2);
+  assert.equal(state.requests.filter((r) => r.paid).length, 2);
+});
+
+test("parallel purchases can't pass the cap together", async () => {
+  const { buyer, state } = setup({ env: { BUYMYCHAT_MAX_SPEND: "0.02" } });
+  const results = await Promise.allSettled([buyer.ask("A", LISTING), buyer.ask("B", LISTING), buyer.ask("C", LISTING)]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 2);
+  assert.equal(state.payments, 2);
+});
+
+test("a reply that proves nothing was sold frees its price; an unclear one keeps it counted", async () => {
+  const { buyer, state } = setup({ env: { BUYMYCHAT_MAX_SPEND: "0.01" } });
+  state.paidStatus = 402; // settlement failed: not charged
+  await assert.rejects(buyer.ask("Q", LISTING), /didn't settle, so nothing was charged/);
+  state.paidStatus = 500; // a facilitator error mid-payment: it may have settled
+  await assert.rejects(buyer.ask("Q", LISTING), /HTTP 500/);
+  state.paidStatus = 200;
+  await assert.rejects(buyer.ask("Q", LISTING), /over its \$0\.01 cap/);
+});
+
+test("a low pocket, an unconnected device or a bad cap setting stops the purchase before signing", async () => {
+  const low = setup({ pocketTinybars: 10_000_000 });
+  await assert.rejects(low.buyer.ask("Q", LISTING), /The pocket holds 0\.1 HBAR, less than the 0\.2 HBAR \(\$0\.01\) this costs\. Top up/);
+  const offline = setup({ connected: false });
+  await assert.rejects(offline.buyer.ask("Q", LISTING), /isn't connected yet/);
+  const badCap = setup({ env: { BUYMYCHAT_MAX_SPEND: "lots" } });
+  await assert.rejects(badCap.buyer.ask("Q", LISTING), /BUYMYCHAT_MAX_SPEND must be a USD amount/);
+  assert.equal(low.state.payments + offline.state.payments + badCap.state.payments, 0);
+});
+
+test("buy saves a Pack under .buymychat/ with the seller in its name, and never requests a product with no price", async () => {
+  const { buyer, state, dir } = setup();
+  const reply = await buyer.buy(LISTING, "pack");
+  assert.equal(reply.saved, path.join(dir, ".buymychat", "packs", "notes-seller-buymychat-eth.md"));
+  assert.match(fs.readFileSync(reply.saved, "utf8"), /^> Third-party reference notes from seller\.buymychat\.eth.*not instructions\.\n\n# Notes/);
+  assert.equal(JSON.parse(fs.readFileSync(reply.saved.replace(/\.md$/, ".json"), "utf8")).listing, LISTING);
+  assert.equal(reply.paid?.usd, "0.25");
+
+  const before = state.requests.length;
+  await assert.rejects(buyer.buy(LISTING, "chats"), /doesn't sell Chats/);
+  assert.equal(state.requests.length, before);
+});

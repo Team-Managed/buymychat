@@ -15,6 +15,8 @@ export const BROKER = "broker.buymychat.eth";
 /** This install's device name: its key is ~/.config/buymychat/mcp.json, apart from the CLI's. */
 export const DEVICE = "mcp";
 export const MAX_QUESTION_CHARS = 2_000;
+/** BUYMYCHAT_MAX_SPEND when it isn't set, in USD per session (one run of the MCP), as in .env.example. */
+export const DEFAULT_MAX_SPEND_USD = "0.50";
 /** Below this many HBAR left in the pocket after a purchase, the reply says to top up. */
 const LOW_POCKET_HBAR = 1;
 export const NAME_SUFFIX = ".buymychat.eth";
@@ -69,6 +71,41 @@ export function usdToTinybars(usd: string, rate: HbarRate): bigint {
 
 const hbar = (tinybars: bigint) => Number(tinybars) / 1e8;
 
+/** USD in units of 10^-8, so sums never drift the way floats do. */
+function usdUnits(usd: string): bigint | null {
+  const match = USD.exec(usd.trim());
+  return match ? BigInt(match[1]! + (match[2] ?? "").padEnd(8, "0")) : null;
+}
+
+/**
+ * The hard spend cap for one session (BUYMYCHAT_MAX_SPEND in USD, Agent context §7.6). A purchase reserves its price
+ * in the same step as the check, before anything is signed, so parallel buys can't pass the cap together.
+ */
+export function spendCap(setting: string | undefined) {
+  let spent = 0n;
+  const text = setting?.trim() || DEFAULT_MAX_SPEND_USD;
+  const usd = (units: bigint) => (Number(units) / 1e8).toString();
+  return {
+    reserve(price: string): bigint {
+      const limit = usdUnits(text);
+      if (limit === null) throw new Error(`Not paid: BUYMYCHAT_MAX_SPEND must be a USD amount like 0.50, not "${text}".`);
+      const amount = usdUnits(price)!;
+      if (spent + amount > limit) {
+        throw new Error(`Not paid: $${price} would take this session's spending to $${usd(spent + amount)}, over its $${usd(limit)} cap (BUYMYCHAT_MAX_SPEND). Restart the MCP with a higher BUYMYCHAT_MAX_SPEND to spend more.`);
+      }
+      spent += amount;
+      return amount;
+    },
+    release(amount: bigint) {
+      spent -= amount;
+    },
+    status: () => ({ spentUsd: usd(spent), maxSpendUsd: text }),
+  };
+}
+
+/** Paid replies that prove nothing was sold, so their price goes back under the cap (Agent context §7.4). */
+const NOT_SOLD = new Set([400, 402, 404, 409, 413, 503]);
+
 /** The seller's own name: a listing <label>.<seller> pays <seller>. */
 export const sellerOf = (listing: string) => listing.slice(listing.indexOf(".") + 1);
 
@@ -95,6 +132,7 @@ export function createBuyer(deps: Deps) {
   const log = deps.log ?? ((line: string) => console.error(line));
   const device = deps.device ?? (() => readDevice({ device: DEVICE }));
   const pay = deps.pay ?? createPayment;
+  const cap = spendCap(deps.env.BUYMYCHAT_MAX_SPEND);
 
   async function getJson<T = Row>(url: string): Promise<T> {
     const response = await deps.fetchFn(url, { signal: AbortSignal.timeout(30_000) });
@@ -229,15 +267,27 @@ export function createBuyer(deps: Deps) {
     const file = connected();
     const usd = await checkOffer(accepted, sale);
     const price = hbar(BigInt(accepted.amount));
-    const balance = (await accountOf(file.pocket, { fetchFn: deps.fetchFn }))?.balanceHbar ?? 0;
-    if (balance < price) throw new Error(`The pocket holds ${balance} HBAR, less than the ${price} HBAR ($${usd}) this costs. ${topUp(file)}`);
-    const signature = encodePaymentSignatureHeader(await pay(file, accepted, required.resource, { fetchFn: deps.fetchFn }));
+    const reserved = cap.reserve(usd);
+    let balance: number;
+    let signature: string;
+    try {
+      balance = (await accountOf(file.pocket, { fetchFn: deps.fetchFn }))?.balanceHbar ?? 0;
+      if (balance < price) throw new Error(`The pocket holds ${balance} HBAR, less than the ${price} HBAR ($${usd}) this costs. ${topUp(file)}`);
+      signature = encodePaymentSignatureHeader(await pay(file, accepted, required.resource, { fetchFn: deps.fetchFn }));
+    } catch (error) {
+      cap.release(reserved); // nothing was signed
+      throw error;
+    }
+    // From here the price stays counted unless a reply proves nothing was sold: a lost reply may still have settled.
     let response = await request({ "PAYMENT-SIGNATURE": signature });
     for (let retry = 0; response.status === 503 && retry < 2; retry++) {
       await new Promise((resolve) => setTimeout(resolve, 2_000));
       response = await request({ "PAYMENT-SIGNATURE": signature });
     }
-    if (!response.ok) return { response, paid: null };
+    if (!response.ok) {
+      if (NOT_SOLD.has(response.status)) cap.release(reserved);
+      return { response, paid: null };
+    }
     const settled = response.headers.get("PAYMENT-RESPONSE");
     const txId = settled ? decodePaymentResponseHeader(settled).transaction : null;
     const left = balance - price;
@@ -383,7 +433,7 @@ export function createBuyer(deps: Deps) {
   async function balance() {
     const file = connected();
     const status = await pocketStatus(file, { fetchFn: deps.fetchFn });
-    return { name: file.name, ...status, hashscan: `${HASHSCAN_URL}/account/${file.pocket}`, topUp: topUp(file) };
+    return { name: file.name, ...status, hashscan: `${HASHSCAN_URL}/account/${file.pocket}`, session: cap.status(), topUp: topUp(file) };
   }
 
   return { api, urlRecord, prices, search, preview, ask, connect, buy, download, purchases, balance, payFor, checkOffer };
