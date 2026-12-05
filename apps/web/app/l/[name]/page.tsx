@@ -1,11 +1,13 @@
 import { notFound } from "next/navigation";
 import BrowserPurchaseActions from "@/components/BrowserPurchaseActions";
-import { Price, SyntheticBadge } from "@/components/ui/domain";
+import { NodeTypeChip, Price, SyntheticBadge } from "@/components/ui/domain";
 import { EnsName } from "@/components/ui/ens-name";
 import { shortenAddress } from "@/lib/format-address";
 import RecentListingSales from "./recent-sales";
 import styles from "./listing-purchase.module.css";
 import { loadListing } from "./listing-data";
+import ListingGraph from "./listing-graph";
+import { groupByType } from "./graph-data";
 
 // A newly published listing shows up within 30 seconds (Agent context 7.4).
 export const revalidate = 30;
@@ -18,14 +20,7 @@ function maxSpendUsdFromEnvironment() {
 export default async function ListingPurchasePage({ params }: { params: Promise<{ name: string }> }) {
   const listing = await loadListing((await params).name);
   if (listing.state !== "published") notFound();
-  const preview = { feature: { listing: listing.name }, ...listing.graph };
-  const { title, seller, sellerAddress, project, synthetic, prices } = listing;
-  const sampleNodes = preview.nodes.slice(0, 5);
-  const sampleRelations = preview.edges.slice(0, 5);
-  const nodeTitles = new Map(preview.nodes.map((node) => [node.id, node.title]));
-  const titleForNode = (id: string) => nodeTitles.get(id)
-    ?? preview.nodes.find((node) => node.id.startsWith(id) || id.startsWith(node.id))?.title
-    ?? "Related node";
+  const { title, seller, sellerAddress, project, synthetic, prices, graph } = listing;
   return (
     <main className={styles.page}>
       <div className={styles.layout}>
@@ -51,41 +46,27 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
           </div>
           {listing.ens ? null : <p className={styles.empty} role="status">The ENS records couldn&apos;t be read just now, so prices are hidden and nothing is for sale. Reload in a moment.</p>}
           {listing.tags.length ? <div className={styles.tags}>{listing.tags.map((tag) => <span key={tag}>{tag}</span>)}</div> : null}
-          <section className={styles.preview} aria-label="Small public listing preview">
-            <div className={styles.previewColumns}>
-              <section className={styles.previewColumn} aria-labelledby="free-preview-title">
-                <div className={styles.previewColumnHead}>
-                  <div><p className={styles.sectionKicker}>Free preview</p><h2 id="free-preview-title">A few node titles</h2></div>
-                  <span className={styles.previewCount}>{sampleNodes.length} samples</span>
-                </div>
-                <p className={styles.previewNote}>A graph node is one useful piece from a build chat, such as a decision, a fix, or a dead end.</p>
-                {sampleNodes.length ? (
-                  <ul className={styles.previewList}>{sampleNodes.map((node) => (
-                    <li key={node.id}><span>{node.type.replaceAll("_", " ")}</span><strong>{node.title}</strong></li>
-                  ))}</ul>
-                ) : <p className={styles.previewNote}>No public preview titles are available.</p>}
-              </section>
-              <section className={styles.previewColumn} aria-labelledby="graph-relations-title">
-                <div className={styles.previewColumnHead}>
-                  <div><p className={styles.sectionKicker}>Graph relation</p><h2 id="graph-relations-title">A few connections</h2></div>
-                  <span className={styles.previewCount}>{sampleRelations.length} samples</span>
-                </div>
-                <p className={styles.previewNote}>A relation shows how two pieces of build knowledge connect.</p>
-                {sampleRelations.length ? (
-                  <ul className={styles.relationList}>{sampleRelations.map((relation, index) => (
-                    <li key={`${relation.src}-${relation.dst}-${relation.type}-${index}`}>
-                      <strong>{titleForNode(relation.src)}</strong>
-                      <span>{relation.type.replaceAll("_", " ")}</span>
-                      <strong>{titleForNode(relation.dst)}</strong>
-                    </li>
-                  ))}</ul>
-                ) : <p className={styles.previewNote}>No public graph connections are available.</p>}
-              </section>
-            </div>
-          </section>
-          <RecentListingSales listing={listing.name} />
         </section>
         <BrowserPurchaseActions listing={listing.name} synthetic={synthetic} maxSpendUsd={maxSpendUsdFromEnvironment()} />
+      </div>
+      <div className={styles.wide}>
+        <section className={styles.preview} aria-labelledby="graph-title">
+          <div className={styles.previewColumnHead}>
+            <div><p className={styles.sectionKicker}>Free preview</p><h2 id="graph-title">The graph</h2></div>
+            <span className={styles.previewCount}>{graph.nodes.length} nodes · {graph.edges.length} links</span>
+          </div>
+          <p className={styles.previewNote}>Each node is one thing taken from the seller&apos;s chats: a decision, a dead end, a fix, a library or a file. You see titles and links only. Hover a node to light up its links.</p>
+          <ListingGraph graph={graph} />
+          <div className={styles.graphList}>
+            {groupByType(graph.nodes).map(([type, nodes]) => (
+              <details key={type}>
+                <summary><NodeTypeChip type={type} /><span className={styles.previewCount}>{nodes.length}</span></summary>
+                <ul className={styles.previewList}>{nodes.map((node) => <li key={node.id}><strong>{node.title}</strong></li>)}</ul>
+              </details>
+            ))}
+          </div>
+        </section>
+        <RecentListingSales listing={listing.name} />
       </div>
     </main>
   );
