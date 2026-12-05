@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleListings, handlePreview, handleProject } from "../src/free.ts";
+import { handleListings, handlePreview, handleProject, handleSales } from "../src/free.ts";
+import { recordSale } from "../src/sales.ts";
 import { replaceFeature } from "../src/store.ts";
 import { testSql } from "./helpers.ts";
 
@@ -23,12 +24,17 @@ test("every free route returns titles only: no node body or quote ever comes bac
     edges: [{ src: "d1", dst: "f-x402", type: "DECIDED_FOR" }],
     provenance: [{ nodeId: "d1", sessionHash: "843d6add9a1164e1", messageId: "m1", quote: "PAID QUOTE" }],
   });
+  await recordSale(sql, { listing: "x402.kunal.buymychat.eth", kind: "ask", amount: "22232104", asset: "0.0.0", payerAccount: "0.0.5005", payTo: "0.0.6006", txId: "0.0.1@1.1" });
 
   const results = [
     await handleListings(sql),
     await handleListings(sql, { project: "buymychat.kunal.buymychat.eth" }),
     await handlePreview(sql, "X402.kunal.buymychat.eth"),
     await handleProject(sql, "buymychat.kunal.buymychat.eth"),
+    await handleListings(sql, { q: "HBAR" }),
+    await handleListings(sql, { owner: "kunal.buymychat.eth" }),
+    await handleSales(sql),
+    await handleSales(sql, { owner: "kunal.buymychat.eth" }),
   ];
   for (const result of results) {
     assert.equal(result.status, 200);
@@ -37,6 +43,8 @@ test("every free route returns titles only: no node body or quote ever comes bac
   assert.deepEqual((results[2]!.body.nodes as Array<{ title: string }>).map((n) => n.title).sort(), ["Settle in HBAR", "x402 on Hedera"]);
   assert.equal((await handlePreview(sql, "missing.kunal.buymychat.eth")).status, 404);
   assert.equal((await handleProject(sql, "nothing.kunal.buymychat.eth")).status, 404);
+  // A search for a word that only a paid body or quote holds finds nothing.
+  for (const q of ["body", "PAID", "quote"]) assert.deepEqual((await handleListings(sql, { q })).body.listings, [], q);
 });
 
 test("a search matches titles only, best match first, and ?owner= narrows to one creator", async (t) => {
