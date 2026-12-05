@@ -50,6 +50,20 @@ test("the publish body holds approved nodes, edges between them and their quotes
   assert.throws(() => buildPublishBody(db, "nothing-approved", { owner: "kunal.buymychat.eth", listing: "a.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /no approved nodes/);
 });
 
+test("a quote cut at 240 characters never ends in half an emoji", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-publish-emoji-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const db = openGraphDb(path.join(dir, "graph.sqlite"), dir);
+  t.after(() => db.close());
+  upsertNode(db, { id: "feat", type: "feature", title: "f", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
+  // The emoji starts at UTF-16 index 239, so a plain slice(0, 240) keeps only its first half.
+  upsertProvenance(db, { nodeId: "feat", sessionHash: "843d6add9a1164e1", messageId: "m1", quote: "a".repeat(239) + "\u{1F600} tail" });
+  const body = buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" });
+  const quote = body.provenance[0]!.quote!;
+  assert.equal(quote.isWellFormed(), true);
+  assert.ok(quote.length <= 240);
+});
+
 test("project and dataset names are ENS names under the creator, whatever the package is called", () => {
   assert.equal(defaultProjectName("buymychat", "kunal.buymychat.eth"), "buymychat.kunal.buymychat.eth");
   assert.equal(defaultProjectName("@Acme/Web App", "alice.eth"), "acme-web-app.alice.eth");

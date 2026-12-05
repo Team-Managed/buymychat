@@ -85,7 +85,8 @@ export function buildPublishBody(
       nodeId: row.nodeId,
       sessionHash: row.sessionHash,
       messageId: row.messageId,
-      quote: row.quote === null ? null : row.quote.slice(0, QUOTE_MAX_CHARS),
+      // Quotes saved before the fix in db.ts may still end in half an emoji.
+      quote: row.quote === null ? null : row.quote.slice(0, QUOTE_MAX_CHARS).toWellFormed(),
     })),
   };
 }
