@@ -1,6 +1,6 @@
 import readline from "node:readline/promises";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
-import { parseLinkFlags, postToApi, sellerCredentials, signWithdraw } from "@buymychat/vault";
+import { CODING_AGENTS, parseLinkFlags, postToApi, sellerCredentials, signWithdraw, type CodingAgent } from "@buymychat/vault";
 import { runCli } from "@buymychat/vault/cli";
 import { listingExistsVia, membersCalls, membersValue, projectRecordCalls, type EnsCall, type EnsChain } from "@buymychat/wallet/ens-records";
 import { createPublicClient, http, type Address, type Hex } from "viem";
@@ -113,10 +113,12 @@ export function createSession(ctx: Context) {
   }
 
   /** Buys a Pack or Chats; the buyer signs every such request, so something this wallet already has comes free (BMC-76). */
-  function buy([listing, product]: string[], again: boolean) {
-    if (product !== "pack" && product !== "chats") throw new Error(`Usage: buymychat ${again ? "download" : "buy"} <listing> pack|chats`);
+  function buy([listing, product]: string[], again: boolean, agent?: unknown) {
+    if (product !== "pack" && product !== "chats") throw new Error(`Usage: buymychat ${again ? "download" : "buy"} <listing> pack|chats [--agent claude-code|codex|antigravity]`);
+    // The coding agent a Pack is installed for (BMC-77); by default Claude Code when the project has a .claude folder.
+    if (agent !== undefined && !CODING_AGENTS.includes(agent as CodingAgent)) throw new Error(`--agent is one of ${CODING_AGENTS.join(", ")}.`);
     paying = `${product === "pack" ? "the Pack" : "the Chats"} of ${listing}`;
-    return again ? buyer.download(listing!, product) : buyer.buy(listing!, product);
+    return again ? buyer.download(listing!, product, agent as CodingAgent | undefined) : buyer.buy(listing!, product, agent as CodingAgent | undefined);
   }
 
   const commands: Record<string, Command> = {
@@ -151,14 +153,16 @@ export function createSession(ctx: Context) {
       },
     },
     buy: {
+      options: { agent: { type: "string" } },
       positionals: [2, 2],
-      usage: "buy <listing> pack|chats",
-      run: async ({ positionals }) => buy(positionals, false),
+      usage: "buy <listing> pack|chats [--agent claude-code|codex|antigravity]",
+      run: async ({ values, positionals }) => buy(positionals, false, values.agent),
     },
     download: {
+      options: { agent: { type: "string" } },
       positionals: [2, 2],
-      usage: "download <listing> pack|chats",
-      run: async ({ positionals }) => buy(positionals, true),
+      usage: "download <listing> pack|chats [--agent claude-code|codex|antigravity]",
+      run: async ({ values, positionals }) => buy(positionals, true, values.agent),
     },
     balance: { positionals: [0, 0], usage: "balance", run: () => buyer.balance() },
     purchases: {

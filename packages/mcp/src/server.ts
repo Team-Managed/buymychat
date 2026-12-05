@@ -73,24 +73,25 @@ server.registerTool(
   ({ question, listing }) => reply(() => buyer.ask(question, listing)),
 );
 
+const agent = z.enum(["claude-code", "codex", "antigravity"]).optional().describe("The coding agent to install a Pack for. Default: claude-code when the project has a .claude folder, else codex (AGENTS.md)");
 const product = z.enum(["pack", "chats"]).describe("pack: all of the listing's nodes as Markdown and JSON. chats: the redacted full chats behind it, as JSONL.");
 
 server.registerTool(
   "buy",
   {
-    description: "Buy a listing's Pack or Chats from this device's pocket and save it to .buymychat/ in this project. Returns the saved path, not the content. The price comes from ENS, is checked before paying, and counts against this session's spend cap.",
-    inputSchema: { listing, product },
+    description: "Buy a listing's Pack or Chats from this device's pocket. A Pack is installed for the buyer's coding agent: a Claude Code skill in .claude/skills/, or .buymychat/packs/ with a pointer in AGENTS.md. Chats are saved to .buymychat/chats/. Returns the saved path, not the content. A wallet that already bought it gets it again for free. The price comes from ENS, is checked before paying, and counts against this session's spend cap.",
+    inputSchema: { listing, product, agent },
   },
-  ({ listing, product }) => reply(() => buyer.buy(listing, product)),
+  ({ listing, product, agent }) => reply(() => buyer.buy(listing, product, agent)),
 );
 
 server.registerTool(
   "download",
   {
-    description: "Download a Pack or Chats again, free, from any device of the wallet that bought it.",
-    inputSchema: { listing, product },
+    description: "Download a Pack or Chats again, free, at its current version, from any device of the wallet that bought it. A Pack is installed the same way as by buy.",
+    inputSchema: { listing, product, agent },
   },
-  ({ listing, product }) => reply(() => buyer.download(listing, product)),
+  ({ listing, product, agent }) => reply(() => buyer.download(listing, product, agent)),
 );
 
 server.registerTool(
