@@ -30,9 +30,11 @@ const REGISTRY_ABI = parseAbi([
   "function register(string agentURI) returns (uint256 agentId)",
   "function transferFrom(address from, address to, uint256 tokenId)",
   "function ownerOf(uint256 tokenId) view returns (address)",
+  "function tokenURI(uint256 tokenId) view returns (string)",
   "event Registered(uint256 indexed agentId, string agentURI, address indexed owner)",
 ]);
 const SET_TEXT_ABI = parseAbi(["function setText(bytes name, string key, string value)"]);
+const DATA_URI_PREFIX = "data:application/json;base64,";
 
 /** The ENSIP-25 key linking an ENS name to its entry: agent-registration[<ERC-7930 registry on Hedera testnet>][<id>]. */
 export function ensip25Key(agentId: bigint): string {
@@ -53,7 +55,17 @@ export function agentUri(name: string, description: string | null, host: string)
     x402Support: true,
     active: true,
   };
-  return `data:application/json;base64,${Buffer.from(JSON.stringify(file)).toString("base64")}`;
+  return `${DATA_URI_PREFIX}${Buffer.from(JSON.stringify(file)).toString("base64")}`;
+}
+
+/** The ENS name an agentUri() names, or null for any other URI. */
+export function agentUriName(uri: string): string | null {
+  if (!uri.startsWith(DATA_URI_PREFIX)) return null;
+  try {
+    return JSON.parse(Buffer.from(uri.slice(DATA_URI_PREFIX.length), "base64").toString()).name ?? null;
+  } catch {
+    return null;
+  }
 }
 
 async function main(argv: string[]): Promise<void> {
@@ -89,7 +101,11 @@ async function main(argv: string[]): Promise<void> {
     console.log(`\n${name}: entry owner ${owner}${seller ? ` (${seller})` : " (the broker)"}`);
 
     let agentId = target.agentId;
-    if (agentId === null) {
+    if (agentId !== null) {
+      // A mistyped id would otherwise hand someone else's entry to this seller and link this name to it.
+      const named = agentUriName(await hedera.readContract({ ...registry, functionName: "tokenURI", args: [agentId] }));
+      if (named !== name) throw new Error(`Agent ${agentId} is ${named ?? "not one of ours"}, not ${name}.`);
+    } else {
       const uri = agentUri(name, await readTextRecord(name, "description", { client: ens, cache: false }), host);
       const { result, request } = await hedera.simulateContract({ ...registry, functionName: "register", args: [uri], account: broker });
       console.log(`  1. Hedera register(agentURI) from ${broker.address}, agentURI ${uri.length} chars:\n     ${uri}`);

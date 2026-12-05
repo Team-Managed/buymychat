@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { agentUri, ensip25Key } from "../src/agent-identity.ts";
+import { agentUri, agentUriName, ensip25Key } from "../src/agent-identity.ts";
+
+test("agentUriName reads back the name, and rejects other URIs", () => {
+  assert.equal(agentUriName(agentUri("broker.buymychat.eth", null, "https://x.example")), "broker.buymychat.eth");
+  assert.equal(agentUriName("ipfs://bafy"), null);
+  assert.equal(agentUriName("data:application/json;base64,!!!"), null);
+});
 
 test("ensip25Key encodes the Hedera testnet registry as an ERC-7930 address", () => {
   // 0x0001 version, 0x0000 EVM, 0x02 + 0x0128 (chain 296), 0x14 + the 20-byte registry.
