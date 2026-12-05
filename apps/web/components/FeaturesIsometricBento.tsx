@@ -32,7 +32,7 @@ const FEATURE_ROWS: FeatureRow[] = [
   {
     id: "particlecs", tag: "05 · ACCOUNT RULES",
     title: ["Set account rules with ", brand("ParticleCS", "particlecs.com"), " and ", brand("Bloxchain", "bloxchain.app"), "."],
-    desc: "ParticleCS and Bloxchain set the rules for the creator’s ENS account. A connected device may update a listing, while a name transfer or payout-address change is rejected on-chain. That keeps listing updates convenient while protecting identity and payment settings.",
+    desc: "A Bloxchain governed account from ParticleCS holds the ENS records of our demo name. A connected device may update listing records such as the price, while a change to the payout address is rejected on-chain. Listing updates stay convenient, and the payout stays protected.",
     visual: "governance",
   },
 ];

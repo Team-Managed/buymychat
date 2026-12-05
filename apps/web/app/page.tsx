@@ -126,7 +126,7 @@ export default function HomePage() {
             </details>
             <details>
               <summary>Which chains are involved?</summary>
-              <p>ENS on Sepolia provides identity and listing discovery. Hedera testnet handles payments and the transaction ledger; ParticleCS governs creator name records.</p>
+              <p>ENS on Sepolia provides identity and listing discovery. Hedera testnet handles payments and the transaction ledger. On Sepolia, a ParticleCS governed account guards a demo name&apos;s ENS records.</p>
             </details>
           </div>
         </div>
