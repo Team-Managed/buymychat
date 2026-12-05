@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { isAddressEqual } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { sha256Text, signPublishChat } from "@buymychat/vault";
+import { handlePreview } from "../src/free.ts";
 import { handlePublishChat } from "../src/publish.ts";
 import { getChatsDatasheet, getChatsRecords, replaceListing, type ListingRows } from "../src/store.ts";
-import { testSql } from "./helpers.ts";
+import { chatRecord, testSql } from "./helpers.ts";
 
 // Throwaway test keys (Hardhat accounts 0 and 1). Never fund them.
 const SELLER_KEY = privateKeyToAccount("0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80");
@@ -15,22 +16,7 @@ const LISTING = `x402.${SELLER}`;
 const CHAT = "aaaa0000aaaa0000";
 const isController = async (name: string, signer: `0x${string}`) => name === SELLER && isAddressEqual(signer, SELLER_KEY.address);
 
-export const chatRecord = (id: string, content = "Why HBAR?") => ({
-  id,
-  format: "buymychat-chats-v1",
-  source: "claude-code",
-  synthetic: false,
-  sidechain: false,
-  licence: "buymychat-chats-v1",
-  messages: [
-    { role: "user", content },
-    { role: "assistant", content: "Fees are fixed in USD." },
-  ],
-  stats: { turns: 2, toolCalls: 0, droppedThirdParty: 0, truncated: 0, chars: 40, inputTokens: 5, outputTokens: 3 },
-  redaction: { spans: 1, unreviewedTurns: 0 },
-});
-
-export function listingRows(chats: string[], overrides: Partial<ListingRows> = {}): ListingRows {
+function listingRows(chats: string[], overrides: Partial<ListingRows> = {}): ListingRows {
   return {
     seller: SELLER,
     featureId: "feat",
@@ -68,13 +54,17 @@ test("POST /api/publish/chat stores an approved chat once per seller and links i
   assert.equal((await handlePublishChat(await upload(v2), deps)).status, 200);
   assert.equal((await sql.query("SELECT count(*)::int AS n FROM chats"))[0]!.n, 1);
   assert.deepEqual((await getChatsRecords(sql, LISTING)).map((r) => r.messages[0]!.content), ["Why HBAR, again?"]);
-  assert.deepEqual(await getChatsDatasheet(sql, LISTING), {
-    count: 1, turns: 2, toolCalls: 0, inputTokens: 5, outputTokens: 3, redactions: 1, licence: "buymychat-chats-v1", sources: { "claude-code": 1 },
-  });
+  const datasheet = { count: 1, turns: 2, toolCalls: 0, inputTokens: 5, outputTokens: 3, redactions: 1, licence: "buymychat-chats-v1", sources: { "claude-code": 1 } };
+  assert.deepEqual(await getChatsDatasheet(sql, LISTING), datasheet);
+  // The free preview carries the datasheet, never a record.
+  const preview = await handlePreview(sql, LISTING);
+  assert.deepEqual(preview.body.chats, datasheet);
+  assert.equal(JSON.stringify(preview.body).includes("Why HBAR"), false);
 
   // Rule 6, at read time too: once no node quotes the chat, it isn't sold with the listing.
   await replaceListing(sql, listingRows([]));
   assert.equal(await getChatsDatasheet(sql, LISTING), null);
+  assert.equal("chats" in (await handlePreview(sql, LISTING)).body, false);
   assert.deepEqual(await getChatsRecords(sql, LISTING), []);
 });
 

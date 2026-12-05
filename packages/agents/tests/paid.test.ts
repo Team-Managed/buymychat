@@ -7,8 +7,8 @@ import { ExactHederaScheme } from "@x402/hedera/exact/server";
 import { askListing } from "../src/knowledge.ts";
 import { handlePaid, quote, usdToTinybars, type ListingRecords, type PaidDeps } from "../src/paid.ts";
 import { listSales } from "../src/sales.ts";
-import { replaceListing } from "../src/store.ts";
-import { testSql } from "./helpers.ts";
+import { replaceListing, storeChat } from "../src/store.ts";
+import { chatRecord, testSql } from "./helpers.ts";
 
 const at = "2026-12-05T10:00:00.000Z";
 const LISTING = "x402.kunal.buymychat.eth";
@@ -250,4 +250,33 @@ test("a failed answer is never settled, and a failed settlement withholds the bo
   const down: FacilitatorClient = { getSupported: () => Promise.reject(new Error("ECONNREFUSED")), verify: async () => ({ isValid: false }), settle: async () => ({ success: false, transaction: "", network: "hedera:testnet" }) };
   deps = depsFor(sql, new x402ResourceServer(down).register("hedera:testnet", new ExactHederaScheme()), openAiStub("unused"));
   assert.equal((await handlePaid(askRequest(), LISTING, "ask", deps)).status, 503);
+});
+
+test("Chats sell every approved chat the listing's nodes quote, with the licence, as a sale of kind chats", async (t) => {
+  const sql = await published();
+  t.after(() => sql.close());
+  const { seller } = blocky402Stub();
+  const deps = depsFor(sql, seller, openAiStub("unused"), { ...RECORDS, chatsPrice: "2.50" });
+  const url = `https://buymychat.vercel.app/api/l/${LISTING}/chats`;
+
+  assert.equal((await handlePaid(new Request(url), LISTING, "chats", deps)).status, 404, "no chat uploaded: not on sale");
+  const record = { ...chatRecord("843d6add9a1164e1"), synthetic: true };
+  const stats = { source: "claude-code", turns: 2, toolCalls: 0, inputTokens: 5, outputTokens: 3, redactions: 1, bytes: 10 };
+  await storeChat(sql, { seller: "kunal.buymychat.eth", listing: LISTING, chatHash: "843d6add9a1164e1", records: [record as never], sha256: "s", stats, synthetic: true });
+
+  const unpaid = await handlePaid(new Request(url), LISTING, "chats", deps);
+  assert.equal(unpaid.status, 402);
+  assert.equal((await unpaid.text()).includes("Why HBAR"), false, "no record before payment");
+  const offered = decodePaymentRequiredHeader(unpaid.headers.get("PAYMENT-REQUIRED")!);
+  assert.equal(offered.accepts[0]!.amount, usdToTinybars("2.50", RATE)!.toString());
+
+  const response = await handlePaid(new Request(url, { headers: { "PAYMENT-SIGNATURE": paymentFor(offered.accepts[0]!) } }), LISTING, "chats", deps);
+  const chats = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(chats));
+  assert.equal(chats.count, 1);
+  assert.deepEqual(chats.records.map((r: { id: string }) => r.id), ["843d6add9a1164e1"]);
+  assert.equal(chats.licence, "buymychat-chats-v1");
+  assert.match(chats.licenceText, /^# BuyMyChat Chats Licence v1/);
+  assert.equal(chats.synthetic, true, "a synthetic chat labels the download");
+  assert.deepEqual((await listSales(sql)).sales.map((s) => s.kind), ["chats"]);
 });

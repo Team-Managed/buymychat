@@ -14,10 +14,10 @@ import { ExactHederaScheme } from "@x402/hedera/exact/server";
 import { normalize } from "viem/ens";
 import type { Sql } from "./db.ts";
 import { HttpError, sepoliaClient, type EnsReader } from "./auth.ts";
-import { askListing, MAX_QUESTION_CHARS, packListing } from "./knowledge.ts";
+import { askListing, chatsListing, MAX_QUESTION_CHARS, packListing } from "./knowledge.ts";
 import { respond, type HandlerResult } from "./publish.ts";
 import { recordSale, type SaleKind } from "./sales.ts";
-import { findListing } from "./store.ts";
+import { findListing, getChatsDatasheet } from "./store.ts";
 
 // The paid routes, POST /api/l/<name>/ask and GET /api/l/<name>/pack (BMC-48, Agent context 7.4). Imported as
 // @buymychat/agents/paid, so free routes never load the Hedera SDK. Price and payTo come from the listing's ENS
@@ -90,7 +90,7 @@ export function usdToTinybars(usd: string, rate: HbarRate): bigint | null {
   return tinybars > 0n ? tinybars : null;
 }
 
-export type Product = "ask" | "pack";
+export type Product = "ask" | "pack" | "chats";
 
 /** What one paid request costs and who gets paid. */
 export type Offer = {
@@ -128,10 +128,15 @@ export function quote(name: string, product: Product, body: unknown, deps: Omit<
     }
     const listing = await findListing(deps.sql, name.toLowerCase());
     if (!listing) throw new HttpError(404, `${name} is not published`);
+    if (product === "chats" && !(await getChatsDatasheet(deps.sql, listing.listing))) {
+      throw new HttpError(404, `${listing.listing} doesn't sell Chats`);
+    }
     const offer = await offerFor(listing.listing, product, deps);
     return { ...offer, synthetic: listing.synthetic || offer.synthetic, ...(question ? { question } : {}) } satisfies Offer;
   });
 }
+
+const PRICE_KEYS = { ask: "askPrice", pack: "packPrice", chats: "chatsPrice" } as const;
 
 /** Price and payTo from a name's ENS records, at Hedera's rate. Listings and the broker (BMC-15) both sell this way. */
 export async function offerFor(name: string, product: Product, deps: Pick<PaidDeps, "records" | "rate">): Promise<Offer> {
@@ -147,7 +152,7 @@ export async function offerFor(name: string, product: Product, deps: Pick<PaidDe
   if (!/^0\.0\.\d+$/.test(payTo)) {
     throw new HttpError(503, `${name} has no Hedera payout account in its ENS record ${LISTING_KEYS.payTo}`);
   }
-  const priceKey = product === "ask" ? "askPrice" : "packPrice";
+  const priceKey = PRICE_KEYS[product];
   const priceUsd = (records[priceKey] ?? (product === "ask" ? records.price : null))?.trim() ?? "";
   const amount = usdToTinybars(priceUsd, rate);
   if (amount === null) throw new HttpError(503, `${name} has no valid USD price in its ENS record ${LISTING_KEYS[priceKey]}`);
@@ -242,7 +247,7 @@ export async function sell(
       maxTimeoutSeconds: 120,
       ...(options.upfront ? { extra: { paymentFlow: "upfront" } } : {}),
     },
-    description: `${offer.product === "ask" ? "One answer" : "The Pack"} from ${offer.listing} ($${offer.priceUsd})`,
+    description: `${{ ask: "One answer", pack: "The Pack", chats: "The Chats" }[offer.product]} from ${offer.listing} ($${offer.priceUsd})`,
     mimeType: "application/json",
   });
   try {
@@ -310,7 +315,9 @@ export async function handlePaid(request: Request, name: string, product: Produc
     respond(offer.product, () =>
       offer.product === "ask"
         ? askListing(deps.sql, offer.listing, offer.question!, { synthetic: offer.synthetic, ...(deps.openAi ? { openAi: deps.openAi } : {}) })
-        : packListing(deps.sql, offer.listing, offer),
+        : offer.product === "pack"
+          ? packListing(deps.sql, offer.listing, offer)
+          : chatsListing(deps.sql, offer.listing, offer),
     );
   return sell(request, offer, deliver, deps);
 }
