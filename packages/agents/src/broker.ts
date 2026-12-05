@@ -1,5 +1,7 @@
 import "server-only";
 import type { DeviceFile } from "@buymychat/wallet/device";
+import { createPayment, HBAR_ASSET, X402_NETWORK } from "@buymychat/wallet/x402";
+import { decodePaymentRequiredHeader, decodePaymentResponseHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import type { Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { HttpError } from "./auth.ts";
@@ -33,6 +35,79 @@ export function brokerPayer(env: NodeJS.ProcessEnv = process.env): DeviceFile | 
   return { privateKey, address: privateKeyToAccount(privateKey).address, createdAt: "", pocket };
 }
 
+type Slice = {
+  listing: string;
+  payTo: string;
+  amount: bigint;
+  txId: string;
+  answer: string;
+  citations: Array<{ nodeId: string; title: string }>;
+  synthetic: boolean;
+};
+
+/**
+ * Buys one answer from each listing. Each slice gets its own signed payment, because one payment buys one reply
+ * (7.4). A listing that can't sell right now is skipped; its 402, 404 or 503 costs nothing.
+ */
+async function buySlices(origin: string, question: string, listings: string[], payer: DeviceFile, deps: BrokerDeps): Promise<Slice[]> {
+  const fetchFn = deps.fetchFn ?? fetch;
+  const ask = (url: string, headers: Record<string, string> = {}) =>
+    fetchFn(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify({ question }),
+      signal: AbortSignal.timeout(50_000),
+    });
+
+  // The unpaid call is free: the listing's 402 carries its ENS price and payTo at Hedera's rate.
+  const offers = await Promise.all(
+    listings.map(async (listing) => {
+      const url = `${origin}/api/l/${encodeURIComponent(listing)}/ask`;
+      try {
+        const response = await ask(url);
+        const header = response.headers.get("PAYMENT-REQUIRED");
+        if (response.status !== 402 || !header) throw new Error(`HTTP ${response.status}`);
+        const required = decodePaymentRequiredHeader(header);
+        const accepted = required.accepts.find((a) => a.network === X402_NETWORK && a.asset === HBAR_ASSET);
+        if (!accepted || !required.resource) throw new Error("no HBAR price");
+        return { listing, url, accepted, resource: required.resource };
+      } catch (error) {
+        console.error(`broker skipped listing=${listing}:`, error instanceof Error ? error.message : "unknown error");
+        return null;
+      }
+    }),
+  );
+  const picked = offers.filter((offer) => offer !== null);
+
+  const bought = await Promise.all(
+    picked.map(async ({ listing, url, accepted, resource }): Promise<Slice | null> => {
+      try {
+        const payment = await createPayment(payer, accepted, resource, deps.fetchFn ? { fetchFn: deps.fetchFn } : {});
+        const response = await ask(url, { "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(payment) });
+        const settled = response.headers.get("PAYMENT-RESPONSE");
+        if (response.status !== 200 || !settled) throw new Error(`HTTP ${response.status}`);
+        // Settled, so it's a spend even if the body turns out unreadable.
+        const txId = decodePaymentResponseHeader(settled).transaction;
+        const reply = (await response.json().catch(() => ({}))) as { answer?: unknown; citations?: unknown; synthetic?: unknown };
+        return {
+          listing,
+          payTo: accepted.payTo,
+          amount: BigInt(accepted.amount),
+          txId,
+          answer: typeof reply.answer === "string" ? reply.answer.trim() : "",
+          citations: Array.isArray(reply.citations) ? reply.citations : [],
+          synthetic: reply.synthetic === true,
+        };
+      } catch (error) {
+        // shortcut: a reply lost after the seller settled (its 500 or 502) isn't booked; HashScan still shows the transfer.
+        console.error(`broker slice failed listing=${listing}:`, error instanceof Error ? error.message : "unknown error");
+        return null;
+      }
+    }),
+  );
+  return bought.filter((slice) => slice !== null);
+}
+
 /** POST /api/broker/ask (7.5): free checks, then the 402 or the paid answer. */
 export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promise<Response> {
   const body = (await request.json().catch(() => null)) as { question?: unknown; maxSlices?: unknown } | null;
@@ -54,12 +129,22 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
     return { offer, question, listings };
   });
   if (quoted.status !== 200) return Response.json(quoted.body, { status: quoted.status });
-  const { offer } = quoted.body as { offer: Offer; question: string; listings: string[] };
+  const { offer, question, listings } = quoted.body as { offer: Offer; question: string; listings: string[] };
+  const payer = deps.payer!;
 
-  // A failed delivery is never settled, so the buyer isn't charged.
+  const origin = new URL(request.url).origin;
   const deliver = () =>
     respond("broker", async () => {
-      throw new HttpError(503, "The broker can't buy slices yet. You were not charged.");
+      const slices = await buySlices(origin, question, listings, payer, deps);
+      const answered = slices.filter((s) => s.answer);
+      if (answered.length === 0) throw new HttpError(503, "No listing could sell an answer right now. You were not charged; try again shortly.");
+      let answer = answered.map((s) => `From ${s.listing}:\n${s.answer}`).join("\n\n");
+      const synthetic = answered.some((s) => s.synthetic);
+      if (synthetic && !answer.startsWith("[Synthetic]")) answer = `[Synthetic] ${answer}`;
+      const citations = answered.flatMap((s) => s.citations.map((c) => ({ listing: s.listing, nodeId: c.nodeId, title: c.title })));
+      const spent = slices.map((s) => ({ listing: s.listing, amount: (Number(s.amount) / 1e8).toString(), txId: s.txId }));
+      console.log(`broker ok slices=${answered.length}/${listings.length}`);
+      return { answer, citations, spent, synthetic };
     });
   return sell(request, offer, deliver, deps.seller);
 }

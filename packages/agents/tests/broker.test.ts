@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
+import { decodePaymentRequiredHeader, decodePaymentSignatureHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import { x402ResourceServer, type FacilitatorClient } from "@x402/core/server";
 import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
 import { ExactHederaScheme } from "@x402/hedera/exact/server";
 import { generatePrivateKey } from "viem/accounts";
 import { BROKER_ENS, brokerPayer, handleBrokerAsk, type BrokerDeps } from "../src/broker.ts";
-import type { ListingRecords } from "../src/paid.ts";
+import { handlePaid, type ListingRecords } from "../src/paid.ts";
 import { rankListings, replaceFeature } from "../src/store.ts";
 import { testSql } from "./helpers.ts";
 
@@ -17,6 +17,9 @@ const BROKER_ACCOUNT = "0.0.900";
 const listing = (label: string) => `${label}.kunal.buymychat.eth`;
 const RECORDS: Record<string, ListingRecords> = {
   [BROKER_ENS]: { price: "0.05", packPrice: null, payTo: BROKER_ACCOUNT, synthetic: "false", parent: null },
+  [listing("hbar")]: { price: "0.01", packPrice: null, payTo: "0.0.101", synthetic: "false", parent: null },
+  [listing("fees")]: { price: "0.01", packPrice: null, payTo: "0.0.102", synthetic: "true", parent: null },
+  [listing("costly")]: { price: "0.04", packPrice: null, payTo: "0.0.103", synthetic: "false", parent: null },
 };
 
 async function published() {
@@ -51,12 +54,38 @@ function blocky402Stub(payer: string) {
   return { calls, seller: new x402ResourceServer(client).register("hedera:testnet", new ExactHederaScheme()) };
 }
 
+/** OpenAI: a listing answer cites the first node it was shown. */
+function openAiStub(seen: string[] = []): typeof fetch {
+  return (async (_url: string, init: RequestInit) => {
+    const request = JSON.parse(String(init.body)) as { messages: Array<{ content: string }> };
+    seen.push("answer");
+    const answer = `Answer [node:${(JSON.parse(request.messages[1]!.content) as { nodes: Array<{ id: string }> }).nodes[0]!.id}].`;
+    return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ answer }) } }], usage: { prompt_tokens: 900, completion_tokens: 60 } });
+  }) as typeof fetch;
+}
+
 function setup(sql: Awaited<ReturnType<typeof published>>, options: { records?: typeof RECORDS } = {}) {
   const records = options.records ?? RECORDS;
+  const listings = blocky402Stub(BROKER_ACCOUNT);
   const broker = blocky402Stub("0.0.5005");
+  const seen: string[] = [];
+  const openAi = { apiKey: "server-key", fetchFn: openAiStub(seen), maxRetries: 0 };
+  const shared = { sql, records: async (name: string) => records[name]!, rate: async () => RATE, openAi };
+  const slicePayments: string[] = [];
+  // The broker's HTTP calls: the listing routes run in-process, and the mirror node shows the broker's balance.
+  const fetchFn = (async (url: string, init?: RequestInit) => {
+    const route = /^https:\/\/buymychat\.vercel\.app\/api\/l\/([^/]+)\/ask$/.exec(url);
+    if (route) {
+      const payment = new Headers(init?.headers).get("PAYMENT-SIGNATURE");
+      if (payment) slicePayments.push(payment);
+      return handlePaid(new Request(url, init), decodeURIComponent(route[1]!), "ask", { ...shared, seller: listings.seller });
+    }
+    if (url.endsWith(`/accounts/${BROKER_ACCOUNT}`)) return Response.json({ account: BROKER_ACCOUNT, balance: { balance: 10e8 } });
+    throw new Error(`unexpected fetch ${url}`);
+  }) as typeof fetch;
   const payer = brokerPayer({ BROKER_ACCOUNT_ID: BROKER_ACCOUNT, BROKER_PRIVATE_KEY: generatePrivateKey() });
-  const deps: BrokerDeps = { sql, records: async (name: string) => records[name]!, rate: async () => RATE, openAi: { apiKey: "server-key" }, seller: broker.seller, payer };
-  return { deps, broker };
+  const deps: BrokerDeps = { ...shared, seller: broker.seller, payer, fetchFn };
+  return { deps, listings, broker, seen, slicePayments };
 }
 
 const ask = (body: unknown, headers: Record<string, string> = {}) =>
@@ -81,7 +110,7 @@ test("discovery ranks listings by their node titles only, best match first", asy
 test("free checks run before the buyer is asked to pay; the 402 carries the broker's ENS price and own account", async (t) => {
   const sql = await published();
   t.after(() => sql.close());
-  const { deps } = setup(sql);
+  const { deps, seen, listings } = setup(sql);
 
   assert.equal((await handleBrokerAsk(ask({}), deps)).status, 400);
   assert.equal((await handleBrokerAsk(ask({ question: "x".repeat(2_001) }), deps)).status, 413);
@@ -96,14 +125,49 @@ test("free checks run before the buyer is asked to pay; the 402 carries the brok
   const offered = decodePaymentRequiredHeader(response.headers.get("PAYMENT-REQUIRED")!).accepts[0]!;
   assert.equal(offered.payTo, BROKER_ACCOUNT);
   assert.equal(offered.amount, "111160516"); // $0.05 at the rate, rounded up
+  assert.deepEqual(seen, []); // nothing bought or merged without a payment
+  assert.deepEqual(listings.calls, []);
 });
 
-test("a paid question the broker can't answer is never settled", async (t) => {
+test("a paid question buys one answer from each matching listing, one payment each", async (t) => {
   const sql = await published();
   t.after(() => sql.close());
-  const { deps, broker } = setup(sql);
+  const { deps, broker, listings, seen, slicePayments } = setup(sql);
+  const offered = decodePaymentRequiredHeader((await handleBrokerAsk(ask({ question: "Paying HBAR on Hedera" }), deps)).headers.get("PAYMENT-REQUIRED")!);
+  const response = await handleBrokerAsk(ask({ question: "Paying HBAR on Hedera" }, { "PAYMENT-SIGNATURE": paymentFor(offered.accepts[0]!) }), deps);
+  const body = await response.json();
+
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.deepEqual(broker.calls, ["verify", "settle"]); // the buyer pays once, after the answer is ready
+  assert.match(body.answer, /^\[Synthetic\] From hbar\.kunal\.buymychat\.eth:\nAnswer \[node:f-hbar\]\./); // the fees slice is synthetic
+  assert.equal(body.synthetic, true);
+  assert.deepEqual(body.citations.map((c: { listing: string; nodeId: string }) => [c.listing, c.nodeId]), [
+    [listing("hbar"), "f-hbar"],
+    [listing("fees"), "f-fees"],
+    [listing("costly"), "f-costly"],
+  ]);
+  assert.deepEqual(body.spent.map((s: { listing: string; amount: string }) => [s.listing, s.amount]).sort(), [
+    [listing("costly"), "0.88928413"],
+    [listing("fees"), "0.22232104"],
+    [listing("hbar"), "0.22232104"],
+  ]);
+  assert.equal(new Set(body.spent.map((s: { txId: string }) => s.txId)).size, 3);
+  assert.equal(new Set(slicePayments).size, 3);
+  const paidTo = slicePayments.map((p) => decodePaymentSignatureHeader(p).accepted.payTo).sort();
+  assert.deepEqual(paidTo, ["0.0.101", "0.0.102", "0.0.103"]);
+  assert.deepEqual(listings.calls.sort(), ["settle", "settle", "settle", "verify", "verify", "verify"]);
+  assert.deepEqual(seen, ["answer", "answer", "answer"]);
+});
+
+test("if no slice can be bought, the buyer isn't charged", async (t) => {
+  const sql = await published();
+  t.after(() => sql.close());
+  const noPayout = Object.fromEntries(Object.entries(RECORDS).map(([name, r]) => [name, name === BROKER_ENS ? r : { ...r, payTo: null }]));
+  const { deps, broker, seen } = setup(sql, { records: noPayout });
   const offered = decodePaymentRequiredHeader((await handleBrokerAsk(ask({ question: "HBAR" }), deps)).headers.get("PAYMENT-REQUIRED")!);
   const response = await handleBrokerAsk(ask({ question: "HBAR" }, { "PAYMENT-SIGNATURE": paymentFor(offered.accepts[0]!) }), deps);
+
   assert.equal(response.status, 503);
   assert.deepEqual(broker.calls, ["verify"]);
+  assert.deepEqual(seen, []);
 });
