@@ -3,6 +3,7 @@ import type { Sql } from "./db.ts";
 import { HttpError } from "./auth.ts";
 import { respond, type HandlerResult } from "./publish.ts";
 import { readLedger } from "./ledger.ts";
+import { listSales } from "./sales.ts";
 import { getPreview, listListings, rankListings } from "./store.ts";
 
 // The free routes (Agent context 7.4, 7.13). They return titles only, never node bodies or quotes.
@@ -43,6 +44,22 @@ export function handleProject(sql: Sql, project: string): Promise<HandlerResult>
     const listings = await listListings(sql, { project: name });
     if (listings.length === 0) throw new HttpError(404, `Nothing is published for ${project}`);
     return { project: name, creators: [...new Set(listings.map((l) => l.owner))], listings };
+  });
+}
+
+/**
+ * GET /api/sales: settled sales, newest first, narrowed by ?listing=, ?owner= (a creator's sales) or ?payer= (a buyer's
+ * purchases). Every field is already public on Hedera, so it stays free.
+ */
+export function handleSales(sql: Sql, filters: { listing?: string; owner?: string; payer?: string; before?: string } = {}): Promise<HandlerResult> {
+  return respond("sales", async () => {
+    if (filters.before !== undefined && !/^\d{1,18}$/.test(filters.before)) throw new HttpError(400, "before must be a sale id from the previous page's next");
+    return listSales(sql, {
+      ...(filters.listing ? { listing: filters.listing.toLowerCase() } : {}),
+      ...(filters.owner ? { owner: filters.owner.toLowerCase() } : {}),
+      ...(filters.payer ? { payer: filters.payer.trim() } : {}),
+      ...(filters.before ? { before: filters.before } : {}),
+    });
   });
 }
 
