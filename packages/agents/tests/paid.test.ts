@@ -6,6 +6,7 @@ import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
 import { ExactHederaScheme } from "@x402/hedera/exact/server";
 import { askListing } from "../src/knowledge.ts";
 import { handlePaid, quote, usdToTinybars, type ListingRecords, type PaidDeps } from "../src/paid.ts";
+import { listSales } from "../src/sales.ts";
 import { replaceFeature } from "../src/store.ts";
 import { testSql } from "./helpers.ts";
 
@@ -146,6 +147,16 @@ test("a verified payment buys a cited answer, settled only after the answer is r
   assert.deepEqual(body.citations, [{ nodeId: "d1", type: "decision", title: "Settle in HBAR" }]); // the invented id is dropped
   assert.deepEqual(body.tokens, { input: 900, output: 60 });
   assert.match(seen[0]!, /PAID BODY: USDC needs token association/); // the model read the paid nodes
+  // The settled sale is recorded once, with what Blocky402 settled and who paid whom.
+  const { sales } = await listSales(sql);
+  assert.deepEqual(
+    sales.map(({ listing, kind, amount, asset, payerAccount, payTo, txId }) => ({ listing, kind, amount, asset, payerAccount, payTo, txId })),
+    [{ listing: LISTING, kind: "ask", amount: "22232104", asset: "0.0.0", payerAccount: "0.0.5005", payTo: "0.0.11712677", txId: "0.0.7162784@1796457000.000000000" }],
+  );
+  // The buyer has paid, so a failed sales write never withholds the reply.
+  await sql.query("DROP TABLE sales");
+  const again = await handlePaid(askRequest({ "PAYMENT-SIGNATURE": paymentFor(offered.accepts[0]!) }), LISTING, "ask", deps);
+  assert.equal(again.status, 200);
 });
 
 test("a synthetic listing's answer is always labeled, even when the text already says 'synthetic'", async (t) => {
@@ -171,6 +182,7 @@ test("one payment buys one reply: parallel replays get 409 and cost no model cal
   assert.equal(calls.filter((c) => c === "settle").length, 1);
   // Once sold, it stays spent.
   assert.equal((await handlePaid(askRequest({ "PAYMENT-SIGNATURE": payment }), LISTING, "ask", deps)).status, 409);
+  assert.equal((await listSales(sql)).sales.length, 1, "a 409 never records a sale");
 });
 
 test("the pack carries bodies, quotes with their session, and Markdown, for a settled payment", async (t) => {
@@ -205,6 +217,7 @@ test("a failed answer is never settled, and a failed settlement withholds the bo
   let response = await handlePaid(askRequest({ "PAYMENT-SIGNATURE": retried }), LISTING, "ask", deps);
   assert.equal(response.status, 503);
   assert.deepEqual(broken.calls, ["verify"]);
+  assert.deepEqual((await listSales(sql)).sales, [], "a failed answer records no sale");
   // "You were not charged; try again": the same signed payment still works once the model is back.
   response = await handlePaid(askRequest({ "PAYMENT-SIGNATURE": retried }), LISTING, "ask", depsFor(sql, broken.seller, openAiStub("Settle in HBAR [node:d1].")));
   assert.equal(response.status, 200);
@@ -217,6 +230,7 @@ test("a failed answer is never settled, and a failed settlement withholds the bo
   assert.equal(response.status, 402);
   assert.deepEqual(unsettled.calls, ["verify", "settle"]);
   assert.equal(/HBAR|PAID|node:/.test(await response.text()), false);
+  assert.equal((await listSales(sql)).sales.length, 1, "only the retry that settled was recorded, not the 402");
 
   const down: FacilitatorClient = { getSupported: () => Promise.reject(new Error("ECONNREFUSED")), verify: async () => ({ isValid: false }), settle: async () => ({ success: false, transaction: "", network: "hedera:testnet" }) };
   deps = depsFor(sql, new x402ResourceServer(down).register("hedera:testnet", new ExactHederaScheme()), openAiStub("unused"));

@@ -8,6 +8,7 @@ import { generatePrivateKey } from "viem/accounts";
 import { BROKER_ENS, brokerPayer, handleBrokerAsk, type BrokerDeps } from "../src/broker.ts";
 import { hbar, readLedger, recordEntries } from "../src/ledger.ts";
 import { handlePaid, type ListingRecords } from "../src/paid.ts";
+import { listSales } from "../src/sales.ts";
 import { rankListings, replaceFeature } from "../src/store.ts";
 import { testSql } from "./helpers.ts";
 
@@ -183,6 +184,13 @@ test("a paid question buys slices within budget, one payment each, and returns o
   ]);
   // $0.05 earned, two $0.01 slices, and 900 + 60 tokens of gpt-6-luna ($0.00012)
   assert.deepEqual(ledger.totals, { token: "HBAR", earn: "1.11160516", spend: "0.44464208", offchain_cost: "0.00266786", net: "0.66429522" });
+  // Sales: the buyer's purchase from the broker, and the broker's own purchase of each slice.
+  const { sales } = await listSales(sql);
+  assert.deepEqual(sales.map((s) => [s.kind, s.listing, s.payerAccount, s.payTo, s.amount]).sort(), [
+    ["ask", listing("fees"), BROKER_ACCOUNT, "0.0.102", "22232104"],
+    ["ask", listing("hbar"), BROKER_ACCOUNT, "0.0.101", "22232104"],
+    ["broker", BROKER_ENS, "0.0.5005", BROKER_ACCOUNT, "111160516"],
+  ]);
 });
 
 test("if no listing can sell, the buyer is never charged and nothing is booked", async (t) => {
@@ -211,6 +219,7 @@ test("a payment that doesn't settle (replayed, or drained after signing) buys no
   assert.deepEqual(slicePayments, []);
   assert.deepEqual(seen, []);
   assert.deepEqual((await readLedger(sql)).entries, []);
+  assert.deepEqual((await listSales(sql)).sales, []);
 });
 
 test("if every slice fails after the buyer paid, the buyer is refunded and both sides are booked", async (t) => {
@@ -226,6 +235,8 @@ test("if every slice fails after the buyer paid, the buyer is refunded and both 
   const ledger = await readLedger(sql);
   assert.deepEqual(ledger.entries.map((e) => [e.kind, e.counterparty]).sort(), [["earn", "0.0.5005"], ["spend", "0.0.5005"]]);
   assert.equal(ledger.totals.net, "0.00000000");
+  // The refund is booked in the ledger only: a refunded sale is no sale.
+  assert.deepEqual((await listSales(sql)).sales, []);
 });
 
 test("listings that can't sell yet don't crowd out ones that can", async (t) => {

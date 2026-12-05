@@ -16,6 +16,7 @@ import type { Sql } from "./db.ts";
 import { HttpError, sepoliaClient, type EnsReader } from "./auth.ts";
 import { askListing, MAX_QUESTION_CHARS, packListing } from "./knowledge.ts";
 import { respond, type HandlerResult } from "./publish.ts";
+import { recordSale, type SaleKind } from "./sales.ts";
 import { findListing } from "./store.ts";
 
 // The paid routes, POST /api/l/<name>/ask and GET /api/l/<name>/pack (BMC-48, Agent context 7.4). Imported as
@@ -210,13 +211,14 @@ export type Paid = { transaction: string; payer?: string };
  * only after it succeeds, and the body goes out only once settled: no payment, no node bodies, and a failed answer
  * costs the buyer nothing. With `upfront`, x402's upfront flow settles before `deliver` instead, for work that costs
  * real money (the broker's slices): a replayed or drained payment then fails before anything is spent.
+ * Each settled sale is recorded in `sales` (BMC-61) as `kind`, the offer's product unless given.
  */
 export async function sell(
   request: Request,
   offer: Offer,
   deliver: (paid?: Paid) => Promise<HandlerResult>,
-  seller: x402ResourceServer,
-  options: { upfront?: boolean } = {},
+  { sql, seller }: Pick<PaidDeps, "sql" | "seller">,
+  options: { upfront?: boolean; kind?: SaleKind } = {},
 ): Promise<Response> {
   const url = new URL(request.url);
   const header = (name: string) => request.headers.get(name) ?? undefined;
@@ -276,7 +278,18 @@ export async function sell(
     );
     if (!settled.success) return toResponse(settled.response);
     sold = true;
-    console.log(`sold ${offer.product} listing=${offer.listing} payTo=${offer.payTo} tinybars=${offer.amount} tx=${settled.transaction}`);
+    const sale = {
+      listing: offer.listing,
+      kind: options.kind ?? offer.product,
+      amount: settled.amount ?? result.paymentRequirements.amount,
+      asset: result.paymentRequirements.asset,
+      payerAccount: settled.payer ?? null,
+      payTo: offer.payTo,
+      txId: settled.transaction,
+    };
+    console.log(`sold ${sale.kind} listing=${sale.listing} payTo=${sale.payTo} tinybars=${sale.amount} tx=${sale.txId}`);
+    // The buyer has paid, so the reply goes out even if the index write fails; the sale is still on HashScan.
+    await recordSale(sql, sale).catch((error) => console.error(`sales write failed tx=${sale.txId}:`, error instanceof Error ? error.message : "unknown error"));
     return new Response(body, { status: 200, headers: { "Content-Type": "application/json", ...settled.headers } });
   } catch (error) {
     console.error(`sell/${offer.product} failed listing=${offer.listing}:`, error instanceof Error ? error.message : "unknown error");
@@ -299,5 +312,5 @@ export async function handlePaid(request: Request, name: string, product: Produc
         ? askListing(deps.sql, offer.listing, offer.question!, { synthetic: offer.synthetic, ...(deps.openAi ? { openAi: deps.openAi } : {}) })
         : packListing(deps.sql, offer.listing, offer),
     );
-  return sell(request, offer, deliver, deps.seller);
+  return sell(request, offer, deliver, deps);
 }
