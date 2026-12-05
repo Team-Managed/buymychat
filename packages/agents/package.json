@@ -4,6 +4,21 @@
   "private": true,
   "type": "module",
   "description": "Knowledge agent and broker agent: x402 on Hedera, HCS ledgers, royalties (BMC-14, BMC-15, BMC-20)",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "pretest": "pnpm --filter @buymychat/vault build",
+    "test": "node --conditions=react-server --test tests/*.test.ts",
+    "db:migrate": "node --conditions=react-server src/migrate.ts"
+  },
   "dependencies": {
     "@buymychat/vault": "workspace:*",
     "@neondatabase/serverless": "^1.2.2",
