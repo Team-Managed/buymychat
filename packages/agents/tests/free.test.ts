@@ -18,7 +18,7 @@ test("every free route returns titles only: no node body or quote ever comes bac
     synthetic: false,
     contentHash: "0xabc",
     nodes: [
-      { id: "f-x402", type: "feature", title: "x402 on Hedera", body: "PAID BODY of the feature", data: { secret: "PAID DATA" }, createdAt: at },
+      { id: "f-x402", type: "listing", title: "x402 on Hedera", body: "PAID BODY of the feature", data: { secret: "PAID DATA" }, createdAt: at },
       { id: "d1", type: "decision", title: "Settle in HBAR", body: "PAID BODY of the decision", data: {}, createdAt: at },
     ],
     edges: [{ src: "d1", dst: "f-x402", type: "DECIDED_FOR" }],
@@ -59,7 +59,7 @@ test("a search matches titles only, best match first, and ?seller= narrows to on
       synthetic: false,
       contentHash: "0xabc",
       nodes: [
-        { id: `f-${label}`, type: "feature", title, body, data: {}, createdAt: at },
+        { id: `f-${label}`, type: "listing", title, body, data: {}, createdAt: at },
         { id: `d-${label}`, type: "decision", title: `${title} decision`, body, data: {}, createdAt: at },
       ],
       edges: [],

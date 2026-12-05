@@ -14,7 +14,7 @@ function feature(overrides: Partial<ListingRows> = {}): ListingRows {
     synthetic: false,
     contentHash: "0xabc",
     nodes: [
-      { id: "f-x402", type: "feature", title: "x402 on Hedera", body: "", data: {}, createdAt: at },
+      { id: "f-x402", type: "listing", title: "x402 on Hedera", body: "", data: {}, createdAt: at },
       { id: "d1", type: "decision", title: "Settle in HBAR", body: "SECRET BODY: USDC needs token association", data: { chosen: "HBAR" }, createdAt: at },
       { id: "x1", type: "fix", title: "Facilitator rejects USDC", body: "SECRET BODY: associate the token first", data: {}, createdAt: at },
     ],

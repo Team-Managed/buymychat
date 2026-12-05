@@ -6,6 +6,7 @@ DROP TRIGGER bmc79_label ON nodes;
 DROP TRIGGER bmc79_label ON edges;
 DROP TRIGGER bmc79_label ON provenance;
 DROP FUNCTION bmc79_label();
+DROP FUNCTION bmc79_node();
 
 -- CASCADE drops the keys built on feature_id; they come back on label below.
 ALTER TABLE provenance DROP COLUMN feature_id CASCADE;

@@ -41,6 +41,10 @@ export function handlePublish(
     if (others.total >= limits.maxListingsTotal) {
       throw new HttpError(503, "The store is full for now. Try again later.");
     }
+    // The store takes the listing's title from its top node (BMC-72): the node whose id is the label.
+    if (!signed.nodes.some((node) => node.id === label && node.type === "listing")) {
+      throw new HttpError(400, `The listing's top node is missing from this publish: a node with id ${label} and type listing.`);
+    }
     const ids = new Set(signed.nodes.map((node) => node.id));
     // The store's foreign keys would reject these too; a clear 400 beats a 500.
     if (signed.edges.some((edge) => !ids.has(edge.src) || !ids.has(edge.dst))) {

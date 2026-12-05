@@ -21,7 +21,7 @@ function graph(t: TestContext) {
   });
   const node = (id: string, type: NodeType, listing: string | null = "feat") =>
     upsertNode(db, { id, type, title: `${id} title`, body: `${id} body`, createdAt: "2026-12-05T10:00:00Z", listing });
-  node("feat", "feature");
+  node("feat", "listing");
   node("sess", "chat", null);
   node("dec", "decision");
   node("fix", "fix");
@@ -84,7 +84,7 @@ test("vault review --reject then --approve-all works without prompts; without a 
   assert.equal(await cli("feat", "--reject", "fix", "--approve-all"), 0);
   assert.deepEqual(JSON.parse(logs.at(-1)!), {
     command: "review",
-    featureId: "feat",
+    label: "feat",
     rejected: ["fix"],
     approved: ["dec", "feat", "sess"],
     refused: [],
@@ -105,7 +105,7 @@ test("vault review --approve-all exits 1 when the leak scanner refuses a node", 
 
 test("a chat is imported once, and review moves its nodes to the listing each belongs to", (t) => {
   const { db, dir, dbPath } = graph(t);
-  upsertNode(db, { id: "second", type: "feature", title: "Second listing", listing: "second" });
+  upsertNode(db, { id: "second", type: "listing", title: "Second listing", listing: "second" });
   const ids = (label: string) => proposedNodes(db, label).map((item) => item.node.id).sort();
 
   moveNodes(db, ["dec"], "second");

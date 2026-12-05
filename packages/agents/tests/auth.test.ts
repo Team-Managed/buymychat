@@ -20,7 +20,7 @@ const body: PublishBody = {
   project: "buymychat.kunal.buymychat.eth",
   listing: "x402.kunal.buymychat.eth",
   synthetic: false,
-  nodes: [{ id: "x402", type: "feature", title: "x402", body: "", data: {}, createdAt: "2026-12-05T10:00:00Z" }],
+  nodes: [{ id: "x402", type: "listing", title: "x402", body: "", data: {}, createdAt: "2026-12-05T10:00:00Z" }],
   edges: [],
   provenance: [],
 };

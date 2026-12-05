@@ -50,7 +50,7 @@ export type SearchNodesOptions = {
 };
 
 const VALID_NODE_TYPES = new Set<NodeType>([
-  "feature",
+  "listing",
   "chat",
   "decision",
   "dead_end",
@@ -65,7 +65,7 @@ const VALID_NODE_STATUSES = new Set<NodeStatus>(["proposed", "approved", "reject
 
 const nodesTable = (name: string) => `CREATE TABLE IF NOT EXISTS ${name} (
   id TEXT PRIMARY KEY,
-  type TEXT NOT NULL CHECK (type IN ('feature','chat','decision','dead_end','fix','problem','file','library','commit')),
+  type TEXT NOT NULL CHECK (type IN ('listing','chat','decision','dead_end','fix','problem','file','library','commit')),
   title TEXT NOT NULL,
   body TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed','approved','rejected')),
@@ -85,12 +85,12 @@ const edgesTable = (name: string) => `CREATE TABLE IF NOT EXISTS ${name} (
 );`;
 
 // v1 to v2 (BMC-49): node type session becomes chat, provenance.session_hash becomes chat_hash, and the fork
-// leftovers (node type pack, edge DERIVED_FROM) go. SQLite changes a CHECK only by rebuilding the table, and the
+// leftovers (node type pack, edge DERIVED_FROM) go. Its rebuilt nodes table is already v3's (below). SQLite changes a CHECK only by rebuilding the table, and the
 // rebuild keeps each node's rowid, which the full-text index points at.
 const MIGRATE_V1_TO_V2 = `
 ${nodesTable("nodes_v2")}
 INSERT INTO nodes_v2 (rowid, id, type, title, body, status, synthetic, data, created_at)
-  SELECT rowid, id, CASE type WHEN 'session' THEN 'chat' ELSE type END, title, body, status, synthetic, data, created_at
+  SELECT rowid, id, CASE type WHEN 'session' THEN 'chat' WHEN 'feature' THEN 'listing' ELSE type END, title, body, status, synthetic, data, created_at
   FROM nodes WHERE type <> 'pack';
 DELETE FROM edges WHERE type = 'DERIVED_FROM' OR src NOT IN (SELECT id FROM nodes_v2) OR dst NOT IN (SELECT id FROM nodes_v2);
 DELETE FROM provenance WHERE node_id NOT IN (SELECT id FROM nodes_v2);
@@ -104,9 +104,15 @@ DROP INDEX IF EXISTS idx_provenance_session_hash;
 ALTER TABLE provenance RENAME COLUMN session_hash TO chat_hash;
 `;
 
-// v2 to v3 (BMC-79): each node belongs to one listing, kept in nodes.listing (filled in by assignListings).
+// v2 to v3 (BMC-79): the top node's type feature becomes listing, and each node belongs to one listing, kept in
+// nodes.listing (filled in by assignListings). Rebuilt like v1 to v2, keeping each rowid for the full-text index.
 const MIGRATE_V2_TO_V3 = `
-ALTER TABLE nodes ADD COLUMN listing TEXT;
+${nodesTable("nodes_v3")}
+INSERT INTO nodes_v3 (rowid, id, type, title, body, status, synthetic, data, created_at)
+  SELECT rowid, id, CASE type WHEN 'feature' THEN 'listing' ELSE type END, title, body, status, synthetic, data, created_at
+  FROM nodes;
+DROP TABLE nodes;
+ALTER TABLE nodes_v3 RENAME TO nodes;
 `;
 
 const SCHEMA_SQL = `
@@ -221,7 +227,7 @@ export function migrateGraphDb(db: DatabaseSync): void {
   try {
     withTransaction(db, () => {
       if (currentVersion === 1) {
-        db.exec(MIGRATE_V1_TO_V2); // its rebuilt nodes table already has the listing column
+        db.exec(MIGRATE_V1_TO_V2); // its rebuilt nodes table is already v3's
       } else if (currentVersion === 2) {
         db.exec(MIGRATE_V2_TO_V3);
       }
@@ -562,8 +568,8 @@ export function rebuildFtsIndex(db: DatabaseSync): void {
   db.exec("INSERT INTO nodes_fts(nodes_fts) VALUES('rebuild');");
 }
 
-function getFeatureScopeNodeIds(db: DatabaseSync, featureId: string): Set<string> {
-  const scoped = new Set<string>([featureId]);
+function legacyScopeIds(db: DatabaseSync, label: string): Set<string> {
+  const scoped = new Set<string>([label]);
   const chatNodeIds = new Set<string>();
 
   const chatEdges = db
@@ -571,7 +577,7 @@ function getFeatureScopeNodeIds(db: DatabaseSync, featureId: string): Set<string
       `SELECT src, dst, type FROM edges
        WHERE src = ? OR dst = ?`,
     )
-    .all(featureId, featureId);
+    .all(label, label);
 
   for (const edge of chatEdges) {
     const src = asString(edge.src);
@@ -747,14 +753,14 @@ export function moveNodesToListing(db: DatabaseSync, nodeIds: string[], label: s
   });
 }
 
-// Up to v2 a node's listing wasn't stored: a feature's nodes were those linked to it or to the chats built in it.
-// The first feature to reach a node keeps it, since each node now belongs to exactly one listing.
+// Up to v2 a node's listing wasn't stored: a listing's nodes were those linked to its top node or to the chats built
+// in it. The first listing to reach a node keeps it, since each node now belongs to exactly one listing.
 function assignListings(db: DatabaseSync): void {
   const assign = db.prepare(
-    "UPDATE nodes SET listing = $label WHERE id = $id AND listing IS NULL AND type <> 'chat' AND (type <> 'feature' OR id = $label)",
+    "UPDATE nodes SET listing = $label WHERE id = $id AND listing IS NULL AND type <> 'chat' AND (type <> 'listing' OR id = $label)",
   );
-  for (const row of db.prepare("SELECT id FROM nodes WHERE type = 'feature' ORDER BY created_at, id").all()) {
+  for (const row of db.prepare("SELECT id FROM nodes WHERE type = 'listing' ORDER BY created_at, id").all()) {
     const label = asString(row.id);
-    for (const id of getFeatureScopeNodeIds(db, label)) assign.run({ label, id });
+    for (const id of legacyScopeIds(db, label)) assign.run({ label, id });
   }
 }

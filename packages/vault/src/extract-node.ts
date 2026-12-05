@@ -35,14 +35,22 @@ export type ChatImportResult = {
  * ids are saved in one transaction, so an import that stops (a crash, the daily model cap) resumes where it
  * stopped, and messages an earlier import read are never sent to the model again.
  */
+/** The listing an import goes to, and the title for a new one (the deprecated feature names still count). */
+function importTarget(db: DatabaseSync, options: ExtractOptions): { label?: string; title?: string } {
+  const label = options.listing ?? options.featureId;
+  const title = (options.listingTitle ?? options.featureTitle)?.trim();
+  if (label && !title && !getNodeById(db, label)) {
+    throw new Error(`Listing not found: ${label}. Give it a title to create it (--feature-title "<title>").`);
+  }
+  return { ...(label ? { label } : {}), ...(title ? { title } : {}) };
+}
+
 export async function importChatToDb(
   db: DatabaseSync,
   chat: RedactedChat,
   options: ExtractOptions = {},
 ): Promise<ChatImportResult> {
-  if (options.featureId && !options.featureTitle?.trim() && !getNodeById(db, options.featureId)) {
-    throw new Error(`Feature node not found: ${options.featureId}. Add --feature-title "<title>" to create it.`);
-  }
+  const { label, title } = importTarget(db, options);
   const done = importedMessageIds(db, chat.turns.map((turn) => turn.id));
   const turns = chat.turns.filter((turn) => !done.has(turn.id));
   let edgesWritten = 0;
@@ -50,14 +58,14 @@ export async function importChatToDb(
 
   const save = (part: ChatExtractionResult, turnIds: string[]): void =>
     withTransaction(db, () => {
-      // Created with the first saved chunk, so a failed model call leaves no empty feature behind.
-      if (options.featureId && options.featureTitle?.trim() && !getNodeById(db, options.featureId)) {
-        upsertNode(db, { id: options.featureId, type: "feature", title: options.featureTitle, synthetic: chat.meta.synthetic, listing: options.featureId });
+      // Created with the first saved chunk, so a failed model call leaves no empty listing behind.
+      if (label && title && !getNodeById(db, label)) {
+        upsertNode(db, { id: label, type: "listing", title, synthetic: chat.meta.synthetic, listing: label });
       }
       const storedChat = upsertNode(db, part.chatNode);
-      const storedNodes = part.nodes.map((node) => upsertNode(db, { ...node, listing: options.featureId ?? null }));
-      if (options.featureId) {
-        upsertEdge(db, { src: storedChat.id, dst: options.featureId, type: "BUILT_IN" });
+      const storedNodes = part.nodes.map((node) => upsertNode(db, { ...node, listing: label ?? null }));
+      if (label) {
+        upsertEdge(db, { src: storedChat.id, dst: label, type: "BUILT_IN" });
         edgesWritten++;
       }
       for (const edge of part.edges) {
@@ -114,10 +122,7 @@ export async function importChat(
   chat: ParsedChat,
   options: ExtractOptions & RedactOptions & ContextualPiiOptions = {},
 ): Promise<ImportChatResult> {
-  // Checked before any model call: redaction already costs one, and a mistyped id must cost nothing.
-  if (options.featureId && !options.featureTitle?.trim() && !getNodeById(db, options.featureId)) {
-    throw new Error(`Feature node not found: ${options.featureId}. Add --feature-title "<title>" to create it.`);
-  }
+  importTarget(db, options); // checked before any model call: redaction already costs one, and a mistyped label must cost nothing
   const done = importedMessageIds(db, chat.turns.map((turn) => turn.id));
   const fresh = chat.turns.filter((turn) => !done.has(turn.id));
   const result: ImportChatResult = {

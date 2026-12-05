@@ -71,8 +71,13 @@ export type TurnChunk = {
 };
 
 export type ExtractOptions = OpenAiClientOptions & {
+  /** The label of the listing new nodes go to; review can move them to another. */
+  listing?: string;
+  /** Creates the listing's top node with this title when the label names no node yet. An existing node is never renamed. */
+  listingTitle?: string;
+  /** @deprecated Use listing; kept until the BMC-63, BMC-64 and BMC-65 branches merge main. */
   featureId?: string;
-  /** Creates the feature node with this title when featureId names no node yet. An existing node is never renamed. */
+  /** @deprecated Use listingTitle; kept until the BMC-63, BMC-64 and BMC-65 branches merge main. */
   featureTitle?: string;
   maxTurnsPerChunk?: number;
   maxCharsPerChunk?: number;
@@ -499,7 +504,6 @@ function accumulateExtractedPayload(
       chosen: d.chosen,
       ...(d.rejected ? { rejected: d.rejected } : {}),
       why: d.why,
-      featureScope: scopeId,
     };
     recordProvenance(acc, d.messageIds, d.quote);
   }
@@ -517,7 +521,6 @@ function accumulateExtractedPayload(
       ...acc.data,
       approach: dead.approach,
       whyDropped: dead.whyDropped,
-      featureScope: scopeId,
     };
     recordProvenance(acc, dead.messageIds, dead.quote);
   }
@@ -529,7 +532,6 @@ function accumulateExtractedPayload(
       ...acc.data,
       symptom: fix.symptom,
       resolution: fix.resolution,
-      featureScope: scopeId,
     };
     recordProvenance(acc, fix.messageIds, fix.quote);
   }
@@ -540,7 +542,7 @@ function accumulateExtractedPayload(
       appendUniqueBody(acc, file.role);
       acc.data = { ...acc.data, role: file.role };
     }
-    acc.data = { ...acc.data, path: file.path, featureScope: scopeId };
+    acc.data = { ...acc.data, path: file.path };
     recordProvenance(acc, file.messageIds, file.quote);
   }
 
@@ -550,7 +552,7 @@ function accumulateExtractedPayload(
       appendUniqueBody(acc, lib.purpose);
       acc.data = { ...acc.data, purpose: lib.purpose };
     }
-    acc.data = { ...acc.data, library: lib.name, featureScope: scopeId };
+    acc.data = { ...acc.data, library: lib.name };
     recordProvenance(acc, lib.messageIds, lib.quote);
   }
 }
@@ -584,7 +586,7 @@ export async function extractChatCore(
   }
 
   const { meta, turns } = chat;
-  const scopeId = options.featureId ?? meta.chatHash;
+  const scopeId = options.listing ?? options.featureId ?? meta.chatHash;
   const chatNodeId = deterministicNodeId("chat", meta.chatHash, meta.chatHash);
   const firstTimestamp = turns[0]?.timestamp ?? meta.createTime ?? new Date().toISOString();
   const gitBranch = turns.find((t) => Boolean(t.gitBranch))?.gitBranch;
@@ -626,7 +628,7 @@ export async function extractChatCore(
 
   const accMap = new Map<string, NodeAccumulator>();
   const turnTimestampById = new Map<string, string>(turns.map((t) => [t.id, t.timestamp]));
-  const decisionTarget = options.featureId ?? chatNodeId;
+  const decisionTarget = options.listing ?? options.featureId ?? chatNodeId;
   const graphOf = (map: Map<string, NodeAccumulator>, chunkUsage: ExtractionUsage) =>
     buildGraph(map, chatNode, turns[0], decisionTarget, meta, chunkUsage);
 

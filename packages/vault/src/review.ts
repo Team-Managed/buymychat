@@ -30,7 +30,7 @@ export function leakFindings(node: GraphNode, quotes: ProvenanceRow[]): string[]
 
 /** Every listing in the graph, with how many of its nodes are proposed, approved and rejected, and whether it's synthetic. */
 export function listListingReviews(db: DatabaseSync): ListingReviewCounts[] {
-  return listNodes(db, { type: "feature" }).map((top) => {
+  return listNodes(db, { type: "listing" }).map((top) => {
     const counts: ListingReviewCounts = { label: top.id, title: top.title, synthetic: false, proposed: 0, approved: 0, rejected: 0 };
     for (const node of getListingSubgraph(db, top.id).nodes) {
       counts[node.status]++;
@@ -44,7 +44,7 @@ export function listListingReviews(db: DatabaseSync): ListingReviewCounts[] {
 export const listFeatureReviews = listListingReviews;
 
 function requireListing(db: DatabaseSync, label: string): void {
-  if (getNodeById(db, label)?.type !== "feature") {
+  if (getNodeById(db, label)?.type !== "listing") {
     throw new Error(`No listing ${label} in the graph. Run vault review to list listings.`);
   }
 }
@@ -127,7 +127,7 @@ export function moveNodes(db: DatabaseSync, nodeIds: string[], to: string): void
   requireListing(db, to);
   const unmovable = nodeIds.filter((id) => {
     const type = getNodeById(db, id)?.type;
-    return !type || type === "chat" || type === "feature";
+    return !type || type === "chat" || type === "listing";
   });
   if (unmovable.length > 0) {
     throw new Error(`Can't move ${unmovable.join(", ")}: no such node, or a chat or a listing. Nothing was moved.`);

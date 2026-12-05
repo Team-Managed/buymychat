@@ -12,7 +12,7 @@ test("the schema applies once and enforces the node and edge types", async (t) =
   assert.deepEqual(await migrate(sql), []); // each file runs once
 
   await sql.query(`INSERT INTO listings (seller, label, project, listing, synthetic, content_hash, published_at) VALUES ('${SELLER}', 'f1', 'buymychat.${SELLER}', 'x402.${SELLER}', false, 'h', now())`);
-  for (const type of ["secret", "session", "pack"]) {
+  for (const type of ["secret", "session", "pack", "feature"]) {
     await assert.rejects(
       sql.query(`INSERT INTO nodes (seller, label, id, type, title, synthetic, created_at) VALUES ('${SELLER}', 'f1', 'n1', $1, 't', false, now())`, [type]),
       /check constraint/,
@@ -93,18 +93,18 @@ test("011 keeps the code deployed before it working until 011b drops feature_id"
   await sql.transaction(oldPublish("h1"));
 
   assert.deepEqual(await migrate(sql, "011_listing_label.sql"), ["011_listing_label.sql"]);
-  assert.deepEqual(await sql.query("SELECT label FROM nodes WHERE id = 'f1'"), [{ label: "f1" }]);
+  assert.deepEqual(await sql.query("SELECT label, type FROM nodes WHERE id = 'f1'"), [{ label: "f1", type: "listing" }]);
 
-  // The old publish still works, and the new reads see its rows by label.
+  // The old publish still works, and the new reads see its rows by label, with the top node's type listing.
   await sql.transaction(oldPublish("h2"));
   const name = `x402.${SELLER}`;
   assert.deepEqual([(await getPreview(sql, name))?.listing.label, (await getPreview(sql, name))?.listing.title], ["f1", "x402"]);
-  assert.deepEqual((await getNodes(sql, name)).map((n) => `${n.id}:${n.type}:${n.quotes.length}`), ["d1:decision:1", "f1:feature:0"]);
+  assert.deepEqual((await getNodes(sql, name)).map((n) => `${n.id}:${n.type}:${n.quotes.length}`), ["d1:decision:1", "f1:listing:0"]);
 
   // The new publish writes label alone, and the old reads still find it through feature_id.
   const rows = (label: string, listing: string): ListingRows => ({
     seller: SELLER, label, project: "p", listing, synthetic: false, contentHash: "h",
-    nodes: [{ id: label, type: "feature", title: label, body: "", data: {}, createdAt: new Date().toISOString() }], edges: [], provenance: [],
+    nodes: [{ id: label, type: "listing", title: label, body: "", data: {}, createdAt: new Date().toISOString() }], edges: [], provenance: [],
   });
   await replaceListing(sql, rows("f2", `two.${SELLER}`));
   assert.deepEqual(await sql.query("SELECT l.feature_id, n.feature_id AS node FROM listings l JOIN nodes n ON n.seller = l.seller AND n.feature_id = l.feature_id WHERE l.label = 'f2'"), [{ feature_id: "f2", node: "f2" }]);

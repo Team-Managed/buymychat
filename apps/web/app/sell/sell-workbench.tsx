@@ -158,7 +158,7 @@ function slugifyEnsLabel(value: string): string {
 
 function reviewNode(node: Partial<ReviewNode>, status: NodeStatus = "proposed"): ReviewNode {
   const knownStatus: NodeStatus = node.status === "approved" || node.status === "rejected" ? node.status : status;
-  const knownTypes: NodeType[] = ["feature", "chat", "decision", "dead_end", "fix", "problem", "file", "library", "commit"];
+  const knownTypes: NodeType[] = ["listing", "chat", "decision", "dead_end", "fix", "problem", "file", "library", "commit"];
   return {
     id: typeof node.id === "string" ? node.id : crypto.randomUUID(),
     type: node.type && knownTypes.includes(node.type) ? node.type : "decision",
@@ -177,9 +177,10 @@ function upgradeDraft(record: Record<string, unknown>): DraftRecord {
   const id = typeof raw.id === "string" ? raw.id : crypto.randomUUID();
   const chatNode = reviewNode({ ...(raw.chatNode ?? raw.sessionNode ?? { id: `chat:${id}`, title: raw.sourceName ?? "Chat", body: "" }), type: "chat" });
   const nodes = Array.isArray(raw.nodes) ? raw.nodes.map((node) => reviewNode(node)) : [];
+  // Drafts saved before BMC-79 give the top node the type feature.
   const featureNode = raw.featureNode
-    ? reviewNode(raw.featureNode)
-    : reviewNode({ id, type: "feature", title: "Untitled listing", body: "", synthetic: raw.synthetic === true, data: {} });
+    ? reviewNode({ ...raw.featureNode, type: "listing" })
+    : reviewNode({ id, type: "listing", title: "Untitled listing", body: "", synthetic: raw.synthetic === true, data: {} });
   return {
     ...(raw as DraftRecord),
     id,
@@ -542,7 +543,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
       const createdAt = new Date().toISOString();
       const featureNode = reviewNode({
         id: crypto.randomUUID(),
-        type: "feature",
+        type: "listing",
         title: featureTitle.trim(),
         body: "",
         status: "proposed",

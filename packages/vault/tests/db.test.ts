@@ -102,7 +102,7 @@ test("an old graph.sqlite migrates when opened: chat nodes and chat_hash, fork l
 
     const db = openGraphDb(dbPath);
     assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, GRAPH_SCHEMA_VERSION);
-    assert.deepEqual(listNodes(db).map((n) => `${n.id}:${n.type}`).sort(), ["dec:decision", "feat:feature", "old-sess:chat"]);
+    assert.deepEqual(listNodes(db).map((n) => `${n.id}:${n.type}`).sort(), ["dec:decision", "feat:listing", "old-sess:chat"]);
     assert.deepEqual(listEdges(db).map((e) => `${e.src}>${e.dst}:${e.type}`).sort(), ["dec>old-sess:DECIDED_FOR", "old-sess>feat:BUILT_IN"]);
     assert.deepEqual(getProvenanceForNode(db, "dec"), [{ nodeId: "dec", chatHash: "hash0000000000ab", messageId: "m1", quote: "we picked blocky402" }]);
     // Each node now belongs to one listing: the feature it was reached from before, through its chats.
@@ -114,6 +114,33 @@ test("an old graph.sqlite migrates when opened: chat nodes and chat_hash, fork l
     assert.throws(() => upsertEdge(db, { src: "fix1", dst: "missing", type: "SOLVES" }), /FOREIGN KEY/i);
     db.close();
     openGraphDb(dbPath).close(); // opening again changes nothing
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+// The schema main shipped after BMC-49 (user_version 2): no listing column, and the top node's type is feature.
+const V2_SCHEMA = V1_SCHEMA.replace("'feature','session'", "'feature','chat'").replace(",'pack'", "")
+  .replace(",'DERIVED_FROM'", "").replace(/session_hash/g, "chat_hash")
+  .replace("('old-sess', 'session'", "('old-sess', 'chat'").replace(",\n  ('fork', 'pack', 'A fork', '', 'proposed', '2026-12-05')", "")
+  .replace(", ('fork', 'feat', 'DERIVED_FROM')", "").replace(", ('fork', 'hash0000000000ab', 'm2', null)", "")
+  .replace("PRAGMA user_version = 1;", "PRAGMA user_version = 2;");
+
+test("a v2 graph.sqlite migrates when opened: the top node's type becomes listing, and each node gets its listing", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-db-v2-"));
+  const dbPath = path.join(tmpDir, "graph.sqlite");
+  try {
+    const old = new DatabaseSync(dbPath);
+    old.exec(V2_SCHEMA);
+    assert.equal(old.prepare("SELECT count(*) AS n FROM nodes").get()?.n, 3);
+    old.close();
+
+    const db = openGraphDb(dbPath);
+    assert.deepEqual(listNodes(db).map((n) => `${n.id}:${n.type}`).sort(), ["dec:decision", "feat:listing", "old-sess:chat"]);
+    assert.deepEqual(getListingSubgraph(db, "feat").nodes.map((n) => n.id).sort(), ["dec", "feat", "old-sess"]);
+    assert.deepEqual(searchNodes(db, "Blocky402").map((n) => n.id), ["dec"]);
+    assert.throws(() => upsertNode(db, { id: "x", type: "feature" as never, title: "old type", createdAt: "2026-12-06" }), /CHECK/i);
+    db.close();
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -170,14 +197,14 @@ test("upsertNode uses deterministic IDs, merges evidence while proposed, and nev
 test("FTS5 index stays synced across insert, update, delete, status filter, and feature scoping", () => {
   const db = openGraphDb(":memory:");
   try {
-    const featId = deterministicNodeId("feature", "Vault Redaction", "feat-redaction");
+    const featId = deterministicNodeId("listing", "Vault Redaction", "feat-redaction");
     const sessId = deterministicNodeId("chat", "sesshash00000001", "sesshash00000001");
     const fixId = deterministicNodeId("fix", "Escape 4-backslash Windows paths", featId);
     const otherId = deterministicNodeId("fix", "Hedera Blocky402 settlement timeout", "feat-other");
 
     upsertNode(db, {
       id: featId,
-      type: "feature",
+      type: "listing",
       title: "Vault Redaction",
       status: "approved",
       listing: featId,

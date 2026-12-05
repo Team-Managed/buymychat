@@ -35,7 +35,7 @@ async function published() {
       listing: listing(label),
       synthetic: label === "fees",
       contentHash: `0x${label}`,
-      nodes: nodes.map(([id, title, body]) => ({ id, type: id === nodes[0]![0] ? "feature" : "decision", title, body, data: {}, createdAt: at })),
+      nodes: nodes.map(([id, title, body]) => ({ id, type: id === nodes[0]![0] ? "listing" : "decision", title, body, data: {}, createdAt: at })),
       edges: [],
       provenance: [],
     });

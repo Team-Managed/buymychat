@@ -38,7 +38,7 @@ const nodeStyles: Record<string, string> = {
   file: 'file',
   library: 'library',
   commit: 'commit',
-  feature: 'feature',
+  listing: 'feature', // the CSS class keeps its name
   chat: 'chat',
   problem: 'problem',
 };
@@ -50,7 +50,7 @@ const nodeLabels: Record<string, string> = {
   file: 'File',
   library: 'Library',
   commit: 'Commit',
-  feature: 'Feature',
+  listing: 'Listing',
   chat: 'Chat',
   problem: 'Problem',
 };
@@ -62,13 +62,13 @@ const nodeMarks: Record<string, string> = {
   file: '□',
   library: '⌘',
   commit: '▤',
-  feature: '◇',
+  listing: '◇',
   chat: '◷',
   problem: '!',
 };
 
 export function NodeTypeChip({ type }: { type: string }) {
-  const key = nodeStyles[type] ? type : 'feature';
+  const key = nodeStyles[type] ? type : 'listing';
 
   return (
     <span className={'ui-node-chip ui-node-chip--' + nodeStyles[key]}>

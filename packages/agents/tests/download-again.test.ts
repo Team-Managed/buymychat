@@ -52,7 +52,7 @@ function publish(sql: Awaited<ReturnType<typeof testSql>>, body: string) {
     listing: LISTING,
     synthetic: false,
     contentHash: "0xabc",
-    nodes: [{ id: "f-x402", type: "feature", title: "x402 on Hedera", body, data: {}, createdAt: at }],
+    nodes: [{ id: "f-x402", type: "listing", title: "x402 on Hedera", body, data: {}, createdAt: at }],
     edges: [],
     provenance: [],
   });

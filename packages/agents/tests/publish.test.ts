@@ -20,7 +20,7 @@ const body: PublishBody = {
   listing: "x402.kunal.buymychat.eth",
   synthetic: false,
   nodes: [
-    { id: "x402", type: "feature", title: "x402 on Hedera", body: "", data: {}, createdAt: "2026-12-05T10:00:00Z" },
+    { id: "x402", type: "listing", title: "x402 on Hedera", body: "", data: {}, createdAt: "2026-12-05T10:00:00Z" },
     { id: "dec", type: "decision", title: "Settle in HBAR", body: "why", data: {}, createdAt: "2026-12-05T10:00:00Z" },
   ],
   edges: [{ src: "dec", dst: "x402", type: "DECIDED_FOR" }],
@@ -42,6 +42,11 @@ test("POST /api/publish stores a signed feature, and refuses strangers and dangl
   const longQuote = await signPublish({ ...body, provenance: [{ ...body.provenance[0]!, quote: "q".repeat(241) }] }, SELLER_KEY);
   assert.equal((await handlePublish(longQuote, deps)).status, 400);
   assert.equal((await handlePublish("not json", deps)).status, 400);
+  // The listing's title comes from its top node, so a publish without it, or with it under another type, is refused.
+  for (const nodes of [body.nodes.slice(1), [{ ...body.nodes[0]!, type: "decision" as const }, body.nodes[1]!]]) {
+    const missing = await handlePublish(await signPublish({ ...body, nodes }, SELLER_KEY), deps);
+    assert.deepEqual([missing.status, missing.body.error], [400, "The listing's top node is missing from this publish: a node with id x402 and type listing."]);
+  }
 
   // A listing published before BMC-79 may hold a name whose first part isn't its label; a new label can't take it.
   await replaceListing(sql, { ...body, label: "f-legacy", listing: "legacy.kunal.buymychat.eth", nodes: [], edges: [], provenance: [], contentHash: "0x" });

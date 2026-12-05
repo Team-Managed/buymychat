@@ -17,7 +17,7 @@ async function withListings() {
       listing: `x402.${seller}`,
       synthetic: false,
       contentHash: "0xabc",
-      nodes: [{ id: "f-x402", type: "feature", title: "x402 on Hedera", body: "PAID BODY", data: {}, createdAt: at }],
+      nodes: [{ id: "f-x402", type: "listing", title: "x402 on Hedera", body: "PAID BODY", data: {}, createdAt: at }],
       edges: [],
       provenance: [],
     });

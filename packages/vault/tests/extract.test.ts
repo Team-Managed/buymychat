@@ -435,18 +435,18 @@ test("ingest with a feature title creates the feature node and links the chat; w
     calls++;
     return new Response(chatReply({ decisions: [], deadEnds: [], fixes: [], files: [], libraries: [] }));
   }) as typeof fetch;
-  const options = { apiKey: "test-openai-key", fetchFn, featureId: "x402" };
+  const options = { apiKey: "test-openai-key", fetchFn, listing: "x402" };
 
-  await assert.rejects(importChatToDb(db, makeSession(), options), /Feature node not found: x402\. Add --feature-title/);
-  await assert.rejects(importChatToDb(db, makeSession(), { ...options, featureTitle: "  " }), /Add --feature-title/);
+  await assert.rejects(importChatToDb(db, makeSession(), options), /Listing not found: x402\. Give it a title/);
+  await assert.rejects(importChatToDb(db, makeSession(), { ...options, listingTitle: "  " }), /Give it a title/);
   assert.equal(calls, 0);
 
-  const imported = await importChatToDb(db, makeSession(), { ...options, featureTitle: "x402 on Hedera" });
+  const imported = await importChatToDb(db, makeSession(), { ...options, listingTitle: "x402 on Hedera" });
   const feature = getNodeById(db, "x402");
-  assert.deepEqual([feature?.type, feature?.title, feature?.status, feature?.synthetic], ["feature", "x402 on Hedera", "proposed", false]);
+  assert.deepEqual([feature?.type, feature?.title, feature?.status, feature?.synthetic], ["listing", "x402 on Hedera", "proposed", false]);
   assert.deepEqual(listEdges(db, { dst: "x402" }), [{ src: imported.chatNode!.id, dst: "x402", type: "BUILT_IN" }]);
 
-  await importChatToDb(db, makeSession(), { ...options, featureTitle: "Renamed" });
+  await importChatToDb(db, makeSession(), { ...options, listingTitle: "Renamed" });
   assert.equal(getNodeById(db, "x402")?.title, "x402 on Hedera");
   await assert.rejects(runCli(["ingest", "--feature-title", "x402"]), /needs an ID too/);
 });
@@ -622,7 +622,7 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
   // A mistyped feature ID fails before redaction or extraction, so it costs no model call.
   await assert.rejects(
     runCli(["ingest", "--source", "local-agent", "--repo", repoRoot, "--file", transcriptPath, "--feature-id", "typo", "--api-url", `http://127.0.0.1:${addr.port}/v1/chat/completions`]),
-    /Feature node not found: typo/,
+    /Listing not found: typo/,
   );
   assert.equal(modelRequests, before);
 });

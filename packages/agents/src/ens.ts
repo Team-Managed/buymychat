@@ -1496,8 +1496,8 @@ export function listingInputFromFeatureNode(
   feature: FeatureNodeLike,
   overrides: PublishListingOverrides = {},
 ): PublishListingInput {
-  if (feature.type !== "feature") {
-    throw new Error(`Expected a feature node, received type "${feature.type}".`);
+  if (feature.type !== "listing") {
+    throw new Error(`Expected a listing's top node, received type "${feature.type}".`);
   }
   const featureId = cleanText(feature.id);
   if (!featureId) {

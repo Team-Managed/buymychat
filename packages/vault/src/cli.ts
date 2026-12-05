@@ -367,7 +367,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
         const { approved, refused } = opts.approveAll ? approveAll(db, featureId) : { approved: [], refused: [] };
         console.log(
           JSON.stringify(
-            { command: "review", featureId, rejected: opts.reject, approved, refused, next: `vault publish ${featureId}` },
+            { command: "review", label: featureId, rejected: opts.reject, approved, refused, next: `vault publish ${featureId}` },
             null,
             2,
           ),
@@ -474,7 +474,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
     try {
       // Checked before the loop: redaction already calls the model, and a mistyped ID must cost nothing.
       if (opts.featureId && !opts.featureTitle?.trim() && !getNodeById(db, opts.featureId)) {
-        throw new Error(`Feature node not found: ${opts.featureId}. Add --feature-title "<title>" to create it.`);
+        throw new Error(`Listing not found: ${opts.featureId}. Give it a title to create it (--feature-title "<title>").`);
       }
       const chatSummaries: Array<Record<string, unknown>> = [];
       let totalNodes = 0;
@@ -488,8 +488,8 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
         const imported = await importChat(db, parseDiscoveredChat(chat, opts), {
           repoRoot: opts.repoRoot,
           ...settings,
-          ...(opts.featureId ? { featureId: opts.featureId } : {}),
-          ...(opts.featureTitle ? { featureTitle: opts.featureTitle } : {}),
+          ...(opts.featureId ? { listing: opts.featureId } : {}),
+          ...(opts.featureTitle ? { listingTitle: opts.featureTitle } : {}),
           ...(opts.apiUrl ? { apiUrl: opts.apiUrl } : {}),
           ...(runtime.fetchFn ? { fetchFn: runtime.fetchFn } : {}),
         });

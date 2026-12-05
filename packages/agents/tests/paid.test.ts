@@ -25,7 +25,7 @@ async function published() {
     synthetic: false,
     contentHash: "0xabc",
     nodes: [
-      { id: "f-x402", type: "feature", title: "x402 on Hedera", body: "PAID BODY of the feature", data: {}, createdAt: at },
+      { id: "f-x402", type: "listing", title: "x402 on Hedera", body: "PAID BODY of the feature", data: {}, createdAt: at },
       { id: "d1", type: "decision", title: "Settle in HBAR", body: "PAID BODY: USDC needs token association", data: {}, createdAt: at },
     ],
     edges: [{ src: "d1", dst: "f-x402", type: "DECIDED_FOR" }],
