@@ -1,6 +1,7 @@
 import { readDevice, signCalls } from "@buymychat/wallet";
 import {
   checkGithub,
+  checkLabel,
   checkLinks,
   clearListingCalls,
   listingExistsVia,
@@ -73,19 +74,18 @@ export type Prices = { askPrice?: string; packPrice?: string; chatsPrice?: strin
 /** Optional links on a listing or a project, written as com.github and eth.buymychat.links (Agent context §7.8). */
 export type Extras = { github?: string; links?: Link[] };
 
-/** A listing's label: one normalized ENS label, its permanent id, and the first part of <label>.<seller>. */
+/**
+ * A listing's (or project's) label: its permanent id and the first part of <label>.<seller>. Checked with BMC-60's
+ * rule at import, so a label that publish would refuse is never started, and never silently lowercased.
+ */
 export function listingLabel(label: string, what = "listing"): string {
   const given = label.trim();
-  let clean = "";
   try {
-    clean = normalize(given);
+    if (checkLabel(given) === given) return given;
   } catch {
-    // not a valid ENS label: refused below
+    // refused below, in this tool's words
   }
-  if (!clean || clean !== given || clean.includes(".")) {
-    throw new Error(`"${label}" isn't a ${what} label. Use lowercase letters, digits and hyphens, with no dots, like x402-hedera-payments. It becomes <label>.<your name> and can't change later.`);
-  }
-  return clean;
+  throw new Error(`"${label}" isn't a ${what} label. Use lowercase letters, digits and inner hyphens, up to 63, with no dots, like x402-hedera-payments. It becomes <label>.<your name> and can't change later.`);
 }
 
 /** The repo's package name, or its folder name: the project's own name is public, so redaction keeps it (as the CLI does). */

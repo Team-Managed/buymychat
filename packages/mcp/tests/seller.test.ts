@@ -72,6 +72,7 @@ test("labels are one normalized ENS label", () => {
   assert.throws(() => listingLabel("Has.Dots"), /isn't a listing label/);
   assert.throws(() => listingLabel("UPPER"), /isn't a listing label/);
   assert.throws(() => listingLabel("my app", "project"), /isn't a project label/);
+  assert.throws(() => listingLabel("café"), /isn't a listing label/); // valid ENS, but publish's records rule refuses it
 });
 
 test("a bad price or link is refused before anything is published", async () => {
@@ -152,6 +153,17 @@ test("price keeps the prices it isn't given, and returns the MetaMask link", asy
   assert.ok(data.includes(toHex("0.05").slice(2)), "the new Ask price");
   assert.ok(data.includes(toHex("0.25").slice(2)), "the Pack price it kept");
   await assert.rejects(seller.price({ listing: "demo" }), /at least one price/);
+});
+
+test("project_create and project_members return the MetaMask link with the right member list", async () => {
+  const { seller, signed } = setup({ members: { "team.seller.buymychat.eth": "seller.buymychat.eth,old.buymychat.eth" } });
+  assert.match(await seller.projectCreate({ label: "my-app", members: ["tyra.buymychat.eth"] }), /Create the project my-app\.seller\.buymychat\.eth: open http/);
+  assert.ok(signed[0]!.calls.at(-1)!.data.includes(toHex("seller.buymychat.eth,tyra.buymychat.eth").slice(2)), "the seller is the first member");
+  await assert.rejects(seller.projectCreate({ label: "team" }), /already a project/);
+
+  assert.match(await seller.projectMembers({ project: "team.seller.buymychat.eth", add: ["tyra.buymychat.eth"], remove: ["old.buymychat.eth"] }), /seller\.buymychat\.eth, old\.buymychat\.eth → seller\.buymychat\.eth, tyra\.buymychat\.eth/);
+  assert.ok(signed[1]!.calls[0]!.data.includes(toHex("seller.buymychat.eth,tyra.buymychat.eth").slice(2)));
+  await assert.rejects(seller.projectMembers({ project: "team.seller.buymychat.eth", remove: ["seller.buymychat.eth", "old.buymychat.eth"] }), /at least one member/);
 });
 
 test("withdraw sends the seller's signed Withdraw, and clears the ENS records only when asked", async () => {
