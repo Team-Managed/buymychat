@@ -475,7 +475,7 @@ export default function CreatorDashboard() {
             </div>
             <div className={styles.headerActions}>
               <button type="button" className={styles.buttonPrimary} onClick={() => setShowWorkbench(true)}>Sell a chat <span aria-hidden="true">→</span></button>
-              <Link className={styles.buttonSecondary} href="/listing">Browse</Link>
+              <Link className={styles.buttonSecondary} href="/listings">Browse</Link>
             </div>
           </header>
 
@@ -565,7 +565,7 @@ export default function CreatorDashboard() {
             ) : !salesError && !loadingData ? <EmptyState title="No sales yet" description="Settled purchases will appear here with their HBAR amount and HashScan receipt." /> : null}
           </section>
           {notice ? <p className={`${styles.notice} ${styles[`notice_${notice.kind}`]}`} role="status">{notice.text}</p> : null}
-          <nav className={styles.footerLinks} aria-label="Listing links"><Link href="/listing">Browse</Link><button type="button" onClick={() => setShowWorkbench(true)}>Sell a chat</button></nav>
+          <nav className={styles.footerLinks} aria-label="Listing links"><Link href="/listings">Browse</Link><button type="button" onClick={() => setShowWorkbench(true)}>Sell a chat</button></nav>
         </>
       )}
     </main>

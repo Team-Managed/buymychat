@@ -22,7 +22,7 @@ export default function HomePage() {
             <h1>Human expertise from<br /><AgentLogosMarquee /> sessions,<br /><em>ready for agents to use.</em></h1>
             <p className="hero-lede">Turn the decisions, dead ends, and fixes from your build chats into useful knowledge packs agents can discover and buy.</p>
             <div className="hero-actions">
-              <a className="button button-primary" href="/listing">Browse <span aria-hidden="true">→</span></a>
+              <a className="button button-primary" href="/listings">Browse <span aria-hidden="true">→</span></a>
               <a className="button button-secondary" href="/sell">Start selling <span aria-hidden="true">↗</span></a>
             </div>
             <p className="hero-privacy">Your raw chats never reach our servers. Only reviewed, redacted content is published.</p>

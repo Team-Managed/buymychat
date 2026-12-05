@@ -76,7 +76,7 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
     <main className={styles.page}>
       <div className={styles.layout}>
         <section className={styles.listing}>
-          <p className={styles.eyebrow}><a href="/listing">Listing</a><span aria-hidden="true">/</span> Details</p>
+          <p className={styles.eyebrow}><a href="/listings">Listings</a><span aria-hidden="true">/</span> Details</p>
           <div className={styles.titleRow}>
             <h1>{title}</h1>
             {synthetic ? <SyntheticBadge /> : null}
