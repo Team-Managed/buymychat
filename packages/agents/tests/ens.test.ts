@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decodeFunctionData, parseAbi } from "viem";
+import { decodeFunctionData, encodeFunctionData, parseAbi } from "viem";
 import {
   DEFAULT_ENS_CACHE_TTL_MS,
   DEFAULT_ENS_PARENT_NAME,
@@ -20,6 +20,7 @@ import {
   buildRecordsBatchCalls,
   buildSeedTreePlan,
   buildTextSetterPayload,
+  STANDARD_READ_KEYS,
   computeResolverCoinTypeResource,
   computeResolverKeyResource,
   createEnsReadCache,
@@ -512,4 +513,18 @@ test("--owner maps a seeded name to its owner, and an owner is never used as a p
   const spec = plan.agents.find((a) => a.ens === "tyra.buymychat.eth")!;
   assert.equal(spec.owner, tyra);
   assert.deepEqual(spec.datas, {}, "no payment-preference or ENSIP-28 record from a MetaMask address");
+});
+
+test("scoped EAC delegation lets a creator set project and members (Agent context 7.8)", () => {
+  const delegatee = "0x000000000000000000000000000000000000dEaD";
+  const calls = buildDelegateResolverCalls(delegatee);
+  for (const key of [ENS_TEXT_KEYS.project, ENS_TEXT_KEYS.members]) {
+    assert.ok(STANDARD_READ_KEYS.includes(key), `${key} is read and delegated`);
+    const grant = encodeFunctionData({
+      abi: parseAbi(["function grantSetterRoles(bytes payload, address account)"]),
+      functionName: "grantSetterRoles",
+      args: [buildTextSetterPayload(key), delegatee],
+    });
+    assert.ok(calls.includes(grant), `delegation grants setText for ${key}`);
+  }
 });

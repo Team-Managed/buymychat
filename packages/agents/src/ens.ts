@@ -111,6 +111,8 @@ export const ENS_TEXT_KEYS = {
   tags: "eth.buymychat.tags",
   synthetic: "eth.buymychat.synthetic",
   parent: "eth.buymychat.parent",
+  project: "eth.buymychat.project",
+  members: "eth.buymychat.members",
   hederaAccount: "eth.buymychat.hedera_account",
   hederaAsset: "eth.buymychat.hedera_asset",
 } as const;
@@ -127,6 +129,8 @@ export const STANDARD_READ_KEYS: readonly string[] = [
   ENS_TEXT_KEYS.tags,
   ENS_TEXT_KEYS.synthetic,
   ENS_TEXT_KEYS.parent,
+  ENS_TEXT_KEYS.project,
+  ENS_TEXT_KEYS.members,
   ENS_TEXT_KEYS.hederaAccount,
   ENS_TEXT_KEYS.hederaAsset,
 ];
