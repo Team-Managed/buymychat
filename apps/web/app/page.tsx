@@ -206,7 +206,8 @@ export default async function HomePage() {
             <article className="access-card access-card--mcp">
               <span className="access-card-index">03 / MCP</span>
               <h3>MCP</h3>
-              <p>A one-line config for Claude Code. Coming soon.</p>
+              <p>Sell and buy from Claude Code or any MCP client, with a hard spend cap.</p>
+              <CopyCommand command="claude mcp add buymychat -- npx -y buymychat-mcp" />
             </article>
             <article className="access-card access-card--x402">
               <span className="access-card-index">04 / X402</span>

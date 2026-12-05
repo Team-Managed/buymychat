@@ -12,9 +12,9 @@ import { createBuyer, usdToTinybars, type Ens } from "../src/buyer.ts";
 const LISTING = "notes.seller.buymychat.eth";
 const SELLER_WALLET = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"; // Hardhat account 1: a throwaway test address
 const ENDPOINT = `https://api.test/api/l/${LISTING}`;
-const TINYBARS = { ask: "20000000", pack: "500000000" }; // $0.01 and $0.25 at the stand-in rate
+const TINYBARS = { ask: "20000000", pack: "500000000", chats: "200000000" }; // $0.01, $0.25 and $0.10 at the stand-in rate
 
-type Setup = { records?: Record<string, string>; amount?: string; payTo?: string; upfront?: boolean; env?: NodeJS.ProcessEnv; pocketTinybars?: number; connected?: boolean };
+type Setup = { bought?: boolean; records?: Record<string, string>; amount?: string; payTo?: string; upfront?: boolean; env?: NodeJS.ProcessEnv; pocketTinybars?: number; connected?: boolean };
 
 function setup(options: Setup = {}) {
   const records: Record<string, string> = { url: ENDPOINT, "eth.buymychat.ask_price": "0.01", "eth.buymychat.pack_price": "0.25", ...options.records };
@@ -29,7 +29,9 @@ function setup(options: Setup = {}) {
     if (url === `${MIRROR_URL}/accounts/0.0.900`) return Response.json({ account: "0.0.900", evm_address: SELLER_WALLET.toLowerCase(), balance: { balance: 0 } });
     if (url === `${MIRROR_URL}/accounts/0.0.200`) return Response.json({ account: "0.0.200", balance: { balance: options.pocketTinybars ?? 10e8 } });
     if (url.startsWith(MIRROR_URL)) return new Response("{}", { status: 404 });
-    const product = url.endsWith("/pack") ? "pack" : "ask";
+    if (url.startsWith("https://api.test/api/sales?buyer=")) return Response.json({ sales: [{ listing: LISTING, kind: "pack", amount: "1", createdAt: "2026-12-06T00:00:00Z", hashscan: "https://hashscan.io/testnet/transaction/x" }] });
+    if (options.bought && new Headers(init?.headers).has("BUYMYCHAT-SIGNATURE")) return Response.json({ listing: LISTING, markdown: "# Notes again", nodes: [] });
+    const product = url.endsWith("/pack") ? "pack" : url.endsWith("/chats") ? "chats" : "ask";
     const paid = new Headers(init?.headers).has("PAYMENT-SIGNATURE");
     state.requests.push({ url, paid });
     if (!paid) {
@@ -39,7 +41,10 @@ function setup(options: Setup = {}) {
     }
     if (state.paidStatus !== 200) return Response.json({ error: "stand-in failure" }, { status: state.paidStatus });
     const settled = encodePaymentResponseHeader({ success: true, transaction: "0.0.200@1796500000.000000001", network: "hedera:testnet", payer: "0.0.200" });
-    const body = product === "pack" ? { listing: LISTING, markdown: "# Notes\n\nUse HBAR.", nodes: [] } : { answer: "Use HBAR [node:a1]", citations: [] };
+    const body =
+      product === "pack" ? { listing: LISTING, markdown: "# Notes\n\nUse HBAR.", nodes: [] }
+      : product === "chats" ? { listing: LISTING, licence: "buymychat-chats-v1", licenceText: "Research use only.", count: 2, records: [{ turn: 1 }, { turn: 2 }], synthetic: false }
+      : { answer: "Use HBAR [node:a1]", citations: [] };
     return Response.json(body, { headers: { "PAYMENT-RESPONSE": settled } });
   }) as typeof fetch;
   const device: DeviceFile = {
@@ -145,6 +150,34 @@ test("buy saves a Pack under .buymychat/ with the seller in its name, and never 
   const before = state.requests.length;
   await assert.rejects(buyer.buy(LISTING, "chats"), /doesn't sell Chats/);
   assert.equal(state.requests.length, before);
+});
+
+test("buy saves Chats as JSONL, one record per line, with the licence beside it", async () => {
+  const { buyer, dir } = setup({ records: { "eth.buymychat.chats_price": "0.10" } });
+  const reply = await buyer.buy(LISTING, "chats");
+  assert.equal(reply.saved, path.join(dir, ".buymychat", "chats", "notes-seller-buymychat-eth.jsonl"));
+  assert.equal(fs.readFileSync(reply.saved, "utf8"), '{"turn":1}\n{"turn":2}\n');
+  assert.match(fs.readFileSync(String((reply as Record<string, unknown>).licence), "utf8"), /buymychat-chats-v1\n\nResearch use only\./);
+  assert.equal(reply.paid?.usd, "0.10");
+});
+
+test("download again sends this device's signature, pays nothing, and says when the wallet never bought it", async () => {
+  const bought = setup({ bought: true });
+  const reply = await bought.buyer.download(LISTING, "pack");
+  assert.match(String((reply as Record<string, unknown>).free), /downloaded again for free/);
+  assert.match(fs.readFileSync(reply.saved, "utf8"), /# Notes again/);
+  assert.equal(bought.state.payments, 0);
+
+  const never = setup();
+  await assert.rejects(never.buyer.download(LISTING, "pack"), /hasn't bought .* nothing to download again/);
+  assert.equal(never.state.payments, 0);
+});
+
+test("purchases lists the wallet's purchases by its address, with HashScan links and no amounts", async () => {
+  const { buyer } = setup({ env: { BUYMYCHAT_API_URL: "https://api.test" } });
+  const reply = await buyer.purchases();
+  assert.equal(reply.wallet, SELLER_WALLET.toLowerCase());
+  assert.deepEqual(Object.keys(reply.purchases[0]!).sort(), ["at", "hashscan", "listing", "product"]);
 });
 
 test("an upfront payment's 503 (the Broker's refund) is final: no retry with a spent payment", async () => {
