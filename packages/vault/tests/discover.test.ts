@@ -259,6 +259,9 @@ test("discoverClaudeCodeChats lists this repo's chats and skips anything outside
   const tail = `","cwd":${JSON.stringify(repoRoot)}}`;
   const pad = "a".repeat(64 * 1024 - 1 - head.length - Buffer.byteLength(tail.slice(0, tail.indexOf("ü"))));
   fs.writeFileSync(path.join(projectDir, "edge.jsonl"), `${head}${pad}${tail}\n`, "utf8");
+  // A file that can't be opened is skipped; it doesn't stop the import.
+  fs.writeFileSync(path.join(projectDir, "s5.jsonl"), "{}\n", "utf8");
+  fs.chmodSync(path.join(projectDir, "s5.jsonl"), 0);
   const foreign = writeClaudeChat(projectsDir, path.join(tmp, "other-client"), "x");
 
   const all = discoverClaudeCodeChats({ repoRoot, projectsDir });
@@ -266,7 +269,7 @@ test("discoverClaudeCodeChats lists this repo's chats and skips anything outside
   assert.deepEqual(all.chats.map((s) => s.sessionId), ["inner-edge", "inner-s1", "inner-s2"]);
   assert.equal(all.chats[1]?.chatHash, chatHash("claude-code", "inner-s1"));
   assert.equal(all.chats[1]?.transcriptPath, s1);
-  assert.deepEqual(all.skipped.map((s) => s.id), ["s3", "s4"]);
+  assert.deepEqual(all.skipped.map((s) => s.id), ["s3", "s4", "s5"]);
   assert.match(all.skipped[0]!.reason, /no session id/);
   assert.match(all.skipped[1]!.reason, /Not started in this repo/);
 

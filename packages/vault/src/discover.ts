@@ -177,13 +177,14 @@ export function discoverClaudeCodeChats(
       skipped.push({ id: name, reason: "Chat file not found" });
       continue;
     }
-    const startFolder = chatStartFolder(file);
-    if (!startFolder || !roots.some((root) => isInside(path.resolve(startFolder), root))) {
-      skipped.push({ id: name, reason: "Not started in this repo or one of its worktrees" });
-      continue;
-    }
     let sessionId: string;
     try {
+      // The start folder first, from the file's head, so another repo's chat body is never read.
+      const startFolder = chatStartFolder(file);
+      if (!startFolder || !roots.some((root) => isInside(path.resolve(startFolder), root))) {
+        skipped.push({ id: name, reason: "Not started in this repo or one of its worktrees" });
+        continue;
+      }
       sessionId = claudeCodeSessionId(fs.readFileSync(file, "utf8").split(/\r?\n/));
     } catch (error) {
       skipped.push({ id: name, reason: error instanceof Error ? error.message : "No session id inside the file" });
