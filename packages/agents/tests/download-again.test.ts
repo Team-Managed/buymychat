@@ -47,7 +47,7 @@ async function setup() {
 function publish(sql: Awaited<ReturnType<typeof testSql>>, body: string) {
   return replaceListing(sql, {
     seller: "kunal.buymychat.eth",
-    featureId: "f-x402",
+    label: "f-x402",
     project: "buymychat.kunal.buymychat.eth",
     listing: LISTING,
     synthetic: false,
@@ -154,7 +154,7 @@ test("any connected device of the buying wallet downloads the Pack again, free, 
   const again = await handlePaid(packRequest(await signDownload(LISTING, "pack", BROWSER)), LISTING, "pack", d);
   const pack = await again.json();
   assert.equal(again.status, 200, JSON.stringify(pack));
-  assert.equal(pack.feature.body, "PAID BODY v2");
+  assert.equal(pack.body, "PAID BODY v2");
   assert.deepEqual(calls, [], "no payment was asked for");
   assert.equal(again.headers.get("PAYMENT-RESPONSE"), null);
   // Upper case in the path, as the route receives it, still matches the lowercase signed name.

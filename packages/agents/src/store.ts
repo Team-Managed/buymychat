@@ -6,7 +6,7 @@ import type { Sql } from "./db.ts";
 
 export type ListingRows = {
   seller: string;
-  featureId: string;
+  label: string;
   project: string;
   listing: string;
   synthetic: boolean;
@@ -19,7 +19,7 @@ export type ListingRows = {
 export type ListingSummary = {
   listing: string;
   seller: string;
-  featureId: string;
+  label: string;
   project: string;
   title: string | null;
   synthetic: boolean;
@@ -31,27 +31,27 @@ export type NodeTitle = { id: string; type: string; title: string };
 
 /** Replaces one listing's rows in one transaction, so a republish after a merge or split leaves nothing stale. */
 export async function replaceListing(sql: Sql, rows: ListingRows, publishedAt = new Date()): Promise<void> {
-  const key = [rows.seller, rows.featureId];
+  const key = [rows.seller, rows.label];
   await sql.transaction([
     // Nodes, edges and provenance go with it (on delete cascade).
-    ["DELETE FROM listings WHERE seller = $1 AND feature_id = $2", key],
+    ["DELETE FROM listings WHERE seller = $1 AND label = $2", key],
     [
-      "INSERT INTO listings (seller, feature_id, project, listing, synthetic, content_hash, published_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+      "INSERT INTO listings (seller, label, project, listing, synthetic, content_hash, published_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
       [...key, rows.project, rows.listing, rows.synthetic, rows.contentHash, publishedAt.toISOString()],
     ],
     [
-      `INSERT INTO nodes (seller, feature_id, id, type, title, body, synthetic, data, created_at)
+      `INSERT INTO nodes (seller, label, id, type, title, body, synthetic, data, created_at)
        SELECT $1, $2, x.id, x.type, x.title, x.body, $3, x.data, x."createdAt"
        FROM jsonb_to_recordset($4::jsonb) AS x(id text, type text, title text, body text, data jsonb, "createdAt" timestamptz)`,
       [...key, rows.synthetic, JSON.stringify(rows.nodes)],
     ],
     [
-      `INSERT INTO edges (seller, feature_id, src, dst, type)
+      `INSERT INTO edges (seller, label, src, dst, type)
        SELECT $1, $2, x.src, x.dst, x.type FROM jsonb_to_recordset($3::jsonb) AS x(src text, dst text, type text)`,
       [...key, JSON.stringify(rows.edges)],
     ],
     [
-      `INSERT INTO provenance (seller, feature_id, node_id, chat_hash, message_id, quote)
+      `INSERT INTO provenance (seller, label, node_id, chat_hash, message_id, quote)
        SELECT $1, $2, x."nodeId", x."chatHash", x."messageId", x.quote
        FROM jsonb_to_recordset($3::jsonb) AS x("nodeId" text, "chatHash" text, "messageId" text, quote text)`,
       [...key, JSON.stringify(rows.provenance)],
@@ -60,25 +60,25 @@ export async function replaceListing(sql: Sql, rows: ListingRows, publishedAt = 
 }
 
 /** Listings held by this seller and by everyone, not counting the one being republished. */
-export async function countOtherListings(sql: Sql, seller: string, featureId: string): Promise<{ seller: number; total: number }> {
+export async function countOtherListings(sql: Sql, seller: string, label: string): Promise<{ seller: number; total: number }> {
   const [row] = await sql.query(
-    `SELECT count(*) FILTER (WHERE seller = $1 AND feature_id <> $2)::int AS seller_count,
-            count(*) FILTER (WHERE NOT (seller = $1 AND feature_id = $2))::int AS total_count
+    `SELECT count(*) FILTER (WHERE seller = $1 AND label <> $2)::int AS seller_count,
+            count(*) FILTER (WHERE NOT (seller = $1 AND label = $2))::int AS total_count
      FROM listings`,
-    [seller, featureId],
+    [seller, label],
   );
   return { seller: Number(row?.seller_count ?? 0), total: Number(row?.total_count ?? 0) };
 }
 
-const SUMMARY_COLUMNS = `l.listing, l.seller, l.feature_id, l.project, l.synthetic, l.published_at,
-  (SELECT n.title FROM nodes n WHERE n.seller = l.seller AND n.feature_id = l.feature_id AND n.id = l.feature_id) AS title,
-  (SELECT count(*) FROM nodes n WHERE n.seller = l.seller AND n.feature_id = l.feature_id)::int AS node_count`;
+const SUMMARY_COLUMNS = `l.listing, l.seller, l.label, l.project, l.synthetic, l.published_at,
+  (SELECT n.title FROM nodes n WHERE n.seller = l.seller AND n.label = l.label AND n.id = l.label) AS title,
+  (SELECT count(*) FROM nodes n WHERE n.seller = l.seller AND n.label = l.label)::int AS node_count`;
 
 function toSummary(row: Record<string, unknown>): ListingSummary {
   return {
     listing: String(row.listing),
     seller: String(row.seller),
-    featureId: String(row.feature_id),
+    label: String(row.label),
     project: String(row.project),
     title: row.title == null ? null : String(row.title),
     synthetic: Boolean(row.synthetic),
@@ -107,7 +107,7 @@ export async function rankListings(sql: Sql, question: string, limit: number): P
   const rows = await sql.query(
     `SELECT l.listing, sum(ts_rank(to_tsvector('english', n.title), q)) AS rank
      FROM nodes n
-     JOIN listings l ON l.seller = n.seller AND l.feature_id = n.feature_id,
+     JOIN listings l ON l.seller = n.seller AND l.label = n.label,
           to_tsquery('simple', replace(plainto_tsquery('english', $1)::text, '&', '|')) q
      WHERE to_tsvector('english', n.title) @@ q
      GROUP BY l.listing
@@ -128,16 +128,16 @@ export async function findListing(sql: Sql, listing: string): Promise<ListingSum
 export async function getPreview(
   sql: Sql,
   listing: string,
-): Promise<{ feature: ListingSummary; nodes: NodeTitle[]; edges: Array<{ src: string; dst: string; type: string }> } | null> {
-  const feature = await findListing(sql, listing);
-  if (!feature) return null;
-  const key = [feature.seller, feature.featureId];
+): Promise<{ listing: ListingSummary; nodes: NodeTitle[]; edges: Array<{ src: string; dst: string; type: string }> } | null> {
+  const summary = await findListing(sql, listing);
+  if (!summary) return null;
+  const key = [summary.seller, summary.label];
   const [nodes, edges] = await Promise.all([
-    sql.query("SELECT id, type, title FROM nodes WHERE seller = $1 AND feature_id = $2 ORDER BY created_at, id", key),
-    sql.query("SELECT src, dst, type FROM edges WHERE seller = $1 AND feature_id = $2 ORDER BY src, dst, type", key),
+    sql.query("SELECT id, type, title FROM nodes WHERE seller = $1 AND label = $2 ORDER BY created_at, id", key),
+    sql.query("SELECT src, dst, type FROM edges WHERE seller = $1 AND label = $2 ORDER BY src, dst, type", key),
   ]);
   return {
-    feature,
+    listing: summary,
     nodes: nodes.map((n) => ({ id: String(n.id), type: String(n.type), title: String(n.title) })),
     edges: edges.map((e) => ({ src: String(e.src), dst: String(e.dst), type: String(e.type) })),
   };
@@ -156,7 +156,7 @@ export async function searchNodes(
   const rows = await sql.query(
     `SELECT l.listing, n.id, n.type, n.title, ts_rank(n.search, q) AS rank
      FROM nodes n
-     JOIN listings l ON l.seller = n.seller AND l.feature_id = n.feature_id,
+     JOIN listings l ON l.seller = n.seller AND l.label = n.label,
           -- Any word of the question, as in rankListings: a full question rarely has every word in one node.
           to_tsquery('simple', replace(plainto_tsquery('english', $1)::text, '&', '|')) q
      WHERE n.search @@ q AND ($2::text IS NULL OR l.listing = $2)
@@ -178,9 +178,9 @@ export async function getNodes(
     `SELECT n.id, n.type, n.title, n.body, n.data,
        (SELECT COALESCE(json_agg(json_build_object('chatHash', p.chat_hash, 'messageId', p.message_id, 'quote', p.quote)
           ORDER BY p.chat_hash, p.message_id), '[]')
-        FROM provenance p WHERE p.seller = n.seller AND p.feature_id = n.feature_id AND p.node_id = n.id) AS quotes
+        FROM provenance p WHERE p.seller = n.seller AND p.label = n.label AND p.node_id = n.id) AS quotes
      FROM nodes n
-     JOIN listings l ON l.seller = n.seller AND l.feature_id = n.feature_id
+     JOIN listings l ON l.seller = n.seller AND l.label = n.label
      WHERE l.listing = $1 AND ($2::text[] IS NULL OR n.id = ANY($2))
      ORDER BY n.created_at, n.id`,
     [listing, ids ?? null],

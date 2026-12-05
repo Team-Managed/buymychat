@@ -12,7 +12,7 @@ test("every free route returns titles only: no node body or quote ever comes bac
   t.after(() => sql.close());
   await replaceListing(sql, {
     seller: "kunal.buymychat.eth",
-    featureId: "f-x402",
+    label: "f-x402",
     project: "buymychat.kunal.buymychat.eth",
     listing: "x402.kunal.buymychat.eth",
     synthetic: false,
@@ -53,7 +53,7 @@ test("a search matches titles only, best match first, and ?seller= narrows to on
   const feature = (seller: string, label: string, title: string, body: string) =>
     replaceListing(sql, {
       seller,
-      featureId: `f-${label}`,
+      label: `f-${label}`,
       project: "buymychat.kunal.buymychat.eth",
       listing: `${label}.${seller}`,
       synthetic: false,

@@ -24,7 +24,7 @@ import styles from "./creator-dashboard.module.css";
 type Listing = {
   listing: string;
   seller: string;
-  featureId: string;
+  label: string;
   project: string;
   title: string | null;
   synthetic: boolean;

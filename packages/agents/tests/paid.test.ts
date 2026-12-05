@@ -19,7 +19,7 @@ async function published() {
   const sql = await testSql();
   await replaceListing(sql, {
     seller: "kunal.buymychat.eth",
-    featureId: "f-x402",
+    label: "f-x402",
     project: "buymychat.kunal.buymychat.eth",
     listing: LISTING,
     synthetic: false,

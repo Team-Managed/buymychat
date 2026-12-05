@@ -31,11 +31,11 @@ type PurchaseAnswer = {
   synthetic?: boolean;
 };
 
-type FeaturePack = {
+type PackReply = {
   listing: string;
-  feature?: { title?: string; synthetic?: boolean };
+  title?: string;
   nodes?: Array<{ id: string; title: string; type: string }>;
-  excerpts?: Array<{ nodeId: string; sessionHash: string; text: string }>;
+  excerpts?: Array<{ nodeId: string; chatHash: string; text: string }>;
   markdown?: string;
   synthetic?: boolean;
 };
@@ -155,7 +155,7 @@ export default function BrowserPurchaseActions({
   const [question, setQuestion] = useState("");
   const [pending, setPending] = useState<PendingPurchase | null>(null);
   const [answer, setAnswer] = useState<PurchaseAnswer | null>(null);
-  const [pack, setPack] = useState<FeaturePack | null>(null);
+  const [pack, setPack] = useState<PackReply | null>(null);
   const [transaction, setTransaction] = useState("");
   const [savedReceipt, setSavedReceipt] = useState<SavedPurchaseReceipt | null>(null);
   const [busy, setBusy] = useState("");
@@ -299,7 +299,7 @@ export default function BrowserPurchaseActions({
     if (purchase.mode === "ask") {
       setAnswer(body as PurchaseAnswer);
     } else {
-      const purchasedPack = body as FeaturePack;
+      const purchasedPack = body as PackReply;
       setPack(purchasedPack);
       const base = listing.replace(/[^a-z0-9.-]+/gi, "-");
       downloadText(`${base}-pack.json`, JSON.stringify(purchasedPack, null, 2) + "\n", "application/json");
@@ -348,7 +348,7 @@ export default function BrowserPurchaseActions({
     }
   }
 
-  const resultSynthetic = Boolean(pack?.synthetic || pack?.feature?.synthetic || answer?.synthetic || synthetic);
+  const resultSynthetic = Boolean(pack?.synthetic || answer?.synthetic || synthetic);
 
   return (
     <section className={styles.panel} aria-label="Buy from this listing">
@@ -397,7 +397,7 @@ export default function BrowserPurchaseActions({
 
       {pack ? (
         <article className={styles.result}>
-          <div className={styles.resultHead}><strong>{pack.feature?.title ?? "Pack"}</strong>{resultSynthetic ? <SyntheticBadge /> : null}</div>
+          <div className={styles.resultHead}><strong>{pack.title ?? "Pack"}</strong>{resultSynthetic ? <SyntheticBadge /> : null}</div>
           <div className={styles.resultColumns}>
             <section className={styles.dataColumn} aria-labelledby="pack-data-title">
               <h3 id="pack-data-title">Data</h3>
@@ -405,7 +405,7 @@ export default function BrowserPurchaseActions({
               {pack.excerpts?.length ? (
                 <ul className={styles.excerptSamples} aria-label="Pack excerpt samples">
                   {pack.excerpts.slice(0, 4).map((excerpt, index) => (
-                    <li key={`${excerpt.nodeId}-${excerpt.sessionHash}`}>
+                    <li key={`${excerpt.nodeId}-${excerpt.chatHash}`}>
                       <span>Sample {index + 1}</span>
                       <p>{excerpt.text}</p>
                     </li>

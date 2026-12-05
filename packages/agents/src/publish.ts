@@ -35,7 +35,8 @@ export function handlePublish(
     const signed = await verifyPublish(request, deps.verify);
     // The signed body keeps the wire names owner and sessionHash until BMC-79 changes the Publish message.
     const seller = signed.owner;
-    const others = await countOtherListings(deps.sql, seller, signed.featureId);
+    const label = signed.featureId;
+    const others = await countOtherListings(deps.sql, seller, label);
     if (others.seller >= limits.maxListingsPerSeller) {
       throw new HttpError(403, `${seller} already has ${others.seller} listings, the most one seller can publish.`);
     }
@@ -54,6 +55,7 @@ export function handlePublish(
       await replaceListing(deps.sql, {
         ...signed,
         seller,
+        label,
         provenance: signed.provenance.map(({ sessionHash, ...row }) => ({ ...row, chatHash: sessionHash })),
       });
     } catch (error) {
@@ -67,7 +69,7 @@ export function handlePublish(
       if (rule) throw new HttpError(400, `The listing breaks the store's rule ${rule}`);
       throw error;
     }
-    console.log(`publish ok seller=${seller} feature=${signed.featureId} nodes=${signed.nodes.length}`);
+    console.log(`publish ok seller=${seller} label=${label} nodes=${signed.nodes.length}`);
     return { ok: true, listing: signed.listing, project: signed.project, nodes: signed.nodes.length, contentHash: signed.contentHash };
   });
 }

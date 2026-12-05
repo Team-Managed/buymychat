@@ -134,7 +134,7 @@ test("parseListingRecords and parseAgentRecords extract typed fields and validat
   });
 
   assert.equal(listing.ens, "x402.kunal.buymychat.eth");
-  assert.equal(listing.featureId, "feat-x402");
+  assert.equal("featureId" in listing, false, "eth.buymychat.feature only repeats the label, so nothing reads it");
   assert.equal(listing.summary, "x402 Hedera payment fixes");
   assert.equal(listing.url, "https://tunnel.example.trycloudflare.com");
   assert.equal(listing.askPriceUsd, "0.02", "the old price record stands in while ask_price is missing");

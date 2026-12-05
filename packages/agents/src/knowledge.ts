@@ -4,7 +4,7 @@ import type { Sql } from "./db.ts";
 import { HttpError } from "./auth.ts";
 import { getNodes, getPreview, searchNodes } from "./store.ts";
 
-// The paid content (Agent context 7.4): a cited answer, or the whole feature pack. Node bodies leave the server
+// The paid content (Agent context 7.4): a cited answer, or the whole Pack. Node bodies leave the server
 // only through these two functions, and only paid.ts calls them, after an x402 payment is verified.
 // Answer and pack shapes adapted from Tyra's PR #8 (BMC-14), moved from the local SQLite graph to the cloud store.
 
@@ -113,15 +113,17 @@ export async function packListing(
 ): Promise<Record<string, unknown>> {
   const [preview, nodes] = await Promise.all([getPreview(sql, listing), getNodes(sql, listing)]);
   if (!preview) throw new HttpError(404, `${listing} is not published`);
-  const root = nodes.find((n) => n.id === preview.feature.featureId);
-  const feature = { id: preview.feature.featureId, title: preview.feature.title ?? root?.title ?? listing, body: root?.body ?? "", synthetic: options.synthetic };
+  const { label } = preview.listing;
+  const top = nodes.find((n) => n.id === label);
+  const title = preview.listing.title ?? top?.title ?? listing;
+  const body = top?.body ?? "";
   // Every quote cites its chat (Agent context 6).
   const excerpts = nodes.flatMap((n) => n.quotes.flatMap((q) => (q.quote ? [{ nodeId: n.id, chatHash: q.chatHash, text: q.quote }] : [])));
 
-  const lines = [`# ${labelSynthetic(feature.title, options.synthetic)}`, ""];
+  const lines = [`# ${labelSynthetic(title, options.synthetic)}`, ""];
   if (options.synthetic) lines.push("> **[SYNTHETIC]** Built from synthetic demo chats.", "");
   lines.push(`Source: \`${listing}\``, "");
-  if (feature.body.trim()) lines.push(feature.body.trim(), "");
+  if (body.trim()) lines.push(body.trim(), "");
   for (const [heading, types] of PACK_SECTIONS) {
     const items = nodes.filter((n) => types.includes(n.type));
     if (items.length === 0) continue;
@@ -134,7 +136,9 @@ export async function packListing(
   console.log(`pack ok listing=${listing} nodes=${nodes.length}`);
   return {
     listing,
-    feature,
+    label,
+    title,
+    body,
     nodes: nodes.map(({ quotes: _quotes, ...node }) => node),
     edges: preview.edges,
     excerpts,

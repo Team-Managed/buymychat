@@ -13,7 +13,8 @@ export async function testSql(until?: string): Promise<Sql & { close(): Promise<
     },
     close: () => pg.close(),
   };
-  await migrate(sql, until);
-  if (!until) await migrate(sql, "006b_drop_old_names.sql"); // the final schema
+  if (until) await migrate(sql, until);
+  // The final schema. 011b applies 011 first; 011 itself is tested before 006b in db.test.ts.
+  else for (const file of ["008_name_claims.sql", "006b_drop_old_names.sql", "011b_drop_feature_id.sql"]) await migrate(sql, file);
   return sql;
 }

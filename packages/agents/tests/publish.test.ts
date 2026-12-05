@@ -59,7 +59,7 @@ test("publish limits: request size, listings per seller and listings in the stor
   assert.equal((await handlePublish(await signPublish(second, SELLER_KEY), deps)).status, 403);
   const huge = { ...body, nodes: [{ ...body.nodes[0]!, body: "x".repeat(5_000) }], edges: [], provenance: [] };
   assert.equal((await handlePublish(await signPublish(huge, SELLER_KEY), deps)).status, 413);
-  await replaceListing(sql, { ...second, seller: "tyra.buymychat.eth", listing: "second.tyra.buymychat.eth", contentHash: "0x" });
+  await replaceListing(sql, { ...second, label: second.featureId, seller: "tyra.buymychat.eth", listing: "second.tyra.buymychat.eth", contentHash: "0x" });
   const third = await signPublish({ ...second, featureId: "third", listing: "third.kunal.buymychat.eth" }, SELLER_KEY);
   assert.equal((await handlePublish(third, { ...deps, limits: { ...limits, maxListingsPerSeller: 10 } })).status, 503);
 });

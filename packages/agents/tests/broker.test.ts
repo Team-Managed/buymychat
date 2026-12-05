@@ -30,7 +30,7 @@ async function published() {
   const feature = (label: string, nodes: Array<[id: string, title: string, body: string]>) =>
     replaceListing(sql, {
       seller: "kunal.buymychat.eth",
-      featureId: nodes[0]![0],
+      label: nodes[0]![0],
       project: "buymychat.kunal.buymychat.eth",
       listing: listing(label),
       synthetic: label === "fees",

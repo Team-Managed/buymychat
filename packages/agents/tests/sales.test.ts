@@ -12,7 +12,7 @@ async function withListings() {
   for (const seller of ["kunal.buymychat.eth", "tyra.buymychat.eth"]) {
     await replaceListing(sql, {
       seller,
-      featureId: "f-x402",
+      label: "f-x402",
       project: "buymychat.kunal.buymychat.eth",
       listing: `x402.${seller}`,
       synthetic: false,
