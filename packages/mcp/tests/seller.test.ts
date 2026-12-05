@@ -5,9 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { chatHash, claudeCodeProjectDir, deterministicNodeId, openGraphDb, upsertEdge, upsertNode, upsertProvenance, SIGNING_DOMAIN } from "@buymychat/vault";
 import type { DeviceFile } from "@buymychat/wallet";
-import { recoverTypedDataAddress } from "viem";
+import { recoverTypedDataAddress, toHex } from "viem";
 import { createBuyer, type Ens } from "../src/buyer.ts";
-import { checkExtras, checkPrices, createSeller, listingLabel } from "../src/seller.ts";
+import { createSeller, listingLabel } from "../src/seller.ts";
 
 // A stand-in API and ENS, and a draft listing "demo" in a temporary project: its own node, a chat, one clean decision
 // and one whose quote still holds an email address.
@@ -16,10 +16,13 @@ const SELLER = "seller.buymychat.eth";
 const WALLET = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"; // Hardhat account 1: a throwaway test address
 const LISTING = `demo.${SELLER}`;
 
-type Setup = { members?: Record<string, string>; published?: string[]; withdrawStatus?: number };
+type Setup = { members?: Record<string, string>; published?: string[]; prices?: Record<string, string> };
 
 function setup(options: Setup = {}) {
-  const ens: Ens = { text: async (name, key) => (key === "eth.buymychat.members" ? (options.members?.[name] ?? null) : null), address: async () => null };
+  const ens: Ens = {
+    text: async (name, key) => (key === "eth.buymychat.members" ? (options.members?.[name] ?? null) : name === LISTING ? (options.prices?.[key] ?? null) : null),
+    address: async () => null,
+  };
   const sent: Array<{ url: string; body: Record<string, unknown> | null }> = [];
   const fetchFn = (async (input: string, init?: RequestInit) => {
     const url = String(input);
@@ -28,7 +31,7 @@ function setup(options: Setup = {}) {
       return options.published ? Response.json({ nodes: options.published.map((id) => ({ id })) }) : Response.json({ error: "not published" }, { status: 404 });
     }
     if (url === `${API}/api/publish`) return Response.json({ listing: LISTING, nodes: 3 });
-    if (url === `${API}/api/withdraw`) return Response.json({ ok: true }, { status: options.withdrawStatus ?? 200 });
+    if (url === `${API}/api/withdraw`) return Response.json({ ok: true });
     if (url.startsWith(`${API}/api/sales?`)) return Response.json({ sales: [{ listing: LISTING, kind: "ask", amount: "21826913", createdAt: "2026-12-06T00:00:00Z", hashscan: "https://hashscan.io/testnet/transaction/x" }] });
     return Response.json({ error: "not found" }, { status: 404 });
   }) as typeof fetch;
@@ -52,20 +55,31 @@ function setup(options: Setup = {}) {
   upsertProvenance(db, { nodeId: "d2", chatHash: "h1", messageId: "m2", quote: "Write to dev@example.com about it." });
   db.close();
   const deps = { ens, fetchFn, env: { BUYMYCHAT_API_URL: API }, device: () => device, log: () => {}, dir };
-  const seller = createSeller(deps, createBuyer(deps));
-  return { seller, sent, dir };
+  // Every name looks registered on Sepolia, held by the seller's wallet, with that address as its resolver too.
+  const ensClient = { readContract: async () => WALLET } as never;
+  const signed: Array<{ title: string; calls: Array<{ to: string; data: string }> }> = [];
+  const sign = async (input: { title: string; calls: Array<{ to: string; data: string }>; onUrl?: (url: string) => void }) => {
+    signed.push(input);
+    input.onUrl?.("http://127.0.0.1:1/token");
+    return [];
+  };
+  const seller = createSeller({ ...deps, ensClient, sign: sign as never }, createBuyer(deps));
+  return { seller, sent, dir, signed };
 }
 
-test("labels, prices and links are checked before anything is sent", () => {
+test("labels are one normalized ENS label", () => {
   assert.equal(listingLabel("x402-hedera"), "x402-hedera");
   assert.throws(() => listingLabel("Has.Dots"), /isn't a listing label/);
   assert.throws(() => listingLabel("UPPER"), /isn't a listing label/);
-  assert.deepEqual(checkPrices({ askPrice: "0.05", packPrice: undefined }), { askPrice: "0.05" });
-  assert.throws(() => checkPrices({ askPrice: "0" }), /above 0/);
-  assert.throws(() => checkPrices({ chatsPrice: "0.00001" }), /at most 4 decimals/);
-  assert.deepEqual(checkExtras({ github: "Team-Managed/buymychat" }), { github: "https://github.com/Team-Managed/buymychat" });
-  assert.equal(checkExtras({ github: "https://github.com/a/b.git" }).github, "https://github.com/a/b");
-  assert.throws(() => checkExtras({ links: [{ label: "Docs", url: "http://insecure.test" }] }), /https/);
+  assert.throws(() => listingLabel("my app", "project"), /isn't a project label/);
+});
+
+test("a bad price or link is refused before anything is published", async () => {
+  const { seller, sent } = setup();
+  await seller.reviewSet("demo", ["demo", "c1", "d1"], "approved");
+  await assert.rejects(seller.publish({ listing: "demo", askPrice: "0" }), /positive USD amount/);
+  await assert.rejects(seller.publish({ listing: "demo", links: [{ label: "Docs", url: "http://insecure.test" }] }), /https/);
+  assert.equal(sent.filter((request) => request.url.endsWith("/api/publish")).length, 0);
 });
 
 test("import refuses a chat already in another listing, before any model call", async () => {
@@ -127,12 +141,22 @@ test("publish warns before replacing published nodes the draft lacks, then sends
   const body = sent.find((request) => request.url.endsWith("/api/publish"))!.body!;
   assert.equal(body.listing, LISTING);
   assert.deepEqual((body.nodes as Array<{ id: string }>).map((node) => node.id).sort(), ["c1", "d1", "demo"]);
-  assert.match(String(done.records), /isn't available in this version yet, so nothing was written/);
+  // Then the seller's wallet writes the records, on a local MetaMask page.
+  assert.match(String(done.ens), /Write demo\.seller\.buymychat\.eth's ENS records: open http:\/\/127\.0\.0\.1:1\/token .* on 0x7099/);
 });
 
-test("withdraw sends BMC-80's Withdraw message signed by this device, and says so when the route isn't there yet", async () => {
-  const { seller, sent } = setup();
-  await seller.withdraw("demo");
+test("price keeps the prices it isn't given, and returns the MetaMask link", async () => {
+  const { seller, signed } = setup({ prices: { "eth.buymychat.ask_price": "0.01", "eth.buymychat.pack_price": "0.25" } });
+  assert.match(await seller.price({ listing: "demo", askPrice: "0.05" }), /Change demo\.seller\.buymychat\.eth's prices: open http/);
+  const data = signed[0]!.calls[0]!.data;
+  assert.ok(data.includes(toHex("0.05").slice(2)), "the new Ask price");
+  assert.ok(data.includes(toHex("0.25").slice(2)), "the Pack price it kept");
+  await assert.rejects(seller.price({ listing: "demo" }), /at least one price/);
+});
+
+test("withdraw sends the seller's signed Withdraw, and clears the ENS records only when asked", async () => {
+  const { seller, sent, signed } = setup();
+  const reply = await seller.withdraw("demo");
   const body = sent.find((request) => request.url.endsWith("/api/withdraw"))!.body as Record<string, string | number>;
   const signer = await recoverTypedDataAddress({
     domain: SIGNING_DOMAIN,
@@ -143,9 +167,9 @@ test("withdraw sends BMC-80's Withdraw message signed by this device, and says s
   });
   assert.equal(signer, WALLET);
   assert.equal(body.listing, LISTING);
-
-  const missing = setup({ withdrawStatus: 404 });
-  assert.match(String(await missing.seller.withdraw("demo")), /isn't available on our API yet, so nothing was withdrawn/);
+  assert.match(String(reply.ens), /ENS records stay/);
+  assert.equal(signed.length, 0);
+  assert.match(String((await seller.withdraw("demo", undefined, true)).ens), /Clear demo\.seller\.buymychat\.eth's ENS records: open http/);
 });
 
 test("sales show the product and HashScan link, never the amount", async () => {
