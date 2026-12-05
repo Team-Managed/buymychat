@@ -16,7 +16,9 @@ export const sellerParam = (params: URLSearchParams): string | undefined => para
 
 /**
  * GET /api/listings: every listing, narrowed by ?project=, ?seller= (one seller) and ?q=. A search ranks by node
- * titles only (the broker's rankListings), best match first, so it never reveals what a paid body says.
+ * titles only (the broker's rankListings), best match first, so it never reveals what a paid body says. With
+ * isMember, a project shows only its current members' listings (Agent context 6): a removed member's listings leave
+ * it, and stay on sale.
  */
 export function handleListings(
   sql: Sql,

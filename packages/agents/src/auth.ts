@@ -39,8 +39,27 @@ export const PROJECT_MEMBERS_KEY = RECORD_KEYS.members;
 /** The two ENS reads the checks need. */
 export type EnsReader = Pick<PublicClient, "getEnsAddress" | "getEnsText">;
 
+// Sepolia RPCs throttle bursts: 21 ENS reads at once took about 20 s, 6 at a time 0.45 s (Dec 6). So every RPC request
+// from this package's ENS clients waits in one queue, at most 6 in flight per server instance.
+const MAX_RPC_IN_FLIGHT = 6;
+let rpcInFlight = 0;
+const rpcWaiting: Array<() => void> = [];
+
+/** fetch, queued so at most MAX_RPC_IN_FLIGHT requests run at once. */
+export const limitedFetch: typeof fetch = async (input, init) => {
+  if (rpcInFlight < MAX_RPC_IN_FLIGHT) rpcInFlight++;
+  else await new Promise<void>((resolve) => rpcWaiting.push(resolve)); // a finishing request hands over its slot
+  try {
+    return await fetch(input, init);
+  } finally {
+    const next = rpcWaiting.shift();
+    if (next) next();
+    else rpcInFlight--;
+  }
+};
+
 export function sepoliaClient(rpcUrl = process.env.SEPOLIA_RPC_URL): EnsReader {
-  return createPublicClient({ chain: sepolia, transport: http(rpcUrl) }) as PublicClient;
+  return createPublicClient({ chain: sepolia, transport: http(rpcUrl, { fetchFn: limitedFetch }) }) as PublicClient;
 }
 
 // shortcut: checks the name's ETH address record on Sepolia. Swap in BMC-16's verifySubtreePermissions

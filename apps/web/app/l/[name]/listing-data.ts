@@ -1,5 +1,6 @@
 import "server-only";
-import { ensMembersCheck, getSql, handlePreview, liveProject, readRawRecords } from "@buymychat/agents";
+import { getSql, handlePreview, liveProject, readRawRecords } from "@buymychat/agents";
+import { isMember } from "@/lib/api";
 import { graphInput, type GraphInput } from "./graph-data";
 import { parseLinks, type LinkCard } from "./links";
 import { getRepoCard, parseGithub, type GithubRef, type RepoCard } from "@/lib/github";
@@ -80,8 +81,6 @@ export type ListingPage =
       /** Null when ENS couldn't be read: the page says so, and nothing is for sale until it can. */
       ens: EnsRecords | null;
     };
-
-const isMember = ensMembersCheck();
 
 export async function loadListing(nameParam: string): Promise<ListingPage> {
   const name = safeDecode(nameParam).trim().toLowerCase();
