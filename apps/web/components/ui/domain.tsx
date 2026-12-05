@@ -38,7 +38,8 @@ const nodeStyles: Record<string, string> = {
   file: 'file',
   library: 'library',
   commit: 'commit',
-  listing: 'feature', // the CSS class keeps its name
+  feature: 'feature',
+  listing: 'feature',
   chat: 'chat',
   problem: 'problem',
 };
@@ -50,6 +51,8 @@ const nodeLabels: Record<string, string> = {
   file: 'File',
   library: 'Library',
   commit: 'Commit',
+  // The listing's top node: type `feature` until BMC-79 renames it `listing`. The UI never says feature (§9).
+  feature: 'Listing',
   listing: 'Listing',
   chat: 'Chat',
   problem: 'Problem',
@@ -62,6 +65,7 @@ const nodeMarks: Record<string, string> = {
   file: '□',
   library: '⌘',
   commit: '▤',
+  feature: '◇',
   listing: '◇',
   chat: '◷',
   problem: '!',
