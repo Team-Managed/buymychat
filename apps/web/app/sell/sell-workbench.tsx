@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { isAddressEqual } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import { normalize } from "viem/ens";
 import {
   createBrowserModelCaller,
@@ -25,7 +26,7 @@ import {
   readBrowserDevice,
   type BrowserDevice,
 } from "@buymychat/wallet/browser";
-import { currentMetaMaskAccount, metaMaskTypedDataSigner } from "@/lib/browser-wallet";
+import { currentMetaMaskAccount } from "@/lib/browser-wallet";
 import { publicApiBase, publicApiUrl } from "@/lib/public-api";
 import { writeListingEnsRecords, type ListingRecordInput } from "@/lib/sell-ens";
 import styles from "./sell.module.css";
@@ -474,14 +475,11 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
     if (activeDevice.name !== normalize(owner.trim())) {
       throw new Error("Use the ENS name this browser is connected with.");
     }
-    const account = await currentMetaMaskAccount().catch(() => null);
-    if (!account || !isAddressEqual(account, activeDevice.approval.owner)) {
-      throw new Error("Connect the MetaMask account that controls this ENS name before making a hosted model call.");
-    }
+    // The connected browser signs model calls with its own key: no MetaMask popup per call.
     return createBrowserModelCaller({
       apiUrl: publicApiBase,
       owner: activeDevice.name,
-      account: metaMaskTypedDataSigner(account),
+      account: privateKeyToAccount(activeDevice.privateKey),
     });
   }
 
@@ -627,7 +625,7 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
     setBusy("publish");
     setNotice({ kind: "info", text: "Signing and publishing the approved listing…" });
     try {
-      const signed = await signPublish(body, metaMaskTypedDataSigner(account));
+      const signed = await signPublish(body, privateKeyToAccount(device.privateKey));
       const response = await fetch(publicApiUrl("/api/publish"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
