@@ -69,11 +69,11 @@ Every sale pays your own `<label>.buymychat.eth` name, so no tool asks for a pay
 | `review_list({ listing? })`, `review_set({ listing, nodeIds, status })` | Seller: the proposed nodes with their quotes; approve or reject them |
 | `publish({ listing, project?, askPrice?, packPrice?, chatsPrice?, tags?, github?, links?, replace? })` | Seller: publishes the approved nodes, then the ENS records step. A missing price means that product isn't for sale |
 | `price({ listing, askPrice?, packPrice?, chatsPrice?, github?, links? })` | Seller: changes a listing's prices or links on ENS |
-| `project_create({ label, members?, github?, links? })`, `project_members({ project, add?, remove? })` | Seller: a project that groups listings, and who may publish into it |
-| `withdraw({ listing, chat? })` | Seller: takes a listing, or one chat from its Chats, off sale. Only after you say yes |
+| `project_create({ label, description?, members?, github?, links? })`, `project_members({ project, add?, remove? })` | Seller: a project that groups listings, and who may publish into it |
+| `withdraw({ listing, chat?, clearRecords? })` | Seller: takes a listing, or one chat from its Chats, off sale. Only after you say yes |
 | `my_listings()`, `sales({ listing? })` | Seller: your published listings with the products they sell, and your sales with HashScan links |
 
-Not available yet: the ENS records step of `publish`, `price`, `project_create` and `project_members` needs BMC-60, and `withdraw` needs BMC-80 on our API. Until then they check your input and say that nothing was written.
+ENS changes (`publish`'s records, `price`, `project_create`, `project_members`, and `withdraw` with `clearRecords`) are sent from your own wallet: the tool returns a link to a page on `127.0.0.1` that asks MetaMask to send them on Sepolia, which costs a little Sepolia ETH. `price` keeps any price you don't give; `""` stops selling that product.
 
 ## Safety
 

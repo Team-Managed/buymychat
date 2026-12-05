@@ -5,7 +5,7 @@ import { x402ResourceServer, type FacilitatorClient } from "@x402/core/server";
 import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
 import { ExactHederaScheme } from "@x402/hedera/exact/server";
 import { askListing } from "../src/knowledge.ts";
-import { handlePaid, quote, usdToTinybars, type ListingRecords, type PaidDeps } from "../src/paid.ts";
+import { ensListingReader, handlePaid, payeeOf, quote, usdToTinybars, type ListingRecords, type PaidDeps } from "../src/paid.ts";
 import { listSales } from "../src/sales.ts";
 import { replaceListing, storeChat } from "../src/store.ts";
 import { chatRecord, testSql } from "./helpers.ts";
@@ -13,7 +13,9 @@ import { chatRecord, testSql } from "./helpers.ts";
 const at = "2026-12-05T10:00:00.000Z";
 const LISTING = "x402.kunal.buymychat.eth";
 const RATE = { cents: 134_940, hbars: 30_000 }; // Hedera's rate on Dec 5: about $0.045 per HBAR
-const RECORDS: ListingRecords = { askPrice: "0.01", price: "0.99", packPrice: "0.25", chatsPrice: null, payTo: "0.0.11712677", synthetic: "false" };
+/** kunal.buymychat.eth's ETH address, his wallet: every sale of his listings pays it. */
+const WALLET = "0x99230d725DaEFb3571917661755feBB309822ECb";
+const RECORDS: ListingRecords = { askPrice: "0.01", price: "0.99", packPrice: "0.25", chatsPrice: null, payTo: "0.0.11712677", synthetic: "false", payee: WALLET };
 
 async function published() {
   const sql = await testSql();
@@ -88,6 +90,18 @@ test("USD prices from ENS become tinybars at Hedera's rate, rounded up", () => {
   for (const bad of ["", "0", "0.00", "-1", "1e3", "abc", "1.123456789"]) assert.equal(usdToTinybars(bad, RATE), null, bad);
 });
 
+test("a sale pays the seller name's address: a listing's parent, or a user's own name itself", async () => {
+  assert.equal(payeeOf(LISTING), "kunal.buymychat.eth");
+  assert.equal(payeeOf("broker.buymychat.eth"), "broker.buymychat.eth");
+  const asked: string[] = [];
+  const read = ensListingReader({
+    getEnsText: async () => null,
+    getEnsAddress: async ({ name }: { name: string }) => (asked.push(name), WALLET),
+  } as never);
+  assert.equal((await read(LISTING)).payee, WALLET);
+  assert.deepEqual(asked, ["kunal.buymychat.eth"]);
+});
+
 test("free checks run before anyone is asked to pay", async (t) => {
   const sql = await published();
   t.after(() => sql.close());
@@ -97,7 +111,11 @@ test("free checks run before anyone is asked to pay", async (t) => {
   assert.equal((await quote(LISTING, "ask", { question: "x".repeat(2_001) }, deps)).status, 413);
   assert.equal((await quote(LISTING, "ask", { question: "q" }, { ...deps, openAi: { apiKey: "" } })).status, 503);
   assert.equal((await quote("missing.kunal.buymychat.eth", "pack", null, deps)).status, 404);
-  assert.equal((await quote(LISTING, "pack", null, { ...deps, records: async () => ({ ...RECORDS, payTo: null }) })).status, 503);
+  // The seller name's address pays; the old hedera_account record stands in only while the name has none (BMC-60).
+  assert.equal((await quote(LISTING, "pack", null, { ...deps, records: async () => ({ ...RECORDS, payTo: null }) })).body.payTo, WALLET);
+  assert.equal((await quote(LISTING, "pack", null, { ...deps, records: async () => ({ ...RECORDS, payee: null }) })).body.payTo, "0.0.11712677");
+  assert.equal((await quote(LISTING, "pack", null, { ...deps, records: async () => ({ ...RECORDS, payee: null, payTo: "0xnot-an-account" }) })).status, 503);
+  assert.equal((await quote(LISTING, "pack", null, { ...deps, records: async () => ({ ...RECORDS, payee: null, payTo: null }) })).status, 503);
   assert.equal((await quote(LISTING, "pack", null, { ...deps, records: async () => ({ ...RECORDS, packPrice: "free" }) })).status, 503);
   // ask_price wins over the old price record, which stands in only while ask_price is missing (BMC-60 switches it).
   const legacy = await quote(LISTING, "ask", { question: "Why?" }, { ...deps, records: async () => ({ ...RECORDS, askPrice: null }) });
@@ -111,7 +129,7 @@ test("free checks run before anyone is asked to pay", async (t) => {
 
   const ok = await quote(LISTING.toUpperCase(), "ask", { question: " Why HBAR? " }, { ...deps, records: async () => ({ ...RECORDS, synthetic: "true" }) });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
-  assert.deepEqual(ok.body, { listing: LISTING, product: "ask", payTo: "0.0.11712677", amount: "22232104", priceUsd: "0.01", synthetic: true, question: "Why HBAR?" });
+  assert.deepEqual(ok.body, { listing: LISTING, product: "ask", payTo: WALLET, amount: "22232104", priceUsd: "0.01", synthetic: true, question: "Why HBAR?" });
 });
 
 test("no payment gets a 402 with the ENS price and payTo, and never a node body", async (t) => {
@@ -128,7 +146,7 @@ test("no payment gets a 402 with the ENS price and payTo, and never a node body"
     assert.equal(response.status, 402);
     assert.equal(/PAID/.test(await response.text()), false);
     const required = decodePaymentRequiredHeader(response.headers.get("PAYMENT-REQUIRED")!);
-    assert.equal(required.accepts[0]!.payTo, "0.0.11712677");
+    assert.equal(required.accepts[0]!.payTo, WALLET);
     assert.equal(required.accepts[0]!.asset, "0.0.0");
     assert.equal(required.accepts[0]!.extra?.feePayer, "0.0.7162784");
   }
@@ -159,7 +177,7 @@ test("a verified payment buys a cited answer, settled only after the answer is r
   const { sales } = await listSales(sql);
   assert.deepEqual(
     sales.map(({ listing, kind, amount, asset, payerAccount, payTo, txId }) => ({ listing, kind, amount, asset, payerAccount, payTo, txId })),
-    [{ listing: LISTING, kind: "ask", amount: "22232104", asset: "0.0.0", payerAccount: "0.0.5005", payTo: "0.0.11712677", txId: "0.0.7162784@1796457000.000000000" }],
+    [{ listing: LISTING, kind: "ask", amount: "22232104", asset: "0.0.0", payerAccount: "0.0.5005", payTo: WALLET, txId: "0.0.7162784@1796457000.000000000" }],
   );
   // The buyer has paid, so a failed sales write never withholds the reply.
   await sql.query("DROP TABLE sales");

@@ -96,3 +96,31 @@ test("liveProject shows the stored project only while the seller is still a memb
   assert.equal(await liveProject("", seller, members([seller])), null);
   assert.deepEqual(asked, ["buymychat.kunal.buymychat.eth", "buymychat.kunal.buymychat.eth"]);
 });
+
+test("a removed member's listing leaves the project filter and loses its tag, but stays listed", async (t) => {
+  const sql = await testSql();
+  t.after(() => sql.close());
+  const PROJECT = "buymychat.kunal.buymychat.eth";
+  const listing = (seller: string, label: string) => ({
+    seller,
+    featureId: `f-${label}`,
+    project: PROJECT,
+    listing: `${label}.${seller}`,
+    synthetic: false,
+    contentHash: "0xabc",
+    nodes: [{ id: `f-${label}`, type: "feature", title: label, body: "", data: {}, createdAt: at }],
+    edges: [],
+    provenance: [],
+  });
+  await replaceListing(sql, listing("kunal.buymychat.eth", "x402"));
+  await replaceListing(sql, listing("tyra.buymychat.eth", "web"));
+  // Tyra was removed from the project's members after she published.
+  const isMember = async (project: string, seller: string) => project === PROJECT && seller === "kunal.buymychat.eth";
+
+  const filtered = (await handleListings(sql, { project: PROJECT }, isMember)).body as { listings: Array<{ listing: string }> };
+  assert.deepEqual(filtered.listings.map((l) => l.listing), ["x402.kunal.buymychat.eth"]);
+  const project = (await handleProject(sql, PROJECT, isMember)).body as { sellers: string[] };
+  assert.deepEqual(project.sellers, ["kunal.buymychat.eth"]);
+  const all = (await handleListings(sql, {}, isMember)).body as { listings: Array<{ listing: string; project: string | null }> };
+  assert.deepEqual(all.listings.map((l) => [l.listing, l.project]).sort(), [["web.tyra.buymychat.eth", null], ["x402.kunal.buymychat.eth", PROJECT]]);
+});

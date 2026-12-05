@@ -28,7 +28,10 @@ type PendingPurchase = {
 
 type PurchaseAnswer = {
   answer: string;
-  citations?: Array<{ nodeId: string; type: string; title: string }>;
+  // A listing's Ask cites its node types; the Broker's cites the listing each node came from (Agent context 7.5).
+  citations?: Array<{ nodeId: string; type?: string; listing?: string; title: string }>;
+  /** The Broker's own purchases: which listings it bought an Ask from. */
+  spent?: Array<{ listing: string; amount: string; txId: string | null }>;
   synthetic?: boolean;
 };
 
@@ -120,7 +123,7 @@ function paymentError(status: number, body: unknown) {
     ? body.error
     : "";
   if (status === 413) return "That question is too long. Keep it under 2,000 characters.";
-  if (status === 404) return "This listing isn't published, or it was withdrawn.";
+  if (status === 404) return error || "This listing isn't published, or it was withdrawn.";
   if (status === 409) return "This payment was already used. Prepare a new price quote before trying again.";
   if (status === 402) return "Payment settlement failed. Nothing was delivered; check the pocket and try again.";
   if (status === 503) return error || "The service is busy. You were not charged; try again shortly.";
@@ -146,12 +149,19 @@ export default function BrowserPurchaseActions({
   maxSpendUsd = 0.5,
   askPrice,
   packPrice,
+  askUrl,
+  title = "Ask, or buy the Pack",
+  askLabel = "Ask this listing",
 }: {
   listing: string;
   synthetic?: boolean;
   maxSpendUsd?: number;
   askPrice?: string | null;
   packPrice?: string | null;
+  /** Where the Ask goes when it isn't this listing's own: the Broker box on /listings asks /api/broker/ask (BMC-22). */
+  askUrl?: string;
+  title?: string;
+  askLabel?: string;
 }) {
   const [question, setQuestion] = useState("");
   const [pending, setPending] = useState<PendingPurchase | null>(null);
@@ -204,7 +214,7 @@ export default function BrowserPurchaseActions({
         setSetupRequiredHbar(null);
         return;
       }
-      const url = publicApiUrl(`/api/l/${encodeURIComponent(listing)}/${mode === "ask" ? "ask" : "pack"}`);
+      const url = publicApiUrl(mode === "ask" && askUrl ? askUrl : `/api/l/${encodeURIComponent(listing)}/${mode === "ask" ? "ask" : "pack"}`);
       const method = mode === "ask" ? "POST" : "GET";
       const response = await fetch(url, {
         method,
@@ -354,11 +364,11 @@ export default function BrowserPurchaseActions({
   return (
     <section className={styles.panel} aria-label="Buy from this listing">
       <p className={styles.kicker}>BUY FROM THE BROWSER</p>
-      <h2>Ask, or buy the Pack</h2>
+      <h2>{title}</h2>
       <p className={styles.intro}>Pay with <PartnerLogo name="x402" size={14} decorative /> x402 on <PartnerLogo name="hedera" size={14} decorative /> Hedera, from this browser&apos;s pocket. You see the exact HBAR price first, and nothing is paid until you confirm it.</p>
       {askPrice !== null ? (
         <>
-          <label className={styles.label} htmlFor="buyer-question">{askPrice ? `Ask this listing · $${askPrice}` : "Ask this listing"}</label>
+          <label className={styles.label} htmlFor="buyer-question">{askPrice ? `${askLabel} · $${askPrice}` : askLabel}</label>
           <textarea id="buyer-question" className={styles.question} maxLength={2000} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="What do you need to know?" />
         </>
       ) : null}
@@ -392,7 +402,13 @@ export default function BrowserPurchaseActions({
         <article className={styles.result}>
           <div className={styles.resultHead}><strong>Paid answer</strong>{resultSynthetic ? <SyntheticBadge /> : null}</div>
           <p className={styles.answer}>{answer.answer}</p>
-          {answer.citations?.length ? <ul className={styles.citations}>{answer.citations.map((citation) => <li key={citation.nodeId}><span>{citation.type}</span><b>{citation.title}</b><code>{citation.nodeId}</code></li>)}</ul> : null}
+          {answer.citations?.length ? <ul className={styles.citations}>{answer.citations.map((citation) => <li key={`${citation.listing ?? ""}:${citation.nodeId}`}><span>{citation.type ?? citation.listing}</span><b>{citation.title}</b><code>{citation.nodeId}</code></li>)}</ul> : null}
+          {answer.spent?.length ? (
+            <div className={styles.cap}>
+              <strong>Bought from</strong>
+              <ul className={styles.citations}>{answer.spent.map((ask) => <li key={`${ask.listing}:${ask.txId ?? ""}`}><a href={`/l/${encodeURIComponent(ask.listing)}`}>{ask.listing}</a>{ask.txId ? <TxLink txId={ask.txId} /> : null}</li>)}</ul>
+            </div>
+          ) : null}
         </article>
       ) : null}
 

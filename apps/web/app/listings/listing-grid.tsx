@@ -1,186 +1,91 @@
-"use client";
-
 import Link from "next/link";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { EnsName } from "@/components/ui/ens-name";
 import { Price, SyntheticBadge } from "@/components/ui/domain";
 import { EmptyState } from "@/components/ui/utility";
-import { readAskPrice } from "@/lib/listing-ens";
-import { publicApiUrl } from "@/lib/public-api";
+import { PartnerLogo } from "@/components/PartnerLogo";
+import { MAX_CARDS, type ListingsPage } from "./listings-data";
 import styles from "./listing.module.css";
 
-type ListingRecord = {
-  description: string | null;
-  askPrice: number | null;
-  packPrice: number | null;
-  tags: string[];
-  project: string | null;
-  synthetic: boolean;
-  status: "loading" | "ready" | "unavailable";
-};
+// The listing cards, rendered on the server with their live ENS records (BMC-22), so nothing waits on the browser.
 
-type ListingCardData = { listing: string; seller: string; project: string; title: string | null; synthetic: boolean; nodeCount: number };
+type Filters = { q?: string; seller?: string; project?: string };
 
-const recordKeys = {
-  description: "description",
-  packPrice: "eth.buymychat.pack_price",
-  tags: "eth.buymychat.tags",
-  project: "eth.buymychat.project",
-  synthetic: "eth.buymychat.synthetic",
-} as const;
-
-function emptyRecord(): ListingRecord {
-  return { description: null, askPrice: null, packPrice: null, tags: [], project: null, synthetic: false, status: "loading" };
+/** /listings with these filters; undefined values drop out. */
+function href(filters: Filters): string {
+  const params = new URLSearchParams(Object.entries(filters).filter((entry): entry is [string, string] => Boolean(entry[1])));
+  return params.size ? `/listings?${params}` : "/listings";
 }
 
-function readPrice(value: string | null) {
-  if (!value?.trim()) return null;
-  const number = Number(value);
-  return Number.isFinite(number) && number > 0 ? number : null;
-}
-
-export default function ListingGrid({ initialListings, initialError }: { initialListings: ListingCardData[]; initialError: string }) {
-  const [listings, setListings] = useState(initialListings);
-  const [searchInput, setSearchInput] = useState("");
-  const [activeQuery, setActiveQuery] = useState("");
-  const [records, setRecords] = useState<Record<string, ListingRecord>>({});
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState("");
-  const [visibleCount, setVisibleCount] = useState(12);
-
-  async function search(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const query = searchInput.trim();
-    if (query.length > 200) {
-      setSearchError("Search is limited to 200 characters.");
-      return;
-    }
-    setActiveQuery(query);
-    setSearchError("");
-    setVisibleCount(12);
-    if (!query) {
-      setListings(initialListings);
-      return;
-    }
-
-    setSearching(true);
-    try {
-      const response = await fetch(publicApiUrl(`/api/listings?q=${encodeURIComponent(query)}`), { cache: "no-store" });
-      if (!response.ok) throw new Error(`Search failed (HTTP ${response.status}).`);
-      const body = await response.json() as { listings?: ListingCardData[] };
-      if (!Array.isArray(body.listings)) throw new Error("The listings response is incomplete.");
-      setListings(body.listings);
-    } catch (error) {
-      setSearchError(error instanceof Error ? error.message : "Search is unavailable right now.");
-      setListings([]);
-    } finally {
-      setSearching(false);
-    }
-  }
-
-  const visibleListings = useMemo(() => listings.slice(0, visibleCount), [listings, visibleCount]);
-
-  useEffect(() => {
-    if (!visibleListings.length) return;
-    let cancelled = false;
-
-    async function loadEnsRecords() {
-      try {
-        const [{ createPublicClient, http }, { sepolia }, { normalize }] = await Promise.all([
-          import("viem"),
-          import("viem/chains"),
-          import("viem/ens"),
-        ]);
-        const client = createPublicClient({ chain: sepolia, transport: http() });
-
-        for (let start = 0; start < visibleListings.length; start += 4) {
-          const batch = visibleListings.slice(start, start + 4);
-          const values = await Promise.all(batch.map(async (listing) => {
-            try {
-              const name = normalize(listing.listing);
-              const [description, askPrice, packPrice, tags, project, synthetic] = await Promise.all([
-                client.getEnsText({ name, key: recordKeys.description }),
-                readAskPrice(client, name),
-                client.getEnsText({ name, key: recordKeys.packPrice }),
-                client.getEnsText({ name, key: recordKeys.tags }),
-                client.getEnsText({ name, key: recordKeys.project }),
-                client.getEnsText({ name, key: recordKeys.synthetic }),
-              ]);
-              return [listing.listing, {
-                description: description?.trim() || null,
-                askPrice: readPrice(askPrice),
-                packPrice: readPrice(packPrice),
-                tags: (tags ?? "").split(",").map((tag) => tag.trim()).filter(Boolean),
-                project: project?.trim() || null,
-                synthetic: synthetic?.trim().toLowerCase() === "true",
-                status: "ready",
-              } satisfies ListingRecord] as const;
-            } catch {
-              return [listing.listing, { ...emptyRecord(), status: "unavailable" } satisfies ListingRecord] as const;
-            }
-          }));
-          if (!cancelled) setRecords((current) => ({ ...current, ...Object.fromEntries(values) }));
-        }
-      } catch {
-        if (!cancelled) {
-          setRecords((current) => Object.fromEntries(visibleListings.map((listing) => [listing.listing, { ...emptyRecord(), status: "unavailable" }])));
-        }
-      }
-    }
-
-    void loadEnsRecords();
-    return () => { cancelled = true; };
-  }, [visibleListings]);
-
+export default function ListingGrid({ page, filters }: { page: ListingsPage; filters: Filters }) {
+  const { cards, total, error, members } = page;
+  const filtered = Boolean(filters.q || filters.seller || filters.project);
   return (
     <section className={styles.listingSection}>
-      <form className={styles.searchForm} onSubmit={(event) => void search(event)} role="search">
+      <form className={styles.searchForm} action="/listings" role="search">
         <label htmlFor="listing-search">Search listing titles</label>
         <div className={styles.searchRow}>
-          <input id="listing-search" value={searchInput} maxLength={200} onChange={(event) => setSearchInput(event.target.value)} placeholder="Try a tool, fix, or decision" />
-          <button type="submit" disabled={searching}>{searching ? "Searching…" : "Search"}</button>
-          {activeQuery ? <button type="button" className={styles.clearButton} onClick={() => { setSearchInput(""); setActiveQuery(""); setListings(initialListings); setSearchError(""); }}>Clear</button> : null}
+          <input id="listing-search" name="q" defaultValue={filters.q ?? ""} maxLength={200} placeholder="Try a tool, fix, or decision" />
+          {filters.seller ? <input type="hidden" name="seller" value={filters.seller} /> : null}
+          {filters.project ? <input type="hidden" name="project" value={filters.project} /> : null}
+          <button type="submit">Search</button>
+          {filters.q ? <Link className={styles.clearButton} href={href({ ...filters, q: undefined })}>Clear</Link> : null}
         </div>
-        <p>Search matches published node titles only. Listing prices and labels are read live from ENS.</p>
+        <p>Search matches published node titles only. Prices and labels are read live from ENS.</p>
       </form>
 
-      {initialError ? <p className={styles.error} role="alert">{initialError}</p> : null}
-      {searchError ? <p className={styles.error} role="alert">{searchError}</p> : null}
-      {listings.length ? (
+      {filters.project ? (
+        <div className={styles.filterHead}>
+          <p><span className={styles.filterLabel}>Project</span> <EnsName name={filters.project} /></p>
+          {members === null ? <p>Its members couldn&apos;t be read from ENS just now.</p>
+            : members.length ? <p><span className={styles.filterLabel}>Members</span> {members.map((member) => <EnsName key={member} name={member} href={href({ seller: member })} />)}</p>
+            : <p>No members are listed in its <code>eth.buymychat.members</code> record yet, so no listing shows here.</p>}
+          <Link href={href({ ...filters, project: undefined })}>Show every project</Link>
+        </div>
+      ) : null}
+      {filters.seller ? (
+        <div className={styles.filterHead}>
+          <p><span className={styles.filterLabel}>Seller</span> <EnsName name={filters.seller} /></p>
+          <Link href={href({ ...filters, seller: undefined })}>Show every seller</Link>
+        </div>
+      ) : null}
+
+      {error ? <p className={styles.error} role="alert">{error}</p> : null}
+      {cards.length ? (
         <>
           <div className={styles.grid}>
-            {visibleListings.map((listing) => {
-              const record = records[listing.listing] ?? emptyRecord();
-              return (
-                <article className={styles.card} key={listing.listing}>
-                  <div className={styles.cardTop}>
-                    <span className={styles.nodeCount}>{listing.nodeCount} approved nodes</span>
-                    {record.status === "ready" && record.synthetic ? <SyntheticBadge /> : null}
-                  </div>
-                  <h2><Link href={`/l/${encodeURIComponent(listing.listing)}`}>{listing.title || listing.listing}</Link></h2>
-                  <EnsName name={listing.listing} />
-                  <p className={styles.description}>{record.status === "loading" ? "Reading listing details from ENS…" : record.description || "No description is set for this listing."}</p>
-                  <div className={styles.cardMeta}>
-                    <span>Seller <b>{listing.seller}</b></span>
-                    <span>Project <b>{record.project || listing.project || "—"}</b></span>
-                  </div>
-                  {record.tags.length ? <div className={styles.tags}>{record.tags.map((tag) => <span key={tag}>{tag}</span>)}</div> : null}
-                  <div className={styles.prices}>
-                    <span>Ask {record.askPrice === null ? <b>{record.status === "loading" ? "…" : "Unavailable"}</b> : <Price usd={record.askPrice} />}</span>
-                    <span>Pack {record.packPrice === null ? <b>{record.status === "loading" ? "…" : "Unavailable"}</b> : <Price usd={record.packPrice} />}</span>
-                  </div>
-                  <Link className={styles.viewLink} href={`/l/${encodeURIComponent(listing.listing)}`}>Preview and buy <span aria-hidden="true">→</span></Link>
-                </article>
-              );
-            })}
+            {cards.map((card) => (
+              <article className={styles.card} key={card.listing}>
+                <div className={styles.cardTop}>
+                  <span className={styles.nodeCount}>{card.nodeCount} nodes</span>
+                  {card.synthetic ? <SyntheticBadge /> : null}
+                </div>
+                <h2><Link href={`/l/${encodeURIComponent(card.listing)}`}>{card.title}</Link></h2>
+                <span className={styles.withLogo}><PartnerLogo name="ens" decorative /><EnsName name={card.listing} /></span>
+                <div className={styles.cardMeta}>
+                  <span>Seller <EnsName name={card.seller} href={href({ seller: card.seller })} /></span>
+                  {card.project ? <span>Project <EnsName name={card.project} href={href({ project: card.project })} /></span> : null}
+                </div>
+                {card.github ? (
+                  <a className={styles.github} href={card.github.url} target="_blank" rel="noopener noreferrer nofollow">
+                    <PartnerLogo name="github" decorative />{card.github.owner}/{card.github.repo}
+                  </a>
+                ) : null}
+                <div className={styles.prices}>
+                  {card.prices.ask ? <span>Ask <Price usd={card.prices.ask} /></span> : null}
+                  {card.prices.pack ? <span>Pack <Price usd={card.prices.pack} /></span> : null}
+                  {!card.ensRead ? <small>Prices couldn&apos;t be read from ENS just now.</small> : !card.prices.ask && !card.prices.pack ? <small>Not for sale right now.</small> : null}
+                </div>
+                <Link className={styles.viewLink} href={`/l/${encodeURIComponent(card.listing)}`}>Preview and buy <span aria-hidden="true">→</span></Link>
+              </article>
+            ))}
           </div>
-          {visibleCount < listings.length ? <button className={styles.loadMore} onClick={() => setVisibleCount((count) => Math.min(count + 12, listings.length))}>Show more listings</button> : null}
+          {total > MAX_CARDS ? <p className={styles.more}>Showing {MAX_CARDS} of {total} listings. Search or filter to narrow them down.</p> : null}
         </>
-      ) : (
+      ) : error ? null : (
         <EmptyState
-          title={activeQuery ? "No matching listings" : "No published listings yet"}
-          description={activeQuery ? "Try a different title or clear your search." : "Listings appear here after a seller publishes them. No sample listings are being shown."}
-          action={activeQuery ? <button className={styles.clearButton} onClick={() => { setSearchInput(""); setActiveQuery(""); setListings(initialListings); }}>Clear search</button> : <Link className={styles.viewLink} href="/sell">Prepare a listing <span aria-hidden="true">↗</span></Link>}
+          title={filtered ? "No matching listings" : "No published listings yet"}
+          description={filtered ? "Nothing here matches. Try other words, or clear the search and filters." : "Listings appear here after a seller publishes them. No sample listings are shown."}
+          action={filtered ? <Link className={styles.clearButton} href="/listings">Clear search and filters</Link> : <Link className={styles.viewLink} href="/sell">Start selling <span aria-hidden="true">↗</span></Link>}
         />
       )}
     </section>

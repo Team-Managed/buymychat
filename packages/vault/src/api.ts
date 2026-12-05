@@ -6,7 +6,8 @@ import { deviceDir, readDevice } from "@buymychat/wallet/device";
 // device key (~/.config/buymychat/cli.json), which the owner approved in MetaMask with vault login. No wallet key,
 // database credential or model key is needed on the laptop.
 
-export type SellerCredentials = { apiUrl: string; seller: string; account: LocalAccount };
+/** wallet is the MetaMask account that approved this device: it holds the seller's name and signs ENS records. */
+export type SellerCredentials = { apiUrl: string; seller: string; account: LocalAccount; wallet: `0x${string}` };
 
 export type ApiOptions = { fetchFn?: typeof fetch; env?: NodeJS.ProcessEnv };
 
@@ -33,5 +34,5 @@ export function sellerCredentials(env: NodeJS.ProcessEnv = process.env): SellerC
   } catch {
     throw new Error(`SELLER_ENS_NAME "${name}" is not a valid ENS name`);
   }
-  return { apiUrl, seller, account: privateKeyToAccount(device.privateKey) };
+  return { apiUrl, seller, account: privateKeyToAccount(device.privateKey), wallet: device.approval.owner };
 }
