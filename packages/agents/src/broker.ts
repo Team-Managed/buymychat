@@ -6,6 +6,7 @@ import { HttpError } from "./auth.ts";
 import { MAX_QUESTION_CHARS } from "./knowledge.ts";
 import { LISTING_KEYS, offerFor, sell, type Offer, type PaidDeps } from "./paid.ts";
 import { respond } from "./publish.ts";
+import { rankListings } from "./store.ts";
 
 // The broker (BMC-15, Agent context 7.5), the agent we submit for Hedera's Most Profitable Agent prize. A buyer pays it
 // through x402 for one question. It ranks the published listings by title, buys one answer from each of the best
@@ -45,13 +46,15 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
       throw new HttpError(400, `maxSlices must be a whole number from 1 to ${MAX_SLICES}`);
     }
     if (!deps.openAi?.apiKey || !deps.payer) throw new HttpError(503, "The broker is switched off on this server.");
+    const listings = await rankListings(deps.sql, question, maxSlices);
+    if (listings.length === 0) throw new HttpError(404, "No published listing matches this question. Try other words.");
     const offer = await offerFor(BROKER_ENS, "ask", deps);
     // It earns into the account it spends from, so both sides show on one HashScan page.
     if (offer.payTo !== deps.payer.pocket) throw new HttpError(503, `${BROKER_ENS}'s ${LISTING_KEYS.payTo} record isn't the broker's own account`);
-    return { offer, question };
+    return { offer, question, listings };
   });
   if (quoted.status !== 200) return Response.json(quoted.body, { status: quoted.status });
-  const { offer } = quoted.body as { offer: Offer; question: string };
+  const { offer } = quoted.body as { offer: Offer; question: string; listings: string[] };
 
   // A failed delivery is never settled, so the buyer isn't charged.
   const deliver = () =>

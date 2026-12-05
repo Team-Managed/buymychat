@@ -96,6 +96,26 @@ export async function listListings(sql: Sql, options: { project?: string } = {})
   return rows.map(toSummary);
 }
 
+/**
+ * Free: the listings whose node titles share a word with the question, best match first (the broker's discovery,
+ * BMC-15). Titles only, like every free helper, so a ranking never reveals what a paid body says. Any shared word
+ * counts, because a plain-language question rarely matches a title word for word.
+ */
+export async function rankListings(sql: Sql, question: string, limit: number): Promise<string[]> {
+  const rows = await sql.query(
+    `SELECT f.listing, sum(ts_rank(to_tsvector('english', n.title), q)) AS rank
+     FROM nodes n
+     JOIN features f ON f.owner = n.owner AND f.feature_id = n.feature_id,
+          to_tsquery('simple', replace(plainto_tsquery('english', $1)::text, '&', '|')) q
+     WHERE to_tsvector('english', n.title) @@ q
+     GROUP BY f.listing
+     ORDER BY rank DESC, f.listing
+     LIMIT $2`,
+    [question, limit],
+  );
+  return rows.map((r) => String(r.listing));
+}
+
 /** Free: one published listing's summary, or null. */
 export async function findListing(sql: Sql, listing: string): Promise<ListingSummary | null> {
   const [row] = await sql.query(`SELECT ${SUMMARY_COLUMNS} FROM features f WHERE f.listing = $1`, [listing]);
