@@ -6,6 +6,7 @@
     "dev": "next dev",
     "build": "pnpm --filter \"@buymychat/web^...\" build && next build",
     "start": "next start",
+    "pretypecheck": "pnpm --filter \"@buymychat/web^...\" build",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

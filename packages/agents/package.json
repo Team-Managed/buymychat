@@ -14,6 +14,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "pretypecheck": "pnpm --filter @buymychat/vault build",
     "typecheck": "tsc --noEmit",
     "pretest": "pnpm --filter @buymychat/vault build",
     "test": "node --conditions=react-server --test tests/*.test.ts",
