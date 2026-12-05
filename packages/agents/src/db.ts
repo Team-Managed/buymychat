@@ -46,6 +46,7 @@ const MIGRATIONS = [
   "006b_drop_old_names.sql",
   "007_buyer_wallet.sql",
   "008_name_claims.sql",
+  "009_optional_project.sql",
 ];
 // Applied only when named: they break the code deployed before them, so they wait for the new deploy, even when a
 // later file is applied first.
