@@ -1,6 +1,8 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { chatHash, claudeCodeSessionId } from "./parse.ts";
 
 export type DiscoveredChat = {
@@ -58,61 +60,141 @@ type RawConversation = {
   };
 };
 
-/** Claude Code files chats under ~/.claude/projects/<repo path, every non-alphanumeric character as "-">. */
+/** Claude Code names a chat's folder after the folder it started in, every non-alphanumeric character as "-". */
+const claudeCodeFolderName = (folder: string): string => folder.replace(/[^A-Za-z0-9]/g, "-");
+
+function claudeCodeProjectsDir(): string {
+  return path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "projects");
+}
+
+/** Claude Code files chats under ~/.claude/projects/<start folder, every non-alphanumeric character as "-">. */
 export function claudeCodeProjectDir(repoRoot: string = process.cwd()): string {
-  const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
-  return path.join(configDir, "projects", path.resolve(repoRoot).replace(/[^A-Za-z0-9]/g, "-"));
+  return path.join(claudeCodeProjectsDir(), claudeCodeFolderName(path.resolve(repoRoot)));
+}
+
+/** The repo's own folder plus every git worktree of it, which can live outside the repo folder. */
+export function repoWorktrees(repoRoot: string): string[] {
+  const roots = new Set([path.resolve(repoRoot)]);
+  try {
+    const list = execFileSync("git", ["-C", repoRoot, "worktree", "list", "--porcelain"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    for (const line of list.split("\n")) {
+      if (line.startsWith("worktree ")) roots.add(path.resolve(line.slice("worktree ".length)));
+    }
+  } catch {
+    // Not a git repo (or no git): the folder alone is the boundary.
+  }
+  return [...roots];
+}
+
+function isInside(folder: string, root: string): boolean {
+  const rel = path.relative(root, folder);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+/** The folder a Claude Code chat started in: the first `cwd` written in its file. Reads only the head. */
+function chatStartFolder(file: string): string | undefined {
+  const cwdOf = (line: string): string | undefined => {
+    try {
+      const cwd = (JSON.parse(line) as { cwd?: unknown } | null)?.cwd;
+      return typeof cwd === "string" && cwd.length > 0 ? cwd : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const fd = fs.openSync(file, "r");
+  const decoder = new StringDecoder("utf8");
+  const chunk = Buffer.alloc(64 * 1024);
+  let pending = "";
+  try {
+    for (let n = fs.readSync(fd, chunk); n > 0; n = fs.readSync(fd, chunk)) {
+      const lines = (pending + decoder.write(chunk.subarray(0, n))).split("\n");
+      pending = lines.pop() ?? "";
+      for (const line of lines) {
+        const cwd = cwdOf(line);
+        if (cwd) return cwd;
+      }
+    }
+    return cwdOf(pending + decoder.end());
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 /**
- * Lists this repo's Claude Code chats. Claude Code keeps one folder per repo, so that folder is the
- * project boundary: explicit ids or files outside it are skipped, never read.
+ * Lists this repo's Claude Code chats: those started in the repo, one of its git worktrees, or a
+ * folder inside one of them. Claude Code's folder name can't tell `repo/sub` from `repo-sub`, so each
+ * chat is kept only when the start folder written at the top of its file is one of those; any other
+ * chat is skipped after reading only its first lines, never parsed.
  */
 export function discoverClaudeCodeChats(
-  options: { repoRoot?: string; projectDir?: string; conversationIds?: string[]; files?: string[] } = {},
+  options: { repoRoot?: string; projectsDir?: string; conversationIds?: string[]; files?: string[] } = {},
 ): DiscoveryResult {
-  const projectDir = path.resolve(options.projectDir ?? claudeCodeProjectDir(options.repoRoot));
-  if (!fs.existsSync(projectDir)) {
+  const repoRoot = path.resolve(options.repoRoot ?? process.cwd());
+  const projectsDir = path.resolve(options.projectsDir ?? claudeCodeProjectsDir());
+  const roots = repoWorktrees(repoRoot);
+  const prefixes = roots.map(claudeCodeFolderName);
+  const folders = fs.existsSync(projectsDir)
+    ? fs
+        .readdirSync(projectsDir)
+        .filter((name) => prefixes.some((prefix) => name === prefix || name.startsWith(`${prefix}-`)))
+        .sort()
+        .map((name) => path.join(projectsDir, name))
+    : [];
+  if (folders.length === 0) {
     throw new Error(
-      `No Claude Code chats for this repo at ${projectDir}. Start Claude Code from the repo root.`,
+      `No Claude Code chats for this repo in ${projectsDir}. Start Claude Code from the repo root or one of its worktrees.`,
     );
   }
+  const listFolder = (folder: string): string[] =>
+    fs
+      .readdirSync(folder)
+      .filter((name) => name.endsWith(".jsonl"))
+      .sort()
+      .map((name) => path.join(folder, name));
   const requested = [
-    ...(options.conversationIds ?? []).map((id) => path.join(projectDir, `${id}.jsonl`)),
+    ...(options.conversationIds ?? []).map(
+      (id) =>
+        folders.map((folder) => path.join(folder, `${id}.jsonl`)).find((file) => fs.existsSync(file)) ??
+        path.join(folders[0]!, `${id}.jsonl`),
+    ),
     ...(options.files ?? []).map((file) => path.resolve(file)),
   ];
   const explicit = requested.length > 0;
-  const files = explicit
-    ? requested
-    : fs
-        .readdirSync(projectDir)
-        .filter((name) => name.endsWith(".jsonl"))
-        .sort()
-        .map((name) => path.join(projectDir, name));
+  const files = explicit ? requested : folders.flatMap(listFolder);
 
   const chats: DiscoveredChat[] = [];
   const skipped: Array<{ id: string; reason: string }> = [];
   for (const file of files) {
     const name = path.basename(file, ".jsonl");
-    if (path.dirname(file) !== projectDir || !file.endsWith(".jsonl")) {
-      skipped.push({ id: name, reason: "Not a chat file in this repo's Claude Code folder" });
-    } else if (!fs.existsSync(file)) {
-      skipped.push({ id: name, reason: "Chat file not found" });
-    } else {
-      let sessionId: string;
-      try {
-        sessionId = claudeCodeSessionId(fs.readFileSync(file, "utf8").split(/\r?\n/));
-      } catch (error) {
-        skipped.push({ id: name, reason: error instanceof Error ? error.message : "No session id inside the file" });
-        continue;
-      }
-      chats.push({
-        sessionId,
-        chatHash: chatHash("claude-code", sessionId),
-        projectId: path.basename(projectDir),
-        transcriptPath: file,
-      });
+    if (!folders.includes(path.dirname(file)) || !file.endsWith(".jsonl")) {
+      skipped.push({ id: name, reason: "Not a chat file in this repo's Claude Code folders" });
+      continue;
     }
+    if (!fs.existsSync(file)) {
+      skipped.push({ id: name, reason: "Chat file not found" });
+      continue;
+    }
+    const startFolder = chatStartFolder(file);
+    if (!startFolder || !roots.some((root) => isInside(path.resolve(startFolder), root))) {
+      skipped.push({ id: name, reason: "Not started in this repo or one of its worktrees" });
+      continue;
+    }
+    let sessionId: string;
+    try {
+      sessionId = claudeCodeSessionId(fs.readFileSync(file, "utf8").split(/\r?\n/));
+    } catch (error) {
+      skipped.push({ id: name, reason: error instanceof Error ? error.message : "No session id inside the file" });
+      continue;
+    }
+    chats.push({
+      sessionId,
+      chatHash: chatHash("claude-code", sessionId),
+      projectId: path.basename(path.dirname(file)),
+      transcriptPath: file,
+    });
   }
   return { source: explicit ? "explicit" : "claude-code", chats, skipped };
 }
