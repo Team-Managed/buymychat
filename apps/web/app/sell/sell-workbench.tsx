@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createBrowserModelCaller, exportChats, extractChat, redactChat, scanForLeaks, sha256Text, type NodeStatus, type NodeType } from "@buymychat/vault/core";
 import { privateKeyToAccount } from "viem/accounts";
 import type { BrowserDevice } from "@buymychat/wallet/browser";
@@ -64,6 +64,9 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState<Notice | null>(null);
+  // The latest drafts, for long async steps: each save merges into what the seller has changed meanwhile.
+  const listingsRef = useRef(listings);
+  listingsRef.current = listings;
 
   useEffect(() => {
     let active = true;
@@ -164,12 +167,14 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
         setNotice({ kind: "info", text: `Finding decisions, dead ends and fixes in chat ${index + 1} of ${pending.length}…` });
         const result = await extractChat({ meta: chat.redaction.meta, turns }, { modelCall: modelCall(), featureId: listing.label });
         const chatNode = reviewNode(result.chatNode);
+        const latest = listingsRef.current.find((l) => l.label === listing.label) ?? draft;
         draft = {
-          ...draft,
+          ...latest,
           updatedAt: new Date().toISOString(),
-          nodes: uniqueBy([...draft.nodes, chatNode, ...result.nodes.map(reviewNode)], (node) => node.id),
-          edges: uniqueBy([...draft.edges, ...result.edges, { src: draft.rootId, dst: chatNode.id, type: "BUILT_IN" as const }], (e) => `${e.src}|${e.dst}|${e.type}`),
-          provenance: [...draft.provenance.filter((row) => row.chatHash !== chat.chatHash), ...result.provenance],
+          // Last one wins in uniqueBy: a node the seller already reviewed keeps their version.
+          nodes: uniqueBy([...latest.nodes, chatNode, ...result.nodes.map(reviewNode), ...latest.nodes], (node) => node.id),
+          edges: uniqueBy([...latest.edges, ...result.edges, { src: latest.rootId, dst: chatNode.id, type: "BUILT_IN" as const }], (e) => `${e.src}|${e.dst}|${e.type}`),
+          provenance: [...latest.provenance.filter((row) => row.chatHash !== chat.chatHash), ...result.provenance],
         };
         // Saved per chat, so a failure on the third chat keeps the first two.
         await persist([draft], [{ ...chat, extracted: true }]);
