@@ -259,7 +259,9 @@ async function prepareRedactedSession(
 }
 
 // Escape codes from tool output would garble the terminal, or hide text from the reviewer, so they print as text.
-const visible = (text: string) => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, (c) => JSON.stringify(c).slice(1, -1));
+// C1 controls and bidi overrides too: they can run as terminal commands or reorder what the reviewer reads.
+const visible = (text: string) =>
+  text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
 function renderReviewItem({ node, quotes, leaks }: ReviewItem, index: number, total: number): string {
   const lines = [``, `[${index + 1}/${total}] ${node.type}  ${node.id}${node.synthetic ? "  (synthetic)" : ""}`, `Title: ${visible(node.title)}`];
