@@ -366,7 +366,7 @@ async function downloadWallet(request: Request, listing: string, product: Produc
 }
 
 /**
- * Download again (BMC-76, Agent context 7.4): any connected device of a wallet that bought this Pack gets it free, at
+ * Download again (BMC-76, Agent context 7.4): any connected device of a wallet that bought this Pack or these Chats gets them free, at
  * the seller's current version. A withdrawn listing is gone, for earlier buyers too (BMC-80). Null means "sell it
  * as usual", so a signature that doesn't check out gets the normal 402.
  */
@@ -383,12 +383,13 @@ async function downloadAgain(request: Request, listing: string, product: Product
     if (!found) throw new HttpError(404, `${listing} was withdrawn`);
     // The ENS flag counts too, as in a sale; the store's flag stands alone if ENS is unreachable.
     const records = await deps.records(listing).catch(() => null);
-    return packListing(deps.sql, listing, { synthetic: found.synthetic || records?.synthetic?.trim().toLowerCase() === "true" });
+    const synthetic = found.synthetic || records?.synthetic?.trim().toLowerCase() === "true";
+    return product === "chats" ? chatsListing(deps.sql, listing, { synthetic }) : packListing(deps.sql, listing, { synthetic });
   });
   return Response.json(result.body, { status: result.status });
 }
 
-/** The whole paid route: free checks, then the 402 or the verified sale. A Pack bought before comes free. */
+/** The whole paid route: free checks, then the 402 or the verified sale. A Pack or Chats bought before come free. */
 export async function handlePaid(request: Request, name: string, product: Product, deps: PaidDeps): Promise<Response> {
   // Asks are never served again: each Ask is a new question.
   if (product !== "ask") {
