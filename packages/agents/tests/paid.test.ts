@@ -96,7 +96,7 @@ test("a sale pays the seller name's address: a listing's parent, or a user's own
   const asked: string[] = [];
   const read = ensListingReader({
     getEnsText: async () => null,
-    getEnsAddress: async ({ name }) => (asked.push(name), WALLET),
+    getEnsAddress: async ({ name }: { name: string }) => (asked.push(name), WALLET),
   } as never);
   assert.equal((await read(LISTING)).payee, WALLET);
   assert.deepEqual(asked, ["kunal.buymychat.eth"]);

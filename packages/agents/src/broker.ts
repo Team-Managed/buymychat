@@ -63,7 +63,8 @@ export function brokerPayer(env: NodeJS.ProcessEnv = process.env): DeviceFile | 
 const accountsByAddress = new Map<string, string>();
 
 /** Does payTo land in this Hedera account? An EVM payTo is the account's alias, looked up on the mirror node. */
-async function landsIn(payTo: string, account: string, fetchFn?: typeof fetch): Promise<boolean> {
+async function landsIn(payTo: string, account: string | undefined, fetchFn?: typeof fetch): Promise<boolean> {
+  if (!account) return false;
   if (payTo === account) return true;
   if (!isAddress(payTo)) return false;
   const key = payTo.toLowerCase();
