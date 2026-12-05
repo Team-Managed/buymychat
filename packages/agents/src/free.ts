@@ -4,7 +4,7 @@ import { HttpError, type MembershipCheck } from "./auth.ts";
 import { PUBLISH_LIMITS, respond, type HandlerResult } from "./publish.ts";
 import { readLedger } from "./ledger.ts";
 import { listSales } from "./sales.ts";
-import { getPreview, listListings, rankListings } from "./store.ts";
+import { getPreview, listListings, rankListings, type ListingSummary } from "./store.ts";
 
 // The free routes (Agent context 7.4, 7.13). They return titles only, never node bodies or quotes.
 
@@ -15,9 +15,15 @@ export const sellerParam = (params: URLSearchParams): string | undefined => para
 
 /**
  * GET /api/listings: every listing, narrowed by ?project=, ?seller= (one seller) and ?q=. A search ranks by node
- * titles only (the broker's rankListings), best match first, so it never reveals what a paid body says.
+ * titles only (the broker's rankListings), best match first, so it never reveals what a paid body says. With
+ * isMember, a project shows only its current members' listings (Agent context 6): a removed member's listings leave
+ * it, and stay on sale.
  */
-export function handleListings(sql: Sql, filters: { project?: string; seller?: string; q?: string } = {}): Promise<HandlerResult> {
+export function handleListings(
+  sql: Sql,
+  filters: { project?: string; seller?: string; q?: string } = {},
+  isMember?: MembershipCheck,
+): Promise<HandlerResult> {
   return respond("listings", async () => {
     const q = filters.q?.trim();
     if (q && q.length > MAX_QUERY_CHARS) throw new HttpError(400, `A search may be at most ${MAX_QUERY_CHARS} characters`);
@@ -29,8 +35,13 @@ export function handleListings(sql: Sql, filters: { project?: string; seller?: s
       ...(ranked ? { listings: ranked } : {}),
     });
     if (ranked) listings.sort((a, b) => ranked.indexOf(a.listing) - ranked.indexOf(b.listing));
-    return { listings };
+    return { listings: filters.project && isMember ? await currentMembersOnly(listings, isMember) : listings };
   });
+}
+
+async function currentMembersOnly(listings: ListingSummary[], isMember: MembershipCheck): Promise<ListingSummary[]> {
+  const kept = await Promise.all(listings.map(async (l) => ((await liveProject(l.project, l.seller, isMember)) ? l : null)));
+  return kept.filter((l): l is ListingSummary => l !== null);
 }
 
 export function handlePreview(sql: Sql, name: string): Promise<HandlerResult> {
@@ -51,10 +62,11 @@ export async function liveProject(project: string, seller: string, isMember: Mem
   return (await isMember(project, seller).catch(() => false)) ? project : null;
 }
 
-export function handleProject(sql: Sql, project: string): Promise<HandlerResult> {
+export function handleProject(sql: Sql, project: string, isMember?: MembershipCheck): Promise<HandlerResult> {
   return respond("project", async () => {
     const name = project.toLowerCase();
-    const listings = await listListings(sql, { project: name });
+    const stored = await listListings(sql, { project: name });
+    const listings = isMember ? await currentMembersOnly(stored, isMember) : stored;
     if (listings.length === 0) throw new HttpError(404, `Nothing is published for ${project}`);
     return { project: name, sellers: [...new Set(listings.map((l) => l.seller))], listings };
   });

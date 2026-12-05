@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { privateKeyToAccount } from "viem/accounts";
 import { isAddressEqual } from "viem";
 import { signModelCall, signPublish, type PublishBody } from "@buymychat/vault";
-import { ensAddressCheck, ensMembersCheck, HttpError, verifyModelCall, verifyPublish, type ControllerCheck, type EnsReader } from "../src/auth.ts";
+import { ensAddressCheck, ensMembersCheck, ensProjectMembers, HttpError, limitedFetch, verifyModelCall, verifyPublish, type ControllerCheck, type EnsReader } from "../src/auth.ts";
 
 // Throwaway test keys (Hardhat accounts 0 and 1). Never fund them.
 const SELLER_KEY = privateKeyToAccount("0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80");
@@ -90,4 +90,36 @@ test("the ENS checks: the address record must match the signer, and members are 
   assert.equal(await members("buymychat.tyra.buymychat.eth", "alice.eth"), false);
   assert.equal(await ensMembersCheck(fake(null, null))("buymychat.tyra.buymychat.eth", "kunal.buymychat.eth"), false);
   assert.equal(await ensMembersCheck(fake(null, ""))("buymychat.tyra.buymychat.eth", ""), false);
+});
+
+test("ensProjectMembers lowercases the members and, with a time to live, reads ENS once per project", async () => {
+  let reads = 0;
+  const client = { getEnsAddress: async () => null, getEnsText: async () => (reads++, " Kunal.buymychat.eth , tyra.buymychat.eth,") } as unknown as EnsReader;
+  const members = ensProjectMembers(client, 60_000);
+  assert.deepEqual(await members("buymychat.kunal.buymychat.eth"), ["kunal.buymychat.eth", "tyra.buymychat.eth"]);
+  await members("buymychat.kunal.buymychat.eth");
+  assert.equal(reads, 1);
+  await ensProjectMembers(client)("buymychat.kunal.buymychat.eth");
+  await ensProjectMembers(client)("buymychat.kunal.buymychat.eth");
+  assert.equal(reads, 3, "without a time to live, every call reads ENS");
+});
+
+test("limitedFetch keeps at most 6 RPC requests in flight and finishes every one", async (t) => {
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  let inFlight = 0;
+  let peak = 0;
+  globalThis.fetch = (async () => {
+    peak = Math.max(peak, ++inFlight);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    inFlight--;
+    return new Response("{}");
+  }) as typeof fetch;
+  const responses = await Promise.all(Array.from({ length: 20 }, () => limitedFetch("https://rpc.example")));
+  assert.equal(responses.length, 20);
+  assert.equal(peak, 6);
+  globalThis.fetch = (async () => { throw new Error("down"); }) as typeof fetch;
+  await assert.rejects(limitedFetch("https://rpc.example"));
+  globalThis.fetch = (async () => new Response("{}")) as typeof fetch;
+  assert.equal((await limitedFetch("https://rpc.example")).status, 200, "a failed request gives its slot back");
 });

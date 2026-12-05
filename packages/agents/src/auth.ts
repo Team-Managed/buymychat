@@ -33,8 +33,27 @@ export const PROJECT_MEMBERS_KEY = "eth.buymychat.members";
 /** The two ENS reads the checks need. */
 export type EnsReader = Pick<PublicClient, "getEnsAddress" | "getEnsText">;
 
+// Sepolia RPCs throttle bursts: 21 ENS reads at once took about 20 s, 6 at a time 0.45 s (Dec 6). So every RPC request
+// from this package's ENS clients waits in one queue, at most 6 in flight per server instance.
+const MAX_RPC_IN_FLIGHT = 6;
+let rpcInFlight = 0;
+const rpcWaiting: Array<() => void> = [];
+
+/** fetch, queued so at most MAX_RPC_IN_FLIGHT requests run at once. */
+export const limitedFetch: typeof fetch = async (input, init) => {
+  if (rpcInFlight < MAX_RPC_IN_FLIGHT) rpcInFlight++;
+  else await new Promise<void>((resolve) => rpcWaiting.push(resolve)); // a finishing request hands over its slot
+  try {
+    return await fetch(input, init);
+  } finally {
+    const next = rpcWaiting.shift();
+    if (next) next();
+    else rpcInFlight--;
+  }
+};
+
 export function sepoliaClient(rpcUrl = process.env.SEPOLIA_RPC_URL): EnsReader {
-  return createPublicClient({ chain: sepolia, transport: http(rpcUrl) }) as PublicClient;
+  return createPublicClient({ chain: sepolia, transport: http(rpcUrl, { fetchFn: limitedFetch }) }) as PublicClient;
 }
 
 // shortcut: checks the name's ETH address record on Sepolia. Swap in BMC-16's verifySubtreePermissions
@@ -55,12 +74,29 @@ export function ensAddressCheck(client: EnsReader = sepoliaClient(), ttlMs = 60_
   };
 }
 
-/** The project's owner lists the sellers who may publish into it, comma-separated, in ENS. */
-export function ensMembersCheck(client: EnsReader = sepoliaClient()): MembershipCheck {
-  return async (project, seller) => {
-    const members = await client.getEnsText({ name: normalize(project), key: PROJECT_MEMBERS_KEY });
-    return (members ?? "").split(",").some((name) => name.trim() !== "" && name.trim().toLowerCase() === seller);
+/**
+ * The sellers a project's eth.buymychat.members lists, comma-separated in ENS, lowercased. With ttlMs, each project's
+ * list is remembered that long: the listings pages and API cache it for a minute (BMC-22); publish checks it fresh.
+ */
+export function ensProjectMembers(client: EnsReader = sepoliaClient(), ttlMs = 0): (project: string) => Promise<string[]> {
+  const cache = new Map<string, { members: string[]; until: number }>();
+  return async (project) => {
+    const hit = cache.get(project);
+    if (hit && hit.until > Date.now()) return hit.members;
+    const raw = await client.getEnsText({ name: normalize(project), key: PROJECT_MEMBERS_KEY });
+    const members = (raw ?? "").split(",").map((name) => name.trim().toLowerCase()).filter(Boolean);
+    if (ttlMs > 0) {
+      if (cache.size >= 1_000) cache.clear(); // bounded memory per server instance
+      cache.set(project, { members, until: Date.now() + ttlMs });
+    }
+    return members;
   };
+}
+
+/** Whether a seller is in the project's members (Agent context 6): only members can publish into a project. */
+export function ensMembersCheck(client: EnsReader = sepoliaClient(), ttlMs = 0): MembershipCheck {
+  const members = ensProjectMembers(client, ttlMs);
+  return async (project, seller) => (await members(project)).includes(seller);
 }
 
 export type VerifyOptions = { isController: ControllerCheck; isMember?: MembershipCheck; now?: Date };

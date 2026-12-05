@@ -96,3 +96,24 @@ test("liveProject shows the stored project only while the seller is still a memb
   assert.equal(await liveProject("", seller, members([seller])), null);
   assert.deepEqual(asked, ["buymychat.kunal.buymychat.eth", "buymychat.kunal.buymychat.eth"]);
 });
+
+test("a project filter shows only its current members' listings; the listings stay on sale", async (t) => {
+  const sql = await testSql();
+  t.after(() => sql.close());
+  const project = "buymychat.kunal.buymychat.eth";
+  for (const seller of ["kunal.buymychat.eth", "tyra.buymychat.eth"]) {
+    await replaceListing(sql, {
+      seller, featureId: "f", project, listing: `x402.${seller}`, synthetic: false, contentHash: "0xabc",
+      nodes: [{ id: "f", type: "feature", title: "x402 on Hedera", body: "b", data: {}, createdAt: at }], edges: [], provenance: [],
+    });
+  }
+  const onlyKunal = async (_project: string, seller: string) => seller === "kunal.buymychat.eth";
+  const names = (result: { body: Record<string, unknown> }) => (result.body.listings as Array<{ listing: string }>).map((l) => l.listing);
+
+  assert.deepEqual(names(await handleListings(sql, { project }, onlyKunal)), ["x402.kunal.buymychat.eth"]);
+  assert.equal(names(await handleListings(sql, {}, onlyKunal)).length, 2, "without a project filter every listing shows");
+  assert.equal(names(await handleListings(sql, { project })).length, 2, "without a check the store's project stands");
+  const byProject = await handleProject(sql, project, onlyKunal);
+  assert.deepEqual([names(byProject), byProject.body.sellers], [["x402.kunal.buymychat.eth"], ["kunal.buymychat.eth"]]);
+  assert.equal((await handleProject(sql, project, async () => false)).status, 404);
+});
