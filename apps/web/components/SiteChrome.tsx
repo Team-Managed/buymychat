@@ -1,4 +1,5 @@
 import { HeroPixelBridge } from "./HeroPixelBridge";
+import WalletButton from "./WalletButton";
 
 export function SiteNav() {
   return (
@@ -10,6 +11,7 @@ export function SiteNav() {
         <nav aria-label="Main navigation">
           <a href="/listings">Listings</a>
           <a href="/sell">Sell</a>
+          <WalletButton />
         </nav>
     </header>
   );

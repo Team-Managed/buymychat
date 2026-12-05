@@ -7,7 +7,7 @@ export function StatTile({
 }: {
   label: string;
   value: ReactNode;
-  source: 'ENS' | 'HCS';
+  source: 'ENS' | 'HCS' | 'Store';
 }) {
   return (
     <div className="ui-stat-tile">

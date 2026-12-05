@@ -2,16 +2,73 @@ import { HeroPixelBridge } from "../components/HeroPixelBridge";
 import { AgentLogosMarquee } from "../components/AgentLogosMarquee";
 import { FeaturesIsometricBento } from "../components/FeaturesIsometricBento";
 import { FeaturesBranchDiagram } from "../components/FeaturesBranchDiagram";
+import { PartnerLogo, type PartnerName } from "../components/PartnerLogo";
 import { CopyCommand } from "../components/ui/copy-command";
+import { EmptyState, StatTile } from "../components/ui/utility";
+import { SyntheticBadge, TxLink } from "../components/ui/domain";
+import { EnsName } from "../components/ui/ens-name";
+import { countSales, getSql, handleListings, handleSales } from "@buymychat/agents";
 import "./home.css";
 import "./home-palette.css";
 import "./home-features.css";
 import "./how-it-works.css";
 import "./faq-footer.css";
 
-export const revalidate = 45;
+export const revalidate = 30;
 
-export default function HomePage() {
+type LiveListing = { listing: string; title: string | null; synthetic: boolean; nodeCount: number };
+type LiveSale = { listing: string; kind: string; txId: string; createdAt: string };
+
+const BUILT_ON: Array<{ name: PartnerName; label: string }> = [
+  { name: "hedera", label: "Hedera" },
+  { name: "x402", label: "x402" },
+  { name: "blocky402", label: "Blocky402" },
+  { name: "ens", label: "ENS" },
+  { name: "particle", label: "ParticleCS" },
+  { name: "bloxchain", label: "Bloxchain" },
+  { name: "metamask", label: "MetaMask" },
+];
+const CHATS_FROM: Array<{ name: PartnerName; label: string }> = [
+  { name: "claude", label: "Claude Code" },
+  { name: "codex", label: "Codex" },
+  { name: "antigravity", label: "Antigravity" },
+];
+
+const SALE_KINDS: Record<string, string> = { ask: "Ask", pack: "Pack", chats: "Chats", broker: "Broker Ask" };
+
+// Each source fails on its own: a down store or a missing env var shows that tile's empty state, never an error page.
+async function attempt<T>(read: () => Promise<T>): Promise<T | null> {
+  try {
+    return await read();
+  } catch {
+    return null;
+  }
+}
+
+async function readBody<T>(handler: () => Promise<{ status: number; body: unknown }>): Promise<T | null> {
+  const result = await attempt(handler);
+  return result?.status === 200 ? (result.body as T) : null;
+}
+
+async function liveData() {
+  const [listings, sales, salesCount] = await Promise.all([
+    readBody<{ listings: LiveListing[] }>(() => handleListings(getSql())),
+    readBody<{ sales: LiveSale[] }>(() => handleSales(getSql())),
+    attempt(() => countSales(getSql())),
+  ]);
+  return {
+    listings: listings?.listings ?? null,
+    // undefined: the sales read failed; null: no sale yet.
+    latestSale: sales ? sales.sales[0] ?? null : undefined,
+    salesCount,
+    ledgerTopic: process.env.HCS_LEDGER_TOPIC_ID?.trim() || null,
+  };
+}
+
+export default async function HomePage() {
+  const live = await liveData();
+  const sale = live.latestSale;
+
   return (
     <main className="home-page">
       <section className="hero">
@@ -22,14 +79,23 @@ export default function HomePage() {
             <h1>Human expertise from<br /><AgentLogosMarquee /> chats,<br /><em>ready for agents to use.</em></h1>
             <p className="hero-lede">Turn the decisions, dead ends, and fixes from your build chats into useful knowledge packs agents can discover and buy.</p>
             <div className="hero-actions">
-              <a className="button button-primary" href="/listings">Browse <span aria-hidden="true">→</span></a>
-              <a className="button button-secondary" href="/sell">Start selling <span aria-hidden="true">↗</span></a>
+              <a className="button button-primary" href="/listings">Listings <span aria-hidden="true">→</span></a>
+              <a className="button button-secondary" href="/sell">Sell <span aria-hidden="true">↗</span></a>
             </div>
             <p className="hero-privacy">Your raw chats never reach our servers. Only reviewed, redacted content is published.</p>
           </div>
           <HeroPixelBridge side="right" />
         </div>
         <div className="hero-index"><span>01 / 04</span><span>Knowledge that compounds</span><span>↓</span></div>
+      </section>
+
+      <section className="built-on" aria-label="Built on">
+        <div className="wrap built-on-row">
+          <span className="stat-label">Built on</span>
+          <ul>{BUILT_ON.map((p) => <li key={p.name}><PartnerLogo name={p.name} size={18} decorative />{p.label}</li>)}</ul>
+          <span className="stat-label">Chats from</span>
+          <ul>{CHATS_FROM.map((p) => <li key={p.name}><PartnerLogo name={p.name} size={18} decorative />{p.label}</li>)}</ul>
+        </div>
       </section>
 
       <section className="creator-section" id="features">
@@ -50,6 +116,74 @@ export default function HomePage() {
         <FeaturesBranchDiagram />
       </section>
 
+      <section className="stats-band" aria-labelledby="stats-title">
+        <h2 id="stats-title" className="sr-only">Live market stats</h2>
+        <div className="wrap stats-grid">
+          {live.listings?.length ? (
+            <StatTile label="Listings" value={live.listings.length} source="Store" />
+          ) : (
+            <EmptyState title="Listings" description={live.listings ? "No listings are published yet." : "The listing count is unavailable right now."} />
+          )}
+          {live.salesCount ? (
+            <StatTile label="Sales" value={live.salesCount} source="Store" />
+          ) : (
+            <EmptyState title="Sales" description={live.salesCount === 0 ? "No sales have settled yet." : "The sales count is unavailable right now."} />
+          )}
+          {sale ? (
+            <div className="latest-sale">
+              <span className="stat-label">Latest sale</span>
+              <strong>{SALE_KINDS[sale.kind] ?? sale.kind} · <EnsName name={sale.listing} href={sale.kind === "broker" ? undefined : `/l/${sale.listing}`} /></strong>
+              <span><TxLink txId={sale.txId} /> · {new Date(sale.createdAt).toISOString().slice(0, 16).replace("T", " ")} UTC</span>
+            </div>
+          ) : (
+            <EmptyState title="Latest sale" description={sale === null ? "No sale has settled yet." : "The latest sale is unavailable right now."} />
+          )}
+          {live.ledgerTopic ? (
+            <StatTile
+              label="HCS ledger"
+              value={<a className="ui-mono-link" href={`https://hashscan.io/testnet/topic/${encodeURIComponent(live.ledgerTopic)}`} target="_blank" rel="noreferrer">{live.ledgerTopic}<span className="sr-only"> on HashScan (testnet)</span></a>}
+              source="HCS"
+            />
+          ) : (
+            <EmptyState title="HCS ledger" description="The ledger topic is unavailable right now." />
+          )}
+        </div>
+        <p className="wrap stats-note">Every sale settles with x402 on Hedera testnet. The counts include our own test buys.</p>
+      </section>
+
+      <section className="section listings-section" aria-labelledby="names-title">
+        <div className="wrap">
+          <div className="section-heading">
+            <p className="eyebrow">Live on ENS</p>
+            <h2 id="names-title">Every listing is<br /><em>an ENS name.</em></h2>
+            <p className="section-copy">A listing&apos;s name is <code>&lt;label&gt;.&lt;seller&gt;</code>. Buyers and agents look it up on ENS, then buy its Ask, Pack or Chats.</p>
+          </div>
+          {live.listings?.length ? (
+            <div className="listing-grid">
+              {live.listings.slice(0, 4).map((listing, i) => (
+                <article className="listing-card" key={listing.listing}>
+                  <span className="listing-number">{String(i + 1).padStart(2, "0")} / LISTING</span>
+                  <h3>{listing.title ?? listing.listing}</h3>
+                  <EnsName name={listing.listing} href={`/l/${listing.listing}`} />
+                  <div className="listing-bottom">
+                    <span>{listing.nodeCount} nodes</span>
+                    {listing.synthetic ? <SyntheticBadge /> : null}
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <EmptyState
+              title={live.listings ? "No listings yet" : "Listings are unavailable right now"}
+              description={live.listings ? "The first published listing will show up here." : "Try again shortly."}
+              action={<a className="button button-secondary" href="/sell">Sell</a>}
+            />
+          )}
+          <div className="listings-more">
+            <a className="button button-secondary" href="/listings">Listings <span aria-hidden="true">→</span></a>
+          </div>
+        </div>
+      </section>
 
       <section className="access-section" aria-labelledby="access-title">
         <div className="wrap">

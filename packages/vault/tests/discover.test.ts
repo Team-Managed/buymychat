@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -219,30 +220,63 @@ test("claudeCodeProjectDir maps the repo path to Claude Code's per-repo folder",
   assert.match(path.basename(dir), /-Users-demo-Agentic-Markets$/);
 });
 
-test("discoverClaudeCodeChats lists this repo's chats and skips anything outside its folder", (t) => {
-  const tmp = makeTempDir(t);
-  const projectDir = path.join(tmp, "projects", "-Users-demo-buymychat");
-  const otherProject = path.join(tmp, "projects", "-Users-demo-other-client");
-  fs.mkdirSync(path.join(projectDir, "s2", "subagents"), { recursive: true });
-  fs.mkdirSync(otherProject, { recursive: true });
-  // The id comes from inside each file, never from its name; a file without one is skipped.
-  for (const name of ["s2.jsonl", "s1.jsonl", "notes.txt", "s2/subagents/agent-1.jsonl"]) {
-    fs.writeFileSync(path.join(projectDir, name), `{"type":"user","sessionId":"inner-${name.slice(0, 2)}"}\n`, "utf8");
-  }
-  fs.writeFileSync(path.join(projectDir, "s3.jsonl"), "{}\n", "utf8");
-  const foreign = path.join(otherProject, "x.jsonl");
-  fs.writeFileSync(foreign, "{}\n", "utf8");
+/** A Claude Code chat file: a metadata line without `cwd`, then a message line that records where it started. */
+function writeClaudeChat(projectsDir: string, startFolder: string, id: string, text = "hi"): string {
+  const folder = path.join(projectsDir, startFolder.replace(/[^A-Za-z0-9]/g, "-"));
+  fs.mkdirSync(folder, { recursive: true });
+  const file = path.join(folder, `${id}.jsonl`);
+  const lines = [
+    { type: "mode", sessionId: `inner-${id}` },
+    { type: "user", sessionId: `inner-${id}`, cwd: startFolder, message: { role: "user", content: text } },
+  ];
+  fs.writeFileSync(file, lines.map((line) => JSON.stringify(line)).join("\n") + "\n", "utf8");
+  return file;
+}
 
-  const all = discoverClaudeCodeChats({ projectDir });
+function git(cwd: string, ...args: string[]): void {
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], {
+    cwd,
+    stdio: "ignore",
+  });
+}
+
+test("discoverClaudeCodeChats lists this repo's chats and skips anything outside its folders", (t) => {
+  const tmp = makeTempDir(t);
+  const projectsDir = path.join(tmp, "projects");
+  const repoRoot = path.join(tmp, "büymychat");
+  writeClaudeChat(projectsDir, repoRoot, "s2");
+  const s1 = writeClaudeChat(projectsDir, repoRoot, "s1");
+  const projectDir = path.dirname(s1);
+  fs.mkdirSync(path.join(projectDir, "s2", "subagents"), { recursive: true });
+  fs.writeFileSync(path.join(projectDir, "notes.txt"), "{}\n", "utf8");
+  fs.writeFileSync(path.join(projectDir, "s2", "subagents", "agent-1.jsonl"), "{}\n", "utf8");
+  // The id comes from inside each file, never from its name; a file without one is skipped.
+  fs.writeFileSync(path.join(projectDir, "s3.jsonl"), `${JSON.stringify({ type: "user", cwd: repoRoot })}\n`, "utf8");
+  // No start folder inside: skipped before its id is read.
+  fs.writeFileSync(path.join(projectDir, "s4.jsonl"), '{"type":"mode","sessionId":"inner-s4"}\n', "utf8");
+  // A start folder that crosses the reader's 64 KB chunk edge, with the repo's "ü" split between the chunks.
+  const head = '{"type":"user","sessionId":"inner-edge","pad":"';
+  const tail = `","cwd":${JSON.stringify(repoRoot)}}`;
+  const pad = "a".repeat(64 * 1024 - 1 - head.length - Buffer.byteLength(tail.slice(0, tail.indexOf("ü"))));
+  fs.writeFileSync(path.join(projectDir, "edge.jsonl"), `${head}${pad}${tail}\n`, "utf8");
+  // A file that can't be opened is skipped; it doesn't stop the import.
+  fs.writeFileSync(path.join(projectDir, "s5.jsonl"), "{}\n", "utf8");
+  fs.chmodSync(path.join(projectDir, "s5.jsonl"), 0);
+  const foreign = writeClaudeChat(projectsDir, path.join(tmp, "other-client"), "x");
+
+  const all = discoverClaudeCodeChats({ repoRoot, projectsDir });
   assert.equal(all.source, "claude-code");
-  assert.deepEqual(all.chats.map((s) => s.sessionId), ["inner-s1", "inner-s2"]);
-  assert.equal(all.chats[0]?.chatHash, chatHash("claude-code", "inner-s1"));
-  assert.equal(all.chats[0]?.transcriptPath, path.join(projectDir, "s1.jsonl"));
-  assert.deepEqual(all.skipped.map((s) => [s.id, /no session id/.test(s.reason)]), [["s3", true]]);
+  assert.deepEqual(all.chats.map((s) => s.sessionId), ["inner-edge", "inner-s1", "inner-s2"]);
+  assert.equal(all.chats[1]?.chatHash, chatHash("claude-code", "inner-s1"));
+  assert.equal(all.chats[1]?.transcriptPath, s1);
+  assert.deepEqual(all.skipped.map((s) => s.id), ["s3", "s4", "s5"]);
+  assert.match(all.skipped[0]!.reason, /no session id/);
+  assert.match(all.skipped[1]!.reason, /Not started in this repo/);
 
   const picked = discoverClaudeCodeChats({
-    projectDir,
-    conversationIds: ["s1", "../-Users-demo-other-client/x", "missing"],
+    repoRoot,
+    projectsDir,
+    conversationIds: ["s1", `../${path.basename(path.dirname(foreign))}/x`, "missing"],
     files: [foreign],
   });
   assert.equal(picked.source, "explicit");
@@ -252,5 +286,46 @@ test("discoverClaudeCodeChats lists this repo's chats and skips anything outside
     [["x", true], ["missing", false], ["x", true]],
   );
 
-  assert.throws(() => discoverClaudeCodeChats({ projectDir: path.join(tmp, "nope") }), /Start Claude Code from the repo root/);
+  assert.throws(
+    () => discoverClaudeCodeChats({ repoRoot: path.join(tmp, "nope"), projectsDir }),
+    /Start Claude Code from the repo root/,
+  );
+});
+
+test("discoverClaudeCodeChats finds worktree and subfolder chats but not a look-alike repo's", (t) => {
+  // realpath: git prints real paths, and macOS's tmpdir is a symlink.
+  const tmp = fs.realpathSync(makeTempDir(t));
+  const projectsDir = path.join(tmp, "claude", "projects");
+  const repoRoot = path.join(tmp, "Agentic-Markets");
+  const worktree = path.join(tmp, "worktrees", "bmc-1-feature");
+  fs.mkdirSync(repoRoot);
+  git(repoRoot, "init", "-q");
+  git(repoRoot, "commit", "-q", "--allow-empty", "-m", "init");
+  git(repoRoot, "worktree", "add", "-q", "-b", "bmc-1", worktree);
+
+  writeClaudeChat(projectsDir, repoRoot, "root");
+  writeClaudeChat(projectsDir, path.join(repoRoot, "packages", "vault"), "subfolder");
+  writeClaudeChat(projectsDir, worktree, "worktree");
+  writeClaudeChat(projectsDir, path.join(worktree, "apps", "web"), "worktree-subfolder");
+  // Same folder-name prefix as the repo, but another repo: its chat must never be listed.
+  const lookAlike = writeClaudeChat(projectsDir, `${repoRoot}-old`, "old", "TOP_SECRET_OTHER_REPO");
+  writeClaudeChat(projectsDir, path.join(tmp, "unrelated"), "unrelated");
+
+  // Run from the worktree: git lists the main folder and every worktree either way.
+  const all = discoverClaudeCodeChats({ repoRoot: worktree, projectsDir });
+  assert.deepEqual(
+    all.chats.map((s) => s.sessionId).sort(),
+    ["inner-root", "inner-subfolder", "inner-worktree", "inner-worktree-subfolder"],
+  );
+  assert.deepEqual(all.skipped, [{ id: "old", reason: "Not started in this repo or one of its worktrees" }]);
+  assert.equal(JSON.stringify(all).includes("TOP_SECRET_OTHER_REPO"), false);
+
+  const picked = discoverClaudeCodeChats({
+    repoRoot,
+    projectsDir,
+    conversationIds: ["worktree"],
+    files: [lookAlike],
+  });
+  assert.deepEqual(picked.chats.map((s) => s.sessionId), ["inner-worktree"]);
+  assert.deepEqual(picked.skipped.map((s) => s.id), ["old"]);
 });

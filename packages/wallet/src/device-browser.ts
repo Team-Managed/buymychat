@@ -60,11 +60,14 @@ export async function readBrowserDevice(): Promise<BrowserDevice | null> {
   return stored ? toDevice(stored) : null;
 }
 
+function toStored(device: BrowserDevice): StoredDevice {
+  const { privateKey, ...metadata } = device;
+  return { ...metadata, privateKeyBytes: hexToBytes(privateKey) };
+}
+
 /** Stores the device key as raw bytes alongside its public metadata in IndexedDB. */
 export async function saveBrowserDevice(device: BrowserDevice): Promise<void> {
-  const { privateKey, ...metadata } = device;
-  const stored: StoredDevice = { ...metadata, privateKeyBytes: hexToBytes(privateKey) };
-  await withDeviceStore<IDBValidKey>("readwrite", (store) => store.put(stored, DEVICE_ID));
+  await withDeviceStore<IDBValidKey>("readwrite", (store) => store.put(toStored(device), DEVICE_ID));
 }
 
 /** Removes the current browser key after the API says it was permanently revoked or belongs to another owner. */
@@ -74,11 +77,29 @@ export async function clearBrowserDevice(): Promise<void> {
 
 /** Creates a browser device on first use; its key remains in this browser's IndexedDB. */
 export async function loadOrCreateBrowserDevice(): Promise<BrowserDevice> {
-  const existing = await readBrowserDevice();
-  if (existing) return existing;
-  const privateKey = generatePrivateKey();
-  const account = privateKeyToAccount(privateKey);
-  const device: BrowserDevice = { privateKey, address: account.address, createdAt: new Date().toISOString() };
-  await saveBrowserDevice(device);
-  return device;
+  const db = await openDeviceDb();
+  try {
+    // Get and put in one readwrite transaction: IndexedDB runs them one at a time, so two tabs opening the app at
+    // the same moment end up with the same key instead of each keeping its own.
+    return await new Promise<BrowserDevice>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const store = tx.objectStore(STORE_NAME);
+      let device: BrowserDevice;
+      const read = store.get(DEVICE_ID);
+      read.onsuccess = () => {
+        if (read.result) {
+          device = toDevice(read.result as StoredDevice);
+          return;
+        }
+        const privateKey = generatePrivateKey();
+        device = { privateKey, address: privateKeyToAccount(privateKey).address, createdAt: new Date().toISOString() };
+        store.put(toStored(device), DEVICE_ID);
+      };
+      tx.oncomplete = () => resolve(device);
+      tx.onabort = () => reject(tx.error ?? new Error("Browser device key transaction aborted"));
+      tx.onerror = () => reject(tx.error ?? new Error("Browser device key transaction failed"));
+    });
+  } finally {
+    db.close();
+  }
 }
