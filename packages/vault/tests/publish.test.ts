@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { openGraphDb, upsertEdge, upsertNode, upsertProvenance } from "../src/db.ts";
 import { recoverTypedDataAddress } from "viem";
@@ -12,11 +11,18 @@ import { SIGNED_TYPES, SIGNING_DOMAIN, type SignedPublish } from "../src/sign.ts
 import type { NodeStatus, NodeType } from "../src/types.ts";
 import { withTestDevice } from "./device-env.ts";
 
+function testTempDir(prefix: string): string {
+  const root = path.join(process.cwd(), ".test-tmp");
+  fs.mkdirSync(root, { recursive: true });
+  return fs.mkdtempSync(path.join(root, prefix));
+}
+
 test("the publish body holds approved nodes, edges between them and their quotes, and no other field", (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-publish-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = testTempDir("vault-publish-");
   const db = openGraphDb(path.join(dir, "graph.sqlite"), dir);
-  t.after(() => db.close());
+  t.after(() => {
+    try { db.close(); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
 
   const node = (id: string, type: NodeType, status: NodeStatus, body = `${id} body`) =>
     upsertNode(db, { id, type, title: `${id} title`, body, status, synthetic: false, data: { k: id }, createdAt: "2026-12-05T10:00:00Z" });
@@ -52,10 +58,11 @@ test("the publish body holds approved nodes, edges between them and their quotes
 });
 
 test("a quote cut at 240 characters never ends in half an emoji", (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-publish-emoji-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = testTempDir("vault-publish-emoji-");
   const db = openGraphDb(path.join(dir, "graph.sqlite"), dir);
-  t.after(() => db.close());
+  t.after(() => {
+    try { db.close(); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
   upsertNode(db, { id: "feat", type: "feature", title: "f", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
   // The emoji starts at UTF-16 index 239, so a plain slice(0, 240) keeps only its first half.
   upsertProvenance(db, { nodeId: "feat", sessionHash: "843d6add9a1164e1", messageId: "m1", quote: "a".repeat(239) + "\u{1F600} tail" });
@@ -71,7 +78,7 @@ test("project names are ENS names under the creator, whatever the package is cal
 });
 
 test("vault publish signs the approved feature with the device key and posts it to the API", async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-publish-cli-"));
+  const dir = testTempDir("vault-publish-cli-");
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "buymychat" }));
   const db = openGraphDb(path.join(dir, "data", "graph.sqlite"), dir);

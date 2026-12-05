@@ -16,13 +16,16 @@ import {
   setNodeStatus,
 } from "../src/db.ts";
 import { EXTRACTION_MODEL } from "../src/constants.ts";
+import { createBrowserModelCaller } from "../src/model-browser.ts";
+import { extractSessionCore } from "../src/extract-core.ts";
+import { privateKeyToAccount } from "viem/accounts";
 import {
   EXTRACTION_SCHEMA_NAME,
   extractSession,
-  ingestSessionToDb,
   parseExtractionPayload,
   splitTurnsIntoChunks,
 } from "../src/extract.ts";
+import { ingestSessionToDb } from "../src/extract-node.ts";
 import type { ParsedSession, Turn } from "../src/types.ts";
 
 // An OpenAI Chat Completions reply carrying a JSON-schema answer.
@@ -153,6 +156,47 @@ test("extractSession rejects unredacted turns before calling LLM", async () => {
     () => extractSession(session, { apiKey: "test-key" }),
     /unredacted leak/i,
   );
+});
+
+test("browser extraction calls the signed model route and returns proposed graph objects without SQLite", async () => {
+  const session = makeSession();
+  let route = "";
+  const modelCall = createBrowserModelCaller({
+    apiUrl: "https://api.test",
+    owner: "kunal.buymychat.eth",
+    account: privateKeyToAccount("0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"),
+    fetchFn: (async (url: string | URL | Request) => {
+      route = String(url);
+      return new Response(JSON.stringify({
+        finishReason: "stop",
+        content: JSON.stringify({ decisions: [{
+          title: "Use SQLite FTS5",
+          chosen: "node:sqlite FTS5",
+          why: "Built into the runtime",
+          messageIds: [session.turns[1]!.id],
+          quote: "switched to node:sqlite",
+        }], deadEnds: [], fixes: [], files: [], libraries: [] }),
+        inputTokens: 40,
+        outputTokens: 5,
+      }));
+    }) as typeof fetch,
+  });
+  const extraction = await extractSessionCore({
+    meta: {
+      sessionHash: session.meta.sessionHash,
+      source: session.meta.source,
+      synthetic: session.meta.synthetic,
+      title: session.meta.title,
+    },
+    turns: session.turns,
+  }, { modelCall });
+
+  assert.equal(route, "https://api.test/api/model/extract");
+  assert.ok(extraction.sessionNode.id);
+  assert.equal(extraction.nodes.length, 1);
+  assert.equal(extraction.nodes[0]?.status, "proposed");
+  assert.deepEqual(extraction.edges.map((edge) => edge.type), ["DECIDED_FOR"]);
+  assert.ok(extraction.provenance.some((row) => row.quote === "switched to node:sqlite"));
 });
 
 test("ingestSessionToDb chunks, asks for the extraction schema, dedupes, persists provenance/FTS, and preserves approval on re-ingest", async (t) => {
