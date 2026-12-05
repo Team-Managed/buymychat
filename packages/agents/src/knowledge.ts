@@ -30,7 +30,8 @@ const ANSWER_SCHEMA = {
 
 type PaidNode = Awaited<ReturnType<typeof getNodes>>[number];
 
-const labelSynthetic = (text: string, synthetic: boolean) => (synthetic && !/\bsynthetic\b/i.test(text) ? `[Synthetic] ${text}` : text);
+// Always, even when the text says "synthetic" for another reason (Agent context 4, rule 1).
+const labelSynthetic = (text: string, synthetic: boolean) => (synthetic ? `[Synthetic] ${text}` : text);
 
 export async function askListing(
   sql: Sql,

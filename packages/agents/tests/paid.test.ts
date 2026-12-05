@@ -4,6 +4,7 @@ import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402
 import { x402ResourceServer, type FacilitatorClient } from "@x402/core/server";
 import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
 import { ExactHederaScheme } from "@x402/hedera/exact/server";
+import { askListing } from "../src/knowledge.ts";
 import { handlePaid, quote, usdToTinybars, type ListingRecords, type PaidDeps } from "../src/paid.ts";
 import { replaceFeature } from "../src/store.ts";
 import { testSql } from "./helpers.ts";
@@ -145,6 +146,14 @@ test("a verified payment buys a cited answer, settled only after the answer is r
   assert.deepEqual(body.citations, [{ nodeId: "d1", type: "decision", title: "Settle in HBAR" }]); // the invented id is dropped
   assert.deepEqual(body.tokens, { input: 900, output: 60 });
   assert.match(seen[0]!, /PAID BODY: USDC needs token association/); // the model read the paid nodes
+});
+
+test("a synthetic listing's answer is always labeled, even when the text already says 'synthetic'", async (t) => {
+  const sql = await published();
+  t.after(() => sql.close());
+  const reply = await askListing(sql, LISTING, "Which fixtures?", { synthetic: true, openAi: { apiKey: "k", fetchFn: openAiStub("We used synthetic fixtures [node:d1].") } });
+  assert.equal(reply.answer, "[Synthetic] We used synthetic fixtures [node:d1].");
+  assert.equal(reply.synthetic, true);
 });
 
 test("one payment buys one reply: parallel replays get 409 and cost no model call", async (t) => {
