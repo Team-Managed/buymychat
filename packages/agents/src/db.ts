@@ -36,20 +36,34 @@ export function getSql(): Sql {
   return shared;
 }
 
-const MIGRATIONS = ["001_init.sql", "002_devices.sql", "003_broker_ledger.sql", "004_broker_ledger_hcs.sql", "005_sales.sql"];
+const MIGRATIONS = [
+  "001_init.sql",
+  "002_devices.sql",
+  "003_broker_ledger.sql",
+  "004_broker_ledger_hcs.sql",
+  "005_sales.sql",
+  "006_rename.sql",
+];
 
-/** Applies the schema. Every statement is idempotent, so running it again changes nothing. */
-export async function migrate(sql: Sql): Promise<number> {
-  let count = 0;
+/**
+ * Applies each schema file once, in one transaction, and records it in schema_migrations. `until` names the last
+ * file to apply. 001 to 005 are idempotent, so a database
+ * migrated before the record existed replays them harmlessly.
+ */
+export async function migrate(sql: Sql, until?: string): Promise<string[]> {
+  if (until && !MIGRATIONS.includes(until)) throw new Error(`Unknown migration ${until}`);
+  await sql.query("CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+  const done = new Set((await sql.query("SELECT name FROM schema_migrations")).map((row) => String(row.name)));
+  const applied: string[] = [];
   for (const name of MIGRATIONS) {
-    const text = fs.readFileSync(new URL(`../sql/${name}`, import.meta.url), "utf8");
-    // Neon's HTTP driver takes one statement per query.
-    for (const statement of text.split(/;\s*\n/)) {
-      if (statement.replace(/--.*$/gm, "").trim()) {
-        await sql.query(statement);
-        count++;
-      }
+    if (!done.has(name)) {
+      const text = fs.readFileSync(new URL(`../sql/${name}`, import.meta.url), "utf8");
+      // Neon's HTTP driver takes one statement per query.
+      const statements = text.split(/;\s*\n/).filter((statement) => statement.replace(/--.*$/gm, "").trim());
+      await sql.transaction([...statements.map((statement): [string, unknown[]] => [statement, []]), ["INSERT INTO schema_migrations (name) VALUES ($1)", [name]]]);
+      applied.push(name);
     }
+    if (name === until) break;
   }
-  return count;
+  return applied;
 }

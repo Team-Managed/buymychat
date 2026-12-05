@@ -74,7 +74,7 @@ test("a malformed node, edge or quote gets a 400 that names it, not a 500", asyn
     ["bad date", { nodes: [feat, { ...dec, createdAt: "yesterday" }] }, /nodes\[1\]\.createdAt/],
     ["edge missing dst", { edges: [{ src: "dec", type: "SOLVES" } as never] }, /edges\[0\]\.dst/],
     ["unknown node type", { nodes: [feat, { ...dec, type: "secret" as never }] }, /nodes_type_check/],
-    ["duplicate node id", { nodes: [feat, dec, { ...dec }] }, /nodes_pkey/],
+    ["duplicate node id", { nodes: [feat, dec, { ...dec }] }, /nodes_(pkey|seller_idx)/],
   ];
   for (const [name, change, error] of cases) {
     const result = await handlePublish(await signPublish({ ...body, ...change }, CREATOR), deps);

@@ -1,8 +1,8 @@
 import { PGlite } from "@electric-sql/pglite";
 import { migrate, type Sql } from "../src/db.ts";
 
-/** A real Postgres in memory, with the production schema applied. */
-export async function testSql(): Promise<Sql & { close(): Promise<void> }> {
+/** A real Postgres in memory, with the production schema applied (up to `until`, when given). */
+export async function testSql(until?: string): Promise<Sql & { close(): Promise<void> }> {
   const pg = new PGlite();
   const sql = {
     query: async (text: string, params: unknown[] = []) => (await pg.query<Record<string, unknown>>(text, params)).rows,
@@ -13,6 +13,6 @@ export async function testSql(): Promise<Sql & { close(): Promise<void> }> {
     },
     close: () => pg.close(),
   };
-  await migrate(sql);
+  await migrate(sql, until);
   return sql;
 }
