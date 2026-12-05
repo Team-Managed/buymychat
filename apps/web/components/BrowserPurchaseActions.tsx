@@ -12,8 +12,9 @@ type PaymentPayload = Awaited<ReturnType<CreatePayment>>;
 type PaymentRequirements = Parameters<CreatePayment>[1];
 type PaymentResource = NonNullable<PaymentPayload["resource"]>;
 type BrowserDevice = import("@buymychat/wallet/browser").BrowserDevice;
+type Mode = "ask" | "pack" | "chats";
 type PendingPurchase = {
-  mode: "ask" | "pack";
+  mode: Mode;
   method: "POST" | "GET";
   url: string;
   body?: { question: string };
@@ -43,8 +44,13 @@ type PackReply = {
   synthetic?: boolean;
 };
 
+/** The Chats reply (Agent context 7.14): one record per JSONL line, and the licence that ships with them. */
+type ChatsDownload = { listing: string; licence: string; licenceText: string; count: number; records: Array<{ synthetic?: boolean }>; synthetic?: boolean };
+
+const PRODUCT_NAMES: Record<Mode, string> = { ask: "Ask", pack: "Pack", chats: "Chats" };
+
 type SavedPurchaseReceipt = {
-  mode: "ask" | "pack";
+  mode: Mode;
   txId: string | null;
   purchasedAt: string;
 };
@@ -83,7 +89,7 @@ function parseSavedPurchaseReceipt(value: string | null): SavedPurchaseReceipt |
   if (!value) return null;
   try {
     const parsed = JSON.parse(value) as Partial<SavedPurchaseReceipt>;
-    if ((parsed.mode !== "ask" && parsed.mode !== "pack") || typeof parsed.purchasedAt !== "string" || !Number.isFinite(Date.parse(parsed.purchasedAt))) return null;
+    if ((parsed.mode !== "ask" && parsed.mode !== "pack" && parsed.mode !== "chats") || typeof parsed.purchasedAt !== "string" || !Number.isFinite(Date.parse(parsed.purchasedAt))) return null;
     return { mode: parsed.mode, txId: typeof parsed.txId === "string" && parsed.txId ? parsed.txId : null, purchasedAt: parsed.purchasedAt };
   } catch {
     return null;
@@ -139,8 +145,10 @@ function withTransaction(responseHeader: string | null) {
 }
 
 /**
- * Ask and Buy Pack for one listing, paid by this browser's pocket. A product shows only when it has a price: pass the
- * listing's ENS price (askPrice, packPrice), or null when it has none. Leaving a price out shows that product anyway.
+ * Ask, Buy Pack and Buy Chats for one listing, paid by this browser's pocket. A product shows only when it has a price:
+ * pass the listing's ENS price (askPrice, packPrice, chatsPrice), or null when it has none. Leaving askPrice or packPrice
+ * out shows that product anyway; Chats shows only with a chatsPrice. A Pack or Chats this wallet bought before downloads
+ * again for free (BMC-76).
  */
 export default function BrowserPurchaseActions({
   listing,
@@ -148,6 +156,7 @@ export default function BrowserPurchaseActions({
   maxSpendUsd = 0.5,
   askPrice,
   packPrice,
+  chatsPrice,
   askUrl,
   title = "Ask, or buy the Pack",
   askLabel = "Ask this listing",
@@ -157,6 +166,7 @@ export default function BrowserPurchaseActions({
   maxSpendUsd?: number;
   askPrice?: string | null;
   packPrice?: string | null;
+  chatsPrice?: string | null;
   /** Where the Ask goes when it isn't this listing's own: the Broker box on /listings asks /api/broker/ask (BMC-22). */
   askUrl?: string;
   title?: string;
@@ -166,6 +176,10 @@ export default function BrowserPurchaseActions({
   const [pending, setPending] = useState<PendingPurchase | null>(null);
   const [answer, setAnswer] = useState<PurchaseAnswer | null>(null);
   const [pack, setPack] = useState<PackReply | null>(null);
+  const [chats, setChats] = useState<ChatsDownload | null>(null);
+  const [licenceText, setLicenceText] = useState("");
+  /** True when the last Pack or Chats came back free, because this wallet bought it before. */
+  const [again, setAgain] = useState(false);
   const [transaction, setTransaction] = useState("");
   const [savedReceipt, setSavedReceipt] = useState<SavedPurchaseReceipt | null>(null);
   const [busy, setBusy] = useState("");
@@ -200,6 +214,8 @@ export default function BrowserPurchaseActions({
     setNotice("");
     setAnswer(null);
     setPack(null);
+    setChats(null);
+    setAgain(false);
     setTransaction("");
     try {
       if (mode === "ask" && !question.trim()) throw new Error("Enter a question first.");
@@ -213,12 +229,26 @@ export default function BrowserPurchaseActions({
         setSetupRequiredHbar(null);
         return;
       }
-      const url = publicApiUrl(mode === "ask" && askUrl ? askUrl : `/api/l/${encodeURIComponent(listing)}/${mode === "ask" ? "ask" : "pack"}`);
+      const url = publicApiUrl(mode === "ask" && askUrl ? askUrl : `/api/l/${encodeURIComponent(listing)}/${mode}`);
       const method = mode === "ask" ? "POST" : "GET";
+      // A Pack or Chats GET carries this device's download signature: if the wallet bought it before, it comes back
+      // free at its current version (BMC-76); otherwise the route answers with its normal 402 quote.
+      let downloadHeaders: Record<string, string> = {};
+      if (mode !== "ask") {
+        const [{ signDownload, CHATS_LICENCE_TEXT }, { privateKeyToAccount }] = await Promise.all([import("@buymychat/vault/core"), import("viem/accounts")]);
+        downloadHeaders = await signDownload(listing, mode, privateKeyToAccount(savedDevice.privateKey));
+        if (mode === "chats") setLicenceText(CHATS_LICENCE_TEXT);
+      }
       const response = await fetch(url, {
         method,
-        ...(mode === "ask" ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: question.trim() }) } : {}),
+        ...(mode === "ask" ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: question.trim() }) } : { headers: downloadHeaders }),
       });
+      if (mode !== "ask" && response.ok) {
+        setAgain(true);
+        await showProduct(mode, await response.json());
+        setNotice(`This wallet bought the ${PRODUCT_NAMES[mode]} before, so it downloaded again, free, at its current version.`);
+        return;
+      }
       if (response.status !== 402) {
         const body = await response.json().catch(() => ({}));
         throw new Error(paymentError(response.status, body));
@@ -236,7 +266,7 @@ export default function BrowserPurchaseActions({
       if (!Number.isFinite(amount) || amount <= 0) throw new Error("The listing returned an invalid HBAR price.");
       const resource = required.resource ?? {
         url: `${window.location.origin}${url}`,
-        description: required.description ?? `${mode === "ask" ? "Ask" : "Pack"} from ${listing}`,
+        description: required.description ?? `${PRODUCT_NAMES[mode]} from ${listing}`,
         mimeType: "application/json",
       };
       const description = resource.description ?? required.description ?? `${mode} from ${listing}`;
@@ -306,19 +336,32 @@ export default function BrowserPurchaseActions({
     const nextSpentUsd = Math.round((Math.max(readSessionSpendUsd(), spentUsd) + purchase.priceUsd) * 100) / 100;
     try { sessionStorage.setItem(SESSION_SPEND_KEY, String(nextSpentUsd)); } catch { /* Keep the in-memory cap for this page if storage is unavailable. */ }
     setSpentUsd(nextSpentUsd);
-    if (purchase.mode === "ask") {
-      setAnswer(body as PurchaseAnswer);
-    } else {
+    if (purchase.mode === "ask") setAnswer(body as PurchaseAnswer);
+    else await showProduct(purchase.mode, body);
+    setPending(null);
+    setNotice(purchase.mode === "ask" ? "Paid answer received." : `${PRODUCT_NAMES[purchase.mode]} purchased. Downloads started.`);
+  }
+
+  /** Shows a bought Pack or Chats and saves its files: the Pack as JSON and Markdown, Chats as JSONL plus the licence. */
+  async function showProduct(mode: "pack" | "chats", body: unknown) {
+    const base = listing.replace(/[^a-z0-9.-]+/gi, "-");
+    if (mode === "pack") {
       const purchasedPack = body as PackReply;
       setPack(purchasedPack);
-      const base = listing.replace(/[^a-z0-9.-]+/gi, "-");
       downloadText(`${base}-pack.json`, JSON.stringify(purchasedPack, null, 2) + "\n", "application/json");
-      if (typeof purchasedPack.markdown === "string") {
-        downloadText(`${base}-pack.md`, purchasedPack.markdown, "text/markdown;charset=utf-8");
-      }
+      if (typeof purchasedPack.markdown === "string") downloadText(`${base}-pack.md`, purchasedPack.markdown, "text/markdown;charset=utf-8");
+      return;
     }
-    setPending(null);
-    setNotice(purchase.mode === "ask" ? "Paid answer received." : "Pack purchased. Downloads started.");
+    const purchased = body as ChatsDownload;
+    setChats(purchased);
+    await saveChats(purchased);
+  }
+
+  async function saveChats(purchased: ChatsDownload) {
+    const { chatsJsonl } = await import("@buymychat/vault/core");
+    const base = listing.replace(/[^a-z0-9.-]+/gi, "-");
+    downloadText(`${base}.jsonl`, chatsJsonl(purchased.records as Parameters<typeof chatsJsonl>[0]), "application/x-ndjson");
+    downloadText(`${base}.licence.md`, purchased.licenceText, "text/markdown;charset=utf-8");
   }
 
   async function confirmPurchase() {
@@ -358,7 +401,7 @@ export default function BrowserPurchaseActions({
     }
   }
 
-  const resultSynthetic = Boolean(pack?.synthetic || answer?.synthetic || synthetic);
+  const resultSynthetic = Boolean(pack?.synthetic || answer?.synthetic || chats?.synthetic || synthetic);
 
   return (
     <section className={styles.panel} aria-label="Buy from this listing">
@@ -374,8 +417,9 @@ export default function BrowserPurchaseActions({
       <div className={styles.actions}>
         {askPrice !== null ? <button className={styles.primary} onClick={() => void prepare("ask")} disabled={Boolean(busy) || !question.trim()}>{busy === "quote" ? "Getting price…" : "Get the Ask price"}</button> : null}
         {packPrice !== null ? <button className={styles.secondary} onClick={() => void prepare("pack")} disabled={Boolean(busy)}>{busy === "quote" ? "Getting price…" : packPrice ? `Buy the Pack · $${packPrice}` : "Buy the Pack"}</button> : null}
+        {chatsPrice != null ? <button className={styles.secondary} onClick={() => void prepare("chats")} disabled={Boolean(busy)}>{busy === "quote" ? "Getting price…" : chatsPrice ? `Buy the Chats · $${chatsPrice}` : "Buy the Chats"}</button> : null}
       </div>
-      {askPrice === null && packPrice === null ? <p className={styles.intro}>Nothing from this listing is on sale right now.</p> : null}
+      {askPrice === null && packPrice === null && chatsPrice == null ? <p className={styles.intro}>Nothing from this listing is on sale right now.</p> : null}
       <p className={styles.cap}>Browser session spend · ${spentUsd.toFixed(2)} of ${maxSpendUsd.toFixed(2)} USD used · ${Math.max(0, maxSpendUsd - spentUsd).toFixed(2)} remaining</p>
 
       {setupIntent ? (
@@ -387,11 +431,11 @@ export default function BrowserPurchaseActions({
       ) : null}
 
       {notice ? <p className={styles.notice} role="status">{notice}</p> : null}
-      {transaction && !pack ? <p className={styles.tx}><PartnerLogo name="hedera" size={13} decorative /> HashScan receipt <TxLink txId={transaction} /></p> : null}
+      {transaction && !pack && !chats ? <p className={styles.tx}><PartnerLogo name="hedera" size={13} decorative /> HashScan receipt <TxLink txId={transaction} /></p> : null}
 
-      {savedReceipt && !pending && !busy && !answer && !pack && !transaction ? (
+      {savedReceipt && !pending && !busy && !answer && !pack && !chats && !transaction ? (
         <article className={styles.result} aria-label="Previous purchase receipt">
-          <div className={styles.resultHead}><strong>Previous purchase</strong><span>{savedReceipt.mode === "pack" ? "Pack" : "Ask"}</span></div>
+          <div className={styles.resultHead}><strong>Previous purchase</strong><span>{PRODUCT_NAMES[savedReceipt.mode]}</span></div>
           <p className={styles.finePrint}>Purchased {new Date(savedReceipt.purchasedAt).toLocaleString()}</p>
           {savedReceipt.txId ? <p className={styles.tx}>HashScan receipt <TxLink txId={savedReceipt.txId} /></p> : <p className={styles.finePrint}>Payment confirmed.</p>}
         </article>
@@ -431,10 +475,30 @@ export default function BrowserPurchaseActions({
             </section>
             <section className={styles.receiptColumn} aria-labelledby="pack-receipt-title">
               <h3 id="pack-receipt-title">Receipt</h3>
-              {transaction ? <p className={styles.tx}>HashScan <TxLink txId={transaction} /></p> : <p className={styles.finePrint}>Payment confirmed.</p>}
+              {transaction ? <p className={styles.tx}>HashScan <TxLink txId={transaction} /></p> : <p className={styles.finePrint}>{again ? "Already yours: no payment this time." : "Payment confirmed."}</p>}
               <div className={styles.actions}>
                 <button className={styles.secondary} onClick={() => downloadText(`${listing}-pack.json`, JSON.stringify(pack, null, 2) + "\n", "application/json")}>Download JSON</button>
                 {pack.markdown ? <button className={styles.secondary} onClick={() => downloadText(`${listing}-pack.md`, pack.markdown!, "text/markdown;charset=utf-8")}>Download Markdown</button> : null}
+              </div>
+            </section>
+          </div>
+        </article>
+      ) : null}
+
+      {chats ? (
+        <article className={styles.result}>
+          <div className={styles.resultHead}><strong>The Chats</strong>{resultSynthetic ? <SyntheticBadge /> : null}</div>
+          <div className={styles.resultColumns}>
+            <section className={styles.dataColumn} aria-labelledby="chats-data-title">
+              <h3 id="chats-data-title">Data</h3>
+              <p className={styles.intro}>{chats.count} {chats.count === 1 ? "chat" : "chats"} · {chats.records.length} JSONL records · licence {chats.licence}</p>
+              <p className={styles.finePrint}>Each line is one redacted chat (or one subagent chain of it) in the OpenAI chat format. The licence file ships with it: train on them, but don&apos;t resell them.</p>
+            </section>
+            <section className={styles.receiptColumn} aria-labelledby="chats-receipt-title">
+              <h3 id="chats-receipt-title">Receipt</h3>
+              {transaction ? <p className={styles.tx}>HashScan <TxLink txId={transaction} /></p> : <p className={styles.finePrint}>{again ? "Already yours: no payment this time." : "Payment confirmed."}</p>}
+              <div className={styles.actions}>
+                <button className={styles.secondary} onClick={() => void saveChats(chats)}>Download JSONL and licence</button>
               </div>
             </section>
           </div>
@@ -445,8 +509,14 @@ export default function BrowserPurchaseActions({
         <div className={styles.backdrop} role="presentation">
           <section className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby="payment-title">
             <p className={styles.kicker}>CONFIRM ONE PAYMENT</p>
-            <h3 id="payment-title">{pending.mode === "ask" ? "Buy this Ask?" : "Buy this Pack?"}</h3>
+            <h3 id="payment-title">{`Buy this ${PRODUCT_NAMES[pending.mode]}?`}</h3>
             <p>{pending.description}</p>
+            {pending.mode === "chats" && licenceText ? (
+              <details className={styles.licence}>
+                <summary>Read the Chats licence before you buy</summary>
+                <pre>{licenceText}</pre>
+              </details>
+            ) : null}
             <div className={styles.price}><span><PartnerLogo name="hedera" size={14} decorative /> Exact Hedera price</span><strong>{hbarPrice(pending.priceHbar)} HBAR</strong></div>
             <p className={styles.finePrint}>${pending.priceUsd.toFixed(2)} USD, paid with <PartnerLogo name="x402" size={12} decorative /> x402 from this browser&apos;s pocket. MetaMask won&apos;t open for this purchase.</p>
             {spentUsd + pending.priceUsd > maxSpendUsd + 1e-9 ? <p className={styles.limit}>Above the remaining session cap. No payment will be signed.</p> : null}
