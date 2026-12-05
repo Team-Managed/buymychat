@@ -1,43 +1,14 @@
-import Image from 'next/image';
-import type { ReactNode } from 'react';
-import { Button, Card, Table, type TableColumn } from '../../components/ui/components';
-import { NodeTypeChip, Price, SyntheticBadge, TxLink } from '../../components/ui/domain';
+import Image from "next/image";
+import { Button, Card } from '../../components/ui/components';
+import { NodeTypeChip, SyntheticBadge } from '../../components/ui/domain';
 import { EmptyState, StatTile } from '../../components/ui/utility';
 import { CopyCommand } from '../../components/ui/copy-command';
-import { EnsName } from '../../components/ui/ens-name';
 import { Tabs } from '../../components/ui/tabs';
 import './kit.css';
-type DemoRow = { listing: ReactNode; ask: ReactNode; state: ReactNode };
-
-const rows: DemoRow[] = [
-  {
-    listing: <EnsName name="x402-notes.demo.buymychat.eth" />,
-    ask: <Price usd={0.06} />,
-    state: <SyntheticBadge />,
-  },
-  {
-    listing: <EnsName name="graph-review.demo.buymychat.eth" />,
-    ask: <Price usd={0.04} />,
-    state: <SyntheticBadge />,
-  },
-];
-
-const columns: TableColumn<DemoRow>[] = [
-  { key: 'listing', label: 'Listing' },
-  { key: 'ask', label: 'Ask price', align: 'right' },
-  { key: 'state', label: 'Data' },
-];
-
 export default function KitDemo() {
   return (
     <main className="kit-page">
-      <header className="kit-topbar">
-        <a className="wordmark" href="/kit">
-          <Image src="/brand/favicon.svg" alt="" width={26} height={26} />
-          <span>BUYMYCHAT · UI KIT</span>
-        </a>
-        <span className="token-note">Local preview · current palette reference</span>
-      </header>
+      
 
       <section className="kit-intro">
         <div>
@@ -124,7 +95,7 @@ export default function KitDemo() {
                 label="Example records"
                 items={[
                   { id: 'overview', label: 'Overview', content: <p className="token-note">One feature, one listing, clear provenance.</p> },
-                  { id: 'lineage', label: 'Lineage', content: <p className="token-note">Parent records and royalty paths belong together.</p> },
+                  { id: 'chats', label: 'Chats', content: <p className="token-note">Redacted full chats, approved one by one by the seller.</p> },
                   { id: 'activity', label: 'Activity', content: <p className="token-note">Recent ledger events with readable timestamps.</p> },
                 ]}
               />
@@ -132,8 +103,11 @@ export default function KitDemo() {
           </div>
           <div className="kit-cell wide">
             <Card>
-              <h3>Table · synthetic examples</h3>
-              <Table columns={columns} rows={rows} caption="Synthetic example listings" />
+              <h3>Published listings</h3>
+              <EmptyState
+                title="No live records in this preview"
+                description="Listings and prices are shown only when returned by the marketplace API."
+              />
             </Card>
           </div>
         </div>
@@ -145,25 +119,13 @@ export default function KitDemo() {
           <p>Names and money stay easy to scan</p>
         </div>
         <div className="kit-grid">
-          <div className="kit-cell">
+          <div className="kit-cell wide">
             <Card>
-              <h3>ENS name</h3>
-              <div className="inline-row">
-                <EnsName name="x402-notes.kunal.buymychat.eth" href="/a/kunal.buymychat.eth" />
-                <SyntheticBadge />
-              </div>
-              <p className="token-note">Monospace with copy control; links to the relevant agent or listing.</p>
-            </Card>
-          </div>
-          <div className="kit-cell">
-            <Card>
-              <h3>Transaction and price</h3>
-              <div className="inline-row">
-                <TxLink txId="0.0.12345@1733333333.123456789" network="testnet" />
-                <Price usd={0.06} />
-                <SyntheticBadge />
-              </div>
-              <p className="token-note">IDs link to HashScan; prices include their unit and use tabular figures.</p>
+              <h3>Names, prices, and receipts</h3>
+              <EmptyState
+                title="No live purchase data"
+                description="ENS names, current prices, and HashScan receipts are rendered from real API and network responses."
+              />
             </Card>
           </div>
           <div className="kit-cell wide">
@@ -193,17 +155,17 @@ export default function KitDemo() {
             <Card><h3>Copy command</h3><CopyCommand command="pnpm dlx @buymychat/mcp" /></Card>
           </div>
           <div className="kit-cell">
-            <div className="stat-example"><StatTile label="Published listings" value="04" source="ENS" /><SyntheticBadge /></div>
+            <div className="stat-example"><StatTile label="Published listings" value="—" source="ENS" /></div>
           </div>
           <div className="kit-cell">
-            <div className="stat-example"><StatTile label="Ledger entries" value="12" source="HCS" /><SyntheticBadge /></div>
+            <div className="stat-example"><StatTile label="Ledger entries" value="—" source="HCS" /></div>
           </div>
           <div className="kit-cell wide">
             <Card>
               <h3>Empty state</h3>
               <EmptyState
                 title="No listings yet"
-                description="When a creator publishes an approved feature, it will appear here."
+                description="When a seller publishes a listing, it appears here."
                 action={<Button variant="secondary" size="sm">Browse the graph</Button>}
               />
             </Card>
@@ -211,7 +173,7 @@ export default function KitDemo() {
         </div>
       </section>
 
-      <footer className="kit-footer">BuyMyChat · local UI kit preview · sample market records are synthetic</footer>
+      
     </main>
   );
 }

@@ -362,7 +362,7 @@ export default function BrowserCheck() {
           <span>buymychat<span className={styles.brandDot}>.</span></span>
         </a>
         <nav aria-label="Studio navigation">
-          <a href="/market">Cloud store <span aria-hidden="true">↗</span></a>
+          <a href="/listings">Listings <span aria-hidden="true">↗</span></a>
           <a href="/studio/graph">Studio Graph <span aria-hidden="true">↗</span></a>
         </nav>
       </header>

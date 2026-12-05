@@ -10,6 +10,8 @@ export type BrowserDevice = {
   name?: string;
   approval?: DeviceApproval;
   pocket?: string;
+  /** MetaMask account that funded this browser pocket; buyers may use a pocket without an ENS device registration. */
+  pocketOwner?: Address;
 };
 
 type StoredDevice = Omit<BrowserDevice, "privateKey"> & { privateKeyBytes: Uint8Array };
@@ -63,6 +65,11 @@ export async function saveBrowserDevice(device: BrowserDevice): Promise<void> {
   const { privateKey, ...metadata } = device;
   const stored: StoredDevice = { ...metadata, privateKeyBytes: hexToBytes(privateKey) };
   await withDeviceStore<IDBValidKey>("readwrite", (store) => store.put(stored, DEVICE_ID));
+}
+
+/** Removes the current browser key after the API says it was permanently revoked or belongs to another owner. */
+export async function clearBrowserDevice(): Promise<void> {
+  await withDeviceStore<undefined>("readwrite", (store) => store.delete(DEVICE_ID));
 }
 
 /** Creates a browser device on first use; its key remains in this browser's IndexedDB. */
