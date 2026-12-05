@@ -42,6 +42,8 @@ export type ChatsDatasheet = {
   licence: string;
   /** Chats per source agent, such as { "claude-code": 3 } (BMC-49's PR 2). */
   sources?: Record<string, number>;
+  /** True when any of the chats is synthetic, so it shows before anyone pays (AGENTS.md rule 1). */
+  synthetic?: boolean;
 };
 
 /** The listing's or project's repo: its card from GitHub, or null when that read fails (a plain link then). */

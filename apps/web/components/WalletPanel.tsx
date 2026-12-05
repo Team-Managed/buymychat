@@ -42,35 +42,95 @@ function errorText(error: unknown) {
 
 type Purchase = { id: string; listing: string; kind: string; amount: string; asset: string; txId: string | null; createdAt: string };
 
-/** This browser's purchases: the sales its pocket paid for, newest first (GET /api/sales?payer=). */
+const KIND_LABELS: Record<string, string> = { ask: "Ask", pack: "Pack", chats: "Chats", broker: "Broker Ask" };
+
+/**
+ * Everything this browser's wallet bought, from any of its devices (GET /api/sales?buyer=, BMC-76), newest first. A Pack
+ * or Chats downloads again for free at its current version: this browser's device signs the request, and the server
+ * checks the wallet bought it. Without a connected wallet it falls back to what this browser's pocket paid for.
+ */
 function Purchases({ pocket }: { pocket: string }) {
   const [rows, setRows] = useState<Purchase[] | null>(null);
+  const [wide, setWide] = useState(false);
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const [message, setMessage] = useState("");
   useEffect(() => {
     const controller = new AbortController();
-    fetch(publicApiUrl(`/api/sales?payer=${encodeURIComponent(pocket)}`), { cache: "no-store", signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`Purchases are unavailable (HTTP ${response.status}).`);
-        const body = await response.json() as { sales?: Purchase[] };
-        setRows(body.sales ?? []);
-      })
-      .catch((reason: unknown) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Purchases are unavailable."); });
+    void (async () => {
+      const { readBrowserDevice } = await import("@buymychat/wallet/browser");
+      const wallet = (await readBrowserDevice())?.approval?.owner;
+      setWide(Boolean(wallet));
+      const query = wallet ? `buyer=${encodeURIComponent(wallet)}` : `payer=${encodeURIComponent(pocket)}`;
+      const response = await fetch(publicApiUrl(`/api/sales?${query}`), { cache: "no-store", signal: controller.signal });
+      if (!response.ok) throw new Error(`Purchases are unavailable (HTTP ${response.status}).`);
+      setRows(((await response.json()) as { sales?: Purchase[] }).sales ?? []);
+    })().catch((reason: unknown) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Purchases are unavailable."); });
     return () => controller.abort();
   }, [pocket]);
 
+  function save(filename: string, content: string, type: string) {
+    const url = URL.createObjectURL(new Blob([content], { type }));
+    const link = Object.assign(document.createElement("a"), { href: url, download: filename });
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function downloadAgain(row: Purchase) {
+    setBusy(row.id);
+    setMessage("");
+    try {
+      const [{ readBrowserDevice }, { chatsJsonl, signDownload }, { privateKeyToAccount }] = await Promise.all([
+        import("@buymychat/wallet/browser"),
+        import("@buymychat/vault/core"),
+        import("viem/accounts"),
+      ]);
+      const device = await readBrowserDevice();
+      if (!device?.approval) throw new Error("Connect this browser to your wallet first.");
+      const product = row.kind as "pack" | "chats";
+      const headers = await signDownload(row.listing, product, privateKeyToAccount(device.privateKey));
+      const response = await fetch(publicApiUrl(`/api/l/${encodeURIComponent(row.listing)}/${product}`), { headers, cache: "no-store" });
+      // Without a purchase by this wallet, or from a device it no longer connects, the route asks for payment instead.
+      if (response.status === 402) throw new Error("This wallet's purchase couldn't be confirmed from this browser. Reconnect it and try again.");
+      const body = (await response.json().catch(() => ({}))) as Record<string, unknown> & { error?: string };
+      if (!response.ok) throw new Error(body.error ?? `Download failed (HTTP ${response.status}).`);
+      if (product === "chats") {
+        save(`${row.listing}.jsonl`, chatsJsonl(body.records as Parameters<typeof chatsJsonl>[0]), "application/x-ndjson");
+        save(`${row.listing}.licence.md`, String(body.licenceText ?? ""), "text/markdown;charset=utf-8");
+      } else {
+        save(`${row.listing}-pack.json`, JSON.stringify(body, null, 2) + "\n", "application/json");
+        if (typeof body.markdown === "string") save(`${row.listing}-pack.md`, body.markdown, "text/markdown;charset=utf-8");
+      }
+      setMessage(`Downloaded ${row.listing}'s ${KIND_LABELS[product]} again, free, at its current version.`);
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : "Download failed.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   if (error) return <p className={styles.fine}>{error}</p>;
-  if (!rows) return <p className={styles.fine}>Loading this browser&apos;s purchases…</p>;
-  if (!rows.length) return <p className={styles.fine}>No purchases from this browser yet.</p>;
+  if (!rows) return <p className={styles.fine}>Loading your purchases…</p>;
+  if (!rows.length) return <p className={styles.fine}>{wide ? "Nothing bought with this wallet yet." : "No purchases from this browser yet."}</p>;
   return (
-    <ul className={styles.purchases} aria-label="This browser's purchases">
-      {rows.slice(0, 10).map((row) => (
-        <li key={row.id}>
-          <a href={`/l/${encodeURIComponent(row.listing)}`}>{row.listing}</a>
-          <span>{row.kind === "dataset" ? "chats" : row.kind}{row.asset === "0.0.0" && /^\d+$/.test(row.amount) ? ` · ${formatHbar(Number(row.amount) / 1e8)}` : ""}</span>
-          {row.txId ? <span><PartnerLogo name="hedera" size={12} decorative /> <TxLink txId={row.txId} /></span> : null}
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className={styles.purchases} aria-label={wide ? "Your wallet's purchases, from every device" : "This browser's purchases"}>
+        {rows.slice(0, 10).map((row) => (
+          <li key={row.id}>
+            <a href={`/l/${encodeURIComponent(row.listing)}`}>{row.listing}</a>
+            <span className={styles.kind}>{KIND_LABELS[row.kind] ?? row.kind}</span>
+            <span>{row.asset === "0.0.0" && /^\d+$/.test(row.amount) ? formatHbar(Number(row.amount) / 1e8) : ""}</span>
+            {row.txId ? <span><PartnerLogo name="hedera" size={12} decorative /> <TxLink txId={row.txId} /></span> : null}
+            {wide && (row.kind === "pack" || row.kind === "chats") ? (
+              <button type="button" className={styles.again} onClick={() => void downloadAgain(row)} disabled={Boolean(busy)}>
+                {busy === row.id ? "Downloading…" : "Download again"}
+              </button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      {message ? <p className={styles.fine} role="status">{message}</p> : null}
+    </>
   );
 }
 
