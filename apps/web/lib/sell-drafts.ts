@@ -4,15 +4,15 @@ import type {
   NodeType,
   ParsedChat,
   RedactedChatMeta,
+  RedactionEdits,
   RedactionSpan,
   Turn,
 } from "@buymychat/vault/core";
 
+export type { RedactionEdits };
+
 // Drafts for /sell live in this browser's IndexedDB, so a reload or a closed tab loses nothing (BMC-63). Raw chats are
 // kept here too, because the redaction review and "Also sell the full chat" need them; they never leave the browser.
-
-/** The seller's own changes to a redacted chat: strings to remove too, and markers to put back. */
-export type RedactionEdits = { added: string[]; restored: Array<{ turnId: string; index: number }> };
 
 export type ReviewNode = {
   id: string;

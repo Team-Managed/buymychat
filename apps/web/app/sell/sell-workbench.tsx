@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { redactCore } from "@buymychat/vault/core";
+import { createBrowserModelCaller, redactChat } from "@buymychat/vault/core";
+import { privateKeyToAccount } from "viem/accounts";
 import type { BrowserDevice } from "@buymychat/wallet/browser";
 import { PartnerLogo } from "@/components/PartnerLogo";
+import { publicApiBase } from "@/lib/public-api";
 import {
   DEFAULT_SETTINGS,
   deleteAllDrafts,
@@ -11,9 +13,11 @@ import {
   saveDrafts,
   type DraftChat,
   type ListingDraft,
+  type RedactionEdits,
   type ReviewNode,
 } from "@/lib/sell-drafts";
 import ImportStep, { formatTokens, type ImportTarget, type ReadChat } from "./import-step";
+import RedactionReview from "./redaction-review";
 import styles from "./sell.module.css";
 
 export type Notice = { kind: "info" | "success" | "error"; text: string };
@@ -69,9 +73,13 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
     }
   }
 
+  /** Model calls are signed by this browser's device key: no MetaMask popup per call (§7.15). */
+  function modelCall() {
+    return createBrowserModelCaller({ apiUrl: publicApiBase, owner: device.name!, account: privateKeyToAccount(device.privateKey) });
+  }
+
   async function importChats(picked: ReadChat[], target: ImportTarget) {
     setBusy("import");
-    setNotice({ kind: "info", text: `Redacting ${picked.length} ${picked.length === 1 ? "chat" : "chats"} in this browser…` });
     try {
       const now = new Date().toISOString();
       const existing = listings.find((listing) => listing.label === target.label);
@@ -88,9 +96,12 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
             provenance: [],
             settings: DEFAULT_SETTINGS,
           };
-      const imported: DraftChat[] = picked.map((chat) => {
-        const rules = redactCore(chat.parsed.turns);
-        return {
+      const imported: DraftChat[] = [];
+      for (const [index, chat] of picked.entries()) {
+        setNotice({ kind: "info", text: `Redacting chat ${index + 1} of ${picked.length}: rules here, then the model checks the redacted text…` });
+        // Rules run first in this browser; only their output goes to the model. Turns it can't check keep the rules' result.
+        const redaction = await redactChat(chat.parsed, { modelCall: modelCall() });
+        imported.push({
           chatHash: chat.chatHash,
           listing: target.label,
           fileName: chat.fileName,
@@ -100,16 +111,11 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
           tokens: chat.tokens,
           synthetic: chat.synthetic,
           parsed: chat.parsed,
-          redaction: {
-            meta: { chatHash: chat.chatHash, source: chat.parsed.meta.source, synthetic: chat.synthetic },
-            turns: rules.turns,
-            spans: rules.spans,
-            unreviewedTurnIds: rules.turns.map((turn) => turn.id),
-          },
+          redaction,
           edits: { added: [], restored: [] },
           extracted: false,
-        };
-      });
+        });
+      }
       await persist([listing], imported);
       setActiveLabel(listing.label);
       setNotice({ kind: "success", text: `Imported ${imported.length} into ${listing.label}. The raw files are still only in this browser.` });
@@ -118,6 +124,11 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
     } finally {
       setBusy("");
     }
+  }
+
+  function editRedaction(chatHash: string, edits: RedactionEdits) {
+    const chat = chats.find((c) => c.chatHash === chatHash);
+    if (chat) void persist([], [{ ...chat, edits }]);
   }
 
   async function deleteDrafts() {
@@ -175,6 +186,8 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
           </ul>
         </article>
       ) : null}
+
+      {activeChats.length ? <RedactionReview key={activeLabel} chats={activeChats} onEdit={editRedaction} /> : null}
 
       {notice ? (
         <div className={`${styles.notice} ${styles[notice.kind]}`} role={notice.kind === "error" ? "alert" : "status"}>
