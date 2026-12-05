@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { callOpenAiJson, type OpenAiClientOptions } from "./openai.ts";
+import { callModel, type JsonSchemaRequest, type OpenAiClientOptions } from "./openai.ts";
 import { hashSessionId } from "./parse.ts";
 import type {
   ManualRedactionRule,
@@ -120,7 +120,10 @@ const HEX64_RE = /\b0x[0-9a-fA-F]{64,}/g;
 const DASHED_HOME_PATH_RE =
   /(?:\b[A-Za-z]-|(?<![A-Za-z0-9-]))-(?:Users|home)-[A-Za-z0-9._-]+(?:[\\/][^\s"'`<>|()[\]{}]*)?/g;
 const API_TOKEN_RE =
-  /\b(?:sk-ant-[A-Za-z0-9_-]{8,}|sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|lin_api_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|AQ\.[A-Za-z0-9._-]{29,}[A-Za-z0-9_-])\b/g;
+  /\b(?:sk-ant-[A-Za-z0-9_-]{8,}|sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|lin_api_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|AQ\.[A-Za-z0-9._-]{29,}[A-Za-z0-9_-]|xox[abposr]-[A-Za-z0-9-]{10,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b/g;
+// Links that open private pages to whoever has them: Claude artifacts, shares and sessions, and Google Docs.
+const SHARE_LINK_RE =
+  /https?:\/\/(?:claude\.ai\/(?:artifact|share|chat|code\/artifact|code\/session)[/_][A-Za-z0-9_-]+|docs\.google\.com\/(?:document|spreadsheets|presentation)\/d\/[A-Za-z0-9_-]+)/g;
 const CREDENTIAL_URL_RE = /([a-z][a-z0-9+.-]*:\/\/)(?!\[REDACTED:)([^:\s"'`<>@/]+:[^@\s"'`<>]+)(@)/gi;
 const BEARER_RE = /\b(Bearer\s+)([A-Za-z0-9._~+/-]{12,}=*)/g;
 const ENV_SECRET_RE =
@@ -425,6 +428,20 @@ function redactString(text: string, turnId: string, ctx: CompiledContext): Redac
       end: match.index + match[0].length,
       kind: "secret",
       reason: "Redacted API token",
+      replacement: REDACTED_PLACEHOLDERS.secret,
+    }),
+    candidates,
+  );
+
+  addRegexMatches(
+    text,
+    SHARE_LINK_RE,
+    3,
+    (match) => ({
+      start: match.index,
+      end: match.index + match[0].length,
+      kind: "secret",
+      reason: "Redacted private share link",
       replacement: REDACTED_PLACEHOLDERS.secret,
     }),
     candidates,
@@ -965,6 +982,38 @@ const REVIEW_MAX_TOKENS = 16_000;
 
 type ReviewItem = { turnId: string; text: string };
 
+/** What a redaction review sends: one batch of rule-redacted text, plus the names that are public. */
+export type ReviewInput = { batch: ReviewItem[]; projectName?: string; publicNames: string[] };
+
+const isStringList = (value: unknown, max: number) =>
+  Array.isArray(value) && value.length <= max && value.every((item) => typeof item === "string" && item.length <= 200);
+
+/** Builds the review request. The hosted API runs this too, so the prompt stays on the server. */
+export function buildReviewRequest(input: ReviewInput): JsonSchemaRequest {
+  const valid =
+    Array.isArray(input?.batch) &&
+    input.batch.every((item) => typeof item?.turnId === "string" && typeof item?.text === "string") &&
+    isStringList(input.publicNames, 500) &&
+    (input.projectName === undefined || (typeof input.projectName === "string" && input.projectName.length <= 200));
+  if (!valid) {
+    throw new TypeError("Invalid redaction review input");
+  }
+  const system = [
+    REVIEW_PROMPT,
+    input.projectName ? `This session is from the project "${input.projectName}".` : "",
+    input.publicNames.length > 0 ? `These names are public, so never list them: ${input.publicNames.join(", ")}.` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  return {
+    name: "redaction_review",
+    schema: REVIEW_SCHEMA,
+    system,
+    user: JSON.stringify(input.batch),
+    maxTokens: REVIEW_MAX_TOKENS,
+  };
+}
+
 function buildReviewBatches(turns: Turn[], mask: (text: string) => string): ReviewItem[][] {
   const items: ReviewItem[] = [];
   for (const turn of turns) {
@@ -1070,7 +1119,7 @@ function finalizeReview(
 }
 
 export type ReviewedRedactionResult = RedactionResult & {
-  /** Turns the model did not review (no OPENAI_API_KEY, or its request failed). They keep the rules-only result. */
+  /** Turns the model did not review (no model access, or its request failed). They keep the rules-only result. */
   unreviewedTurnIds: string[];
   reviewError?: string;
 };
@@ -1092,28 +1141,16 @@ export async function redactWithPii(
     text.replace(markerRe, (_match, id: string) => `⟦T${id} ${tokenOutline(held.values[Number(id)]!)}⟧`),
   );
 
-  const apiKey = options.apiKey ?? process.env.OPENAI_API_KEY;
   // Compared without case or punctuation, so "BuyMyChat" matches the package name "buymychat".
   const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
   const publicNames = [options.projectName, ...(options.keepTerms ?? [])].filter((name): name is string => Boolean(name));
   const isPublic = new Set(publicNames.map(normalize));
-  const prompt = [
-    REVIEW_PROMPT,
-    options.projectName ? `This session is from the project "${options.projectName}".` : "",
-    publicNames.length > 0 ? `These names are public, so never list them: ${publicNames.join(", ")}.` : "",
-  ]
-    .filter(Boolean)
-    .join("\n\n");
 
   const review = async (batch: ReviewItem[]): Promise<ReturnType<typeof parseReview>> => {
-    const reply = await callOpenAiJson(
-      {
-        name: "redaction_review",
-        schema: REVIEW_SCHEMA,
-        system: prompt,
-        user: JSON.stringify(batch),
-        maxTokens: REVIEW_MAX_TOKENS,
-      },
+    const reply = await callModel(
+      "redact",
+      { batch, ...(options.projectName ? { projectName: options.projectName } : {}), publicNames },
+      buildReviewRequest,
       options,
     );
     if (reply.finishReason === "length" && batch.length > 1) {
@@ -1135,9 +1172,6 @@ export async function redactWithPii(
   let reviewError: string | undefined;
   for (const batch of batches) {
     try {
-      if (!apiKey) {
-        throw new Error("OPENAI_API_KEY is not set, so names were not checked and held tokens were redacted");
-      }
       const result = await review(batch);
       // The model sometimes still lists a public name; drop those findings.
       findings.push(...result.findings.filter((f) => !isPublic.has(normalize(f.exactSubstring))));
@@ -1220,6 +1254,14 @@ const LEAK_CHECKS: Array<{ label: string; regex: RegExp }> = [
   {
     label: "Provider AIza or AQ. API key",
     regex: /\b(?:AIza[0-9A-Za-z_-]{30,}|AQ\.[A-Za-z0-9._-]{29,}[A-Za-z0-9_-])\b/,
+  },
+  {
+    label: "Slack, Stripe or JWT token",
+    regex: /\b(?:xox[abposr]-[A-Za-z0-9-]{10,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b/,
+  },
+  {
+    label: "private share link",
+    regex: /https?:\/\/(?:claude\.ai\/(?:artifact|share|chat|code\/artifact|code\/session)[/_][A-Za-z0-9_-]+|docs\.google\.com\/(?:document|spreadsheets|presentation)\/d\/[A-Za-z0-9_-]+)/,
   },
   { label: "Claude Code folder name with a home path", regex: /(?:\b[A-Za-z]-|(?<![A-Za-z0-9-]))-(?:Users|home)-[A-Za-z0-9._]+/ },
   { label: "64-hex private key", regex: /\b0x[0-9a-fA-F]{64}/ },

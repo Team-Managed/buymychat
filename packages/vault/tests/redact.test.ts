@@ -391,6 +391,28 @@ test("redactWithPii sends only rule-redacted text to the model, applies its find
   assert.match(fallback.reviewError ?? "", /OPENAI_API_KEY/);
 });
 
+test("redact removes Slack, Stripe and JWT tokens and private share links", () => {
+  const secrets = [
+    "xoxb-1234567890-abcdefghijkl",
+    "sk_live_51HxAbCdEfGhIjKlMnOp",
+    "rk_test_51HxAbCdEfGhIjKlMnOp",
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N",
+    "https://claude.ai/artifact/5pfYAhcpuxkP61cHBuuhks",
+    "https://claude.ai/code/session_01XNLVYKF9Bb4nkC5xXT49Yo",
+    "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz",
+  ];
+  const turn = makeTurn({ id: "t-more", role: "tool_result", text: secrets.map((s) => `see ${s} now`).join("\n") });
+  assert.equal(scanForLeaks([turn]).length > 0, true);
+
+  const { turns, spans } = redact([turn]);
+  for (const secret of secrets) {
+    assert.equal(turns[0]!.text.includes(secret), false, secret);
+  }
+  assert.equal(turns[0]!.text, secrets.map(() => "see [REDACTED:secret] now").join("\n"));
+  assert.equal(spans.filter((s) => s.reason === "Redacted private share link").length, 3);
+  assert.deepEqual(scanForLeaks(turns), []);
+});
+
 test("redact removes AIza and AQ. provider API keys", () => {
   const vertexKey = "AQ.Ab8RN6ExampleProviderKey000000000000000000000000000000";
   const aistudioKey = "AIzaSyExampleProviderKey1234567890abcdef";

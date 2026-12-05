@@ -389,7 +389,8 @@ export function upsertEdge(db: DatabaseSync, edge: GraphEdge): void {
 }
 
 export function upsertProvenance(db: DatabaseSync, row: ProvenanceRow): void {
-  const quote = row.quote ? row.quote.trim().slice(0, 240) : null;
+  // toWellFormed: a cut that splits an emoji in two leaves half a character, which Postgres JSON rejects.
+  const quote = row.quote ? row.quote.trim().slice(0, 240).toWellFormed() : null;
   db.prepare(
     `INSERT INTO provenance (node_id, session_hash, message_id, quote)
      VALUES (?, ?, ?, ?)

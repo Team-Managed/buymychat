@@ -1,6 +1,9 @@
+import { ApiError, creatorCredentials, postToApi, type CreatorCredentials } from "./api.ts";
 import { EXTRACTION_MODEL, OPENAI_CHAT_URL } from "./constants.ts";
+import { signModelCall, type ModelTask } from "./sign.ts";
 
 // The one model client in the vault (Agent context 7.11): redaction review and extraction both use it.
+// On a creator's laptop, model calls go through our hosted API (callModel below), so no OpenAI key ships to users.
 
 export type OpenAiClientOptions = {
   apiKey?: string;
@@ -115,4 +118,40 @@ export async function callOpenAiJson(
     inputTokens: payload.usage?.prompt_tokens ?? 0,
     outputTokens: payload.usage?.completion_tokens ?? 0,
   };
+}
+
+export const NO_MODEL_ACCESS =
+  "No model access: set BUYMYCHAT_API_URL, CREATOR_ENS_NAME and CREATOR_EVM_PRIVATE_KEY (or OPENAI_API_KEY for team development)";
+
+/**
+ * Runs one model task. With OPENAI_API_KEY set locally (team development only), it calls OpenAI directly.
+ * Otherwise it sends the signed input to our API at /api/model/<task>, which builds the same request with the
+ * same `build` function on the server. Clients send data, never prompts.
+ */
+export async function callModel<I>(
+  task: ModelTask,
+  input: I,
+  build: (input: I) => JsonSchemaRequest,
+  options: OpenAiClientOptions = {},
+): Promise<JsonSchemaReply> {
+  const apiKey = options.apiKey ?? process.env.OPENAI_API_KEY;
+  if (apiKey) {
+    return callOpenAiJson(build(input), { ...options, apiKey });
+  }
+  let creator: CreatorCredentials;
+  try {
+    creator = creatorCredentials();
+  } catch {
+    throw new Error(NO_MODEL_ACCESS);
+  }
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const signed = await signModelCall(creator.owner, task, input, creator.privateKey);
+      return await postToApi<JsonSchemaReply>(creator.apiUrl, `/api/model/${task}`, signed, options.fetchFn);
+    } catch (error) {
+      // A 4xx (bad signature, over the daily cap) won't change on retry; a 5xx might.
+      if (!(error instanceof ApiError) || error.status < 500 || attempt >= (options.maxRetries ?? 3)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, (options.retryBaseDelayMs ?? 1000) * 2 ** attempt));
+    }
+  }
 }

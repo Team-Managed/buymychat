@@ -1,0 +1,129 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { openGraphDb, upsertEdge, upsertNode, upsertProvenance } from "../src/db.ts";
+import { recoverTypedDataAddress } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { runCli } from "../src/cli.ts";
+import { buildPublishBody, defaultProjectName } from "../src/publish.ts";
+import { SIGNED_TYPES, SIGNING_DOMAIN, type SignedPublish } from "../src/sign.ts";
+import type { NodeStatus, NodeType } from "../src/types.ts";
+
+test("the publish body holds approved nodes, edges between them and their quotes, and no other field", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-publish-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const db = openGraphDb(path.join(dir, "graph.sqlite"), dir);
+  t.after(() => db.close());
+
+  const node = (id: string, type: NodeType, status: NodeStatus, body = `${id} body`) =>
+    upsertNode(db, { id, type, title: `${id} title`, body, status, synthetic: false, data: { k: id }, createdAt: "2026-12-05T10:00:00Z" });
+  node("feat", "feature", "approved");
+  node("sess", "session", "approved");
+  node("dec", "decision", "approved");
+  node("prop", "decision", "proposed", "PROPOSED BODY");
+  node("rej", "dead_end", "rejected", "REJECTED BODY");
+  upsertEdge(db, { src: "sess", dst: "feat", type: "BUILT_IN" });
+  upsertEdge(db, { src: "dec", dst: "feat", type: "DECIDED_FOR" });
+  upsertEdge(db, { src: "prop", dst: "feat", type: "DECIDED_FOR" });
+  upsertEdge(db, { src: "rej", dst: "sess", type: "FAILED_IN" });
+  upsertProvenance(db, { nodeId: "dec", sessionHash: "843d6add9a1164e1", messageId: "m1", quote: "q".repeat(500) });
+  upsertProvenance(db, { nodeId: "prop", sessionHash: "843d6add9a1164e1", messageId: "m2", quote: "PROPOSED QUOTE" });
+
+  const body = buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" });
+
+  assert.deepEqual(body.nodes.map((n) => n.id).sort(), ["dec", "feat", "sess"]);
+  assert.deepEqual(body.edges.map((e) => `${e.src}>${e.dst}`).sort(), ["dec>feat", "sess>feat"]);
+  assert.deepEqual(body.provenance.map((p) => p.nodeId), ["dec"]);
+  assert.ok(body.provenance[0]!.quote!.length <= 240);
+  const json = JSON.stringify(body);
+  for (const leaked of ["PROPOSED", "REJECTED", "status", "approved"]) {
+    assert.equal(json.includes(leaked), false, leaked);
+  }
+  assert.deepEqual(Object.keys(body.nodes[0]!).sort(), ["body", "createdAt", "data", "id", "title", "type"]);
+  assert.deepEqual(Object.keys(body).sort(), ["edges", "featureId", "listing", "nodes", "owner", "project", "provenance", "synthetic"]);
+
+  assert.throws(() => buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.tyra.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /subname/);
+  assert.throws(() => buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.kunal.buymychat.eth", project: "My App" }), /normalized ENS name/);
+  assert.throws(() => buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "X402.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /normalized ENS name/);
+  assert.throws(() => buildPublishBody(db, "nothing-approved", { owner: "kunal.buymychat.eth", listing: "a.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /no approved nodes/);
+});
+
+test("a quote cut at 240 characters never ends in half an emoji", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-publish-emoji-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const db = openGraphDb(path.join(dir, "graph.sqlite"), dir);
+  t.after(() => db.close());
+  upsertNode(db, { id: "feat", type: "feature", title: "f", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
+  // The emoji starts at UTF-16 index 239, so a plain slice(0, 240) keeps only its first half.
+  upsertProvenance(db, { nodeId: "feat", sessionHash: "843d6add9a1164e1", messageId: "m1", quote: "a".repeat(239) + "\u{1F600} tail" });
+  const body = buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" });
+  const quote = body.provenance[0]!.quote!;
+  assert.equal(quote.isWellFormed(), true);
+  assert.ok(quote.length <= 240);
+});
+
+test("project names are ENS names under the creator, whatever the package is called", () => {
+  assert.equal(defaultProjectName("buymychat", "kunal.buymychat.eth"), "buymychat.kunal.buymychat.eth");
+  assert.equal(defaultProjectName("@Acme/Web App", "alice.eth"), "acme-web-app.alice.eth");
+});
+
+test("vault publish signs the approved feature with the creator's key and posts it to the API", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-publish-cli-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "buymychat" }));
+  const db = openGraphDb(path.join(dir, "data", "graph.sqlite"), dir);
+  upsertNode(db, { id: "feat", type: "feature", title: "x402", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
+  upsertNode(db, { id: "prop", type: "decision", title: "draft", body: "PROPOSED", status: "proposed", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
+  upsertEdge(db, { src: "prop", dst: "feat", type: "DECIDED_FOR" });
+  db.close();
+
+  const KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"; // Hardhat account 0, test only
+  const saved = { ...process.env };
+  t.after(() => {
+    for (const name of ["BUYMYCHAT_API_URL", "CREATOR_ENS_NAME", "CREATOR_EVM_PRIVATE_KEY"]) {
+      if (saved[name] === undefined) delete process.env[name];
+      else process.env[name] = saved[name];
+    }
+  });
+  Object.assign(process.env, { BUYMYCHAT_API_URL: "https://api.test/", CREATOR_ENS_NAME: "Kunal.buymychat.eth", CREATOR_EVM_PRIVATE_KEY: KEY });
+
+  let sent: { url: string; body: SignedPublish } | undefined;
+  const fetchFn = (async (url: string, init: RequestInit) => {
+    sent = { url, body: JSON.parse(String(init.body)) };
+    return new Response(JSON.stringify({ ok: true, listing: "x402.kunal.buymychat.eth" }));
+  }) as typeof fetch;
+  const logs: string[] = [];
+  const origLog = console.log;
+  console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+  try {
+    // The feature ID may come after the flags.
+    assert.equal(await runCli(["publish", "--listing", "x402.kunal.buymychat.eth", "--repo", dir, "feat"], { fetchFn }), 0);
+  } finally {
+    console.log = origLog;
+  }
+
+  assert.equal(sent?.url, "https://api.test/api/publish");
+  assert.equal(sent?.body.project, "buymychat.kunal.buymychat.eth");
+  assert.deepEqual(sent?.body.nodes.map((n) => n.id), ["feat"]);
+  assert.equal(JSON.stringify(sent).includes("PROPOSED"), false);
+  assert.equal(JSON.stringify(sent).includes(KEY.slice(2)), false); // the key signs, it is never sent
+  const signer = await recoverTypedDataAddress({
+    domain: SIGNING_DOMAIN,
+    types: SIGNED_TYPES,
+    primaryType: "Publish",
+    message: { owner: sent!.body.owner, featureId: "feat", contentHash: sent!.body.contentHash, signedAt: BigInt(sent!.body.signedAt) },
+    signature: sent!.body.signature,
+  });
+  assert.equal(signer, privateKeyToAccount(KEY).address);
+  assert.match(logs.join("\n"), /"ok": true/);
+});
+
+test("a mistyped command stops with an error instead of falling back to a paid ingest", async () => {
+  await assert.rejects(runCli(["publish"]), /Usage: vault publish/);
+  await assert.rejects(runCli(["trajectory"]), /Usage: vault trajectory/);
+  await assert.rejects(runCli(["trajectory", "exprot"]), /Usage: vault trajectory/);
+  await assert.rejects(runCli(["ingest", "oops"]), /Unknown argument "oops"/);
+  await assert.rejects(runCli(["publish", "feat", "extra"]), /Unknown argument "extra"/);
+});

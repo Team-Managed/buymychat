@@ -8,8 +8,11 @@ import {
   discoverProjectSessions,
   type DiscoveredSession,
 } from "./discover.ts";
+import { creatorCredentials, postToApi } from "./api.ts";
 import { ingestSessionToDb } from "./extract.ts";
 import { parseSessionWithMeta } from "./parse.ts";
+import { buildPublishBody, defaultProjectName } from "./publish.ts";
+import { signPublish } from "./sign.ts";
 import {
   loadKeepList,
   loadManualRedactions,
@@ -17,6 +20,14 @@ import {
   scanForLeaks,
   type RedactedSessionMeta,
 } from "./redact.ts";
+import {
+  approveTrajectory,
+  DEFAULT_APPROVALS_FILE,
+  DEFAULT_TRAJECTORY_DIR,
+  exportTrajectory,
+  TrajectoryRefused,
+  writeTrajectoryExport,
+} from "./trajectory.ts";
 import type {
   GraphNode,
   ManualRedactionRule,
@@ -27,7 +38,7 @@ import type {
   Turn,
 } from "./types.ts";
 
-type CliCommand = "ingest" | "ingest-parse";
+type CliCommand = "ingest" | "ingest-parse" | "trajectory-export" | "trajectory-approve" | "publish";
 
 export type CliRuntimeOptions = {
   fetchFn?: typeof fetch;
@@ -45,6 +56,10 @@ type CliOptions = {
   outPath?: string;
   limit?: number;
   apiUrl?: string;
+  sessionHash?: string;
+  consent: string[];
+  listing?: string;
+  project?: string;
 };
 
 type ProcessedSessionReport = {
@@ -73,12 +88,27 @@ function parseCliArgs(argv: string[]): CliOptions {
     dbPath: DEFAULT_GRAPH_DB_REL,
     conversationIds: [],
     files: [],
+    consent: [],
   };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "ingest" || arg === "ingest-parse") {
       opts.command = arg;
+    } else if (arg === "trajectory") {
+      const sub = argv[++i];
+      if (sub !== "export" && sub !== "approve") {
+        throw new Error("Usage: vault trajectory <export|approve>. Run vault --help.");
+      }
+      opts.command = sub === "export" ? "trajectory-export" : "trajectory-approve";
+    } else if (arg === "publish") {
+      opts.command = "publish";
+    } else if (arg === "--listing" && argv[i + 1]) {
+      opts.listing = argv[++i]!.toLowerCase();
+    } else if (arg === "--project" && argv[i + 1]) {
+      opts.project = argv[++i]!.toLowerCase();
+    } else if (arg === "--consent" && argv[i + 1]) {
+      opts.consent.push(...argv[++i]!.split(","));
     } else if (arg === "--source" && argv[i + 1]) {
       const source = argv[++i];
       if (source !== "claude-code" && source !== "local-agent") {
@@ -108,9 +138,21 @@ function parseCliArgs(argv: string[]): CliOptions {
       opts.apiUrl = argv[++i]!;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: vault <ingest|ingest-parse> [--source claude-code|local-agent] [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--feature-id <id>] [--conversation <id>] [--file <path>] [--limit <n>] [--out <data/out.json>]",
+        [
+          "Usage: vault <ingest|ingest-parse> [--source claude-code|local-agent] [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--feature-id <id>] [--conversation <id>] [--file <path>] [--limit <n>] [--out <data/out.json>]",
+          "       vault trajectory export [--conversation <id>] [--file <path>] [--limit <n>]",
+          '       vault trajectory approve <sessionHash> --consent "Name One,Name Two"',
+          "       vault publish <featureId> --listing <name.your-ens.eth> [--project <project.your-ens.eth>] [--db <data/graph.sqlite>]",
+        ].join("\n"),
       );
       process.exit(0);
+    } else if (!arg!.startsWith("-") && opts.command === "publish" && !opts.featureId) {
+      opts.featureId = arg;
+    } else if (!arg!.startsWith("-") && opts.command === "trajectory-approve" && !opts.sessionHash) {
+      opts.sessionHash = arg;
+    } else {
+      // Never fall back to the default command: a mistyped publish must not start a paid ingest.
+      throw new Error(`Unknown argument "${arg}". Run vault --help.`);
     }
   }
   return opts;
@@ -156,16 +198,8 @@ function loadRepoEnv(repoRoot: string): void {
   }
 }
 
-async function prepareRedactedSession(
-  session: DiscoveredSession,
-  opts: CliOptions,
-  settings: RedactionSettings,
-  fetchFn?: typeof fetch,
-): Promise<{
-  redacted: Awaited<ReturnType<typeof redactSession>>;
-  leakFindings: string[];
-}> {
-  const parsed = parseSessionWithMeta(session.transcriptPath, {
+function parseDiscoveredSession(session: DiscoveredSession, opts: CliOptions) {
+  return parseSessionWithMeta(session.transcriptPath, {
     sessionId: session.sessionId,
     projectId: session.projectId,
     ...(session.title ? { title: session.title } : {}),
@@ -180,8 +214,18 @@ async function prepareRedactedSession(
     synthetic: false,
     source: opts.source,
   });
+}
 
-  const redacted = await redactSession(parsed, {
+async function prepareRedactedSession(
+  session: DiscoveredSession,
+  opts: CliOptions,
+  settings: RedactionSettings,
+  fetchFn?: typeof fetch,
+): Promise<{
+  redacted: Awaited<ReturnType<typeof redactSession>>;
+  leakFindings: string[];
+}> {
+  const redacted = await redactSession(parseDiscoveredSession(session, opts), {
     repoRoot: opts.repoRoot,
     ...settings,
     ...(opts.apiUrl ? { apiUrl: opts.apiUrl } : {}),
@@ -199,6 +243,41 @@ async function prepareRedactedSession(
 export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): Promise<number> {
   const opts = parseCliArgs(argv);
   loadRepoEnv(opts.repoRoot);
+  const trajectoryFiles = {
+    dir: path.join(opts.repoRoot, DEFAULT_TRAJECTORY_DIR),
+    approvalsPath: path.join(opts.repoRoot, DEFAULT_APPROVALS_FILE),
+  };
+
+  if (opts.command === "publish") {
+    if (!opts.featureId || !opts.listing) {
+      throw new Error("Usage: vault publish <featureId> --listing <name.your-ens.eth>");
+    }
+    const creator = creatorCredentials();
+    const db = openGraphDb(opts.dbPath, opts.repoRoot);
+    let body;
+    try {
+      body = buildPublishBody(db, opts.featureId, {
+        owner: creator.owner,
+        listing: opts.listing,
+        project: opts.project ?? defaultProjectName(readProjectName(opts.repoRoot), creator.owner),
+      });
+    } finally {
+      db.close();
+    }
+    const signed = await signPublish(body, creator.privateKey);
+    const reply = await postToApi<Record<string, unknown>>(creator.apiUrl, "/api/publish", signed, runtime.fetchFn);
+    console.log(JSON.stringify({ command: "publish", ...reply }, null, 2));
+    return 0;
+  }
+
+  if (opts.command === "trajectory-approve") {
+    if (!opts.sessionHash) {
+      throw new Error('Name the session: vault trajectory approve <sessionHash> --consent "Name One,Name Two"');
+    }
+    const approval = approveTrajectory(opts.sessionHash, opts.consent, trajectoryFiles);
+    console.log(JSON.stringify({ command: "trajectory approve", ...approval }, null, 2));
+    return 0;
+  }
 
   const explicit = {
     ...(opts.conversationIds.length > 0 ? { conversationIds: opts.conversationIds } : {}),
@@ -221,6 +300,37 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
     projectName: readProjectName(opts.repoRoot),
     keepTerms: loadKeepList(path.join(opts.repoRoot, "data", "keep.json")),
   };
+
+  if (opts.command === "trajectory-export") {
+    const exported: Array<Record<string, unknown>> = [];
+    let refused = 0;
+    for (const session of targetSessions) {
+      try {
+        const result = await exportTrajectory(parseDiscoveredSession(session, opts), {
+          repoRoot: opts.repoRoot,
+          ...settings,
+          ...(opts.apiUrl ? { apiUrl: opts.apiUrl } : {}),
+          ...(runtime.fetchFn ? { fetchFn: runtime.fetchFn } : {}),
+        });
+        const written = writeTrajectoryExport(result, trajectoryFiles.dir);
+        exported.push({
+          sessionHash: written.sessionHash,
+          records: result.records.length,
+          stats: result.records.find((record) => !record.sidechain)?.stats,
+          review: path.relative(opts.repoRoot, written.markdownPath),
+          jsonl: path.relative(opts.repoRoot, written.jsonlPath),
+          sha256: written.sha256,
+          next: `vault trajectory approve ${written.sessionHash} --consent "Name One,Name Two"`,
+        });
+      } catch (error) {
+        if (!(error instanceof TrajectoryRefused)) throw error;
+        refused++;
+        console.error(`Refused session ${session.sessionId.slice(0, 8)}…: ${error.message}`);
+      }
+    }
+    console.log(JSON.stringify({ command: "trajectory export", exported, refused }, null, 2));
+    return refused > 0 ? 1 : 0;
+  }
 
   if (opts.command === "ingest") {
     const db = openGraphDb(opts.dbPath, opts.repoRoot);

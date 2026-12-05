@@ -1,0 +1,88 @@
+import { keccak256, toBytes, type Hex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import type { PublishBody } from "./publish.ts";
+
+// Requests from a creator's laptop to our API are signed with EIP-712 by the creator's EVM key
+// (CREATOR_EVM_PRIVATE_KEY). The server recovers the signer and checks it controls the owner's ENS name.
+// Publish and model calls use different struct types, so a signature for one can't be replayed as the other.
+
+export const SIGNATURE_MAX_AGE_SECONDS = 300;
+
+export const SIGNING_DOMAIN = { name: "BuyMyChat", version: "1" } as const;
+
+export const SIGNED_TYPES = {
+  Publish: [
+    { name: "owner", type: "string" },
+    { name: "featureId", type: "string" },
+    { name: "contentHash", type: "bytes32" },
+    { name: "signedAt", type: "uint256" },
+  ],
+  ModelCall: [
+    { name: "owner", type: "string" },
+    { name: "task", type: "string" },
+    { name: "contentHash", type: "bytes32" },
+    { name: "signedAt", type: "uint256" },
+  ],
+} as const;
+
+export type ModelTask = "redact" | "extract";
+
+export type Signed = { contentHash: Hex; signedAt: number; signature: Hex };
+export type SignedPublish = PublishBody & Signed;
+export type SignedModelCall = { owner: string; task: ModelTask; input: unknown } & Signed;
+
+/** JSON with object keys sorted at every level, so both sides hash the same bytes. */
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+export function contentHash(value: unknown): Hex {
+  return keccak256(toBytes(canonicalJson(value)));
+}
+
+/** The publish body without its signature fields, as it was hashed. */
+export function publishContent(request: PublishBody & Partial<Signed>): PublishBody {
+  const { contentHash: _hash, signedAt: _at, signature: _sig, ...body } = request;
+  return body;
+}
+
+function nowSeconds(now: Date): number {
+  return Math.floor(now.getTime() / 1000);
+}
+
+export async function signPublish(body: PublishBody, privateKey: Hex, now = new Date()): Promise<SignedPublish> {
+  const hash = contentHash(body);
+  const signedAt = nowSeconds(now);
+  const signature = await privateKeyToAccount(privateKey).signTypedData({
+    domain: SIGNING_DOMAIN,
+    types: SIGNED_TYPES,
+    primaryType: "Publish",
+    message: { owner: body.owner, featureId: body.featureId, contentHash: hash, signedAt: BigInt(signedAt) },
+  });
+  return { ...body, contentHash: hash, signedAt, signature };
+}
+
+export async function signModelCall(
+  owner: string,
+  task: ModelTask,
+  input: unknown,
+  privateKey: Hex,
+  now = new Date(),
+): Promise<SignedModelCall> {
+  const hash = contentHash(input);
+  const signedAt = nowSeconds(now);
+  const signature = await privateKeyToAccount(privateKey).signTypedData({
+    domain: SIGNING_DOMAIN,
+    types: SIGNED_TYPES,
+    primaryType: "ModelCall",
+    message: { owner, task, contentHash: hash, signedAt: BigInt(signedAt) },
+  });
+  return { owner, task, input, contentHash: hash, signedAt, signature };
+}
