@@ -106,7 +106,11 @@ export default function HomePage() {
           <div className="faq-list">
             <details open>
               <summary>What leaves my machine?</summary>
-              <p>Your original transcripts stay local. Only sessions you choose, redact, review, and approve are published to the cloud store, so their listings remain available when your machine is offline.</p>
+              <p>Your raw chats never reach our servers. The web app reads the files you pick inside your browser, and the CLI reads them from disk. Exact redaction rules run on your device first; the rest goes through our API to the redaction model and isn&apos;t stored. Only the reviewed, redacted content you approve is published, so your listings stay available when your machine is offline.</p>
+            </details>
+            <details>
+              <summary>Can my team sell together?</summary>
+              <p>Yes. A project is an ENS name. Teammates join it as members and publish into it under their own names, and each is paid for their own work.</p>
             </details>
             <details>
               <summary>Can anyone read a session I publish?</summary>
