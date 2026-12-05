@@ -91,6 +91,7 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
           <section className={styles.preview} aria-labelledby="chats-title">
             <p className={styles.sectionKicker}>Free datasheet</p>
             <h2 id="chats-title">The Chats</h2>
+            {listing.chats.synthetic ? <p className={styles.previewNote}><SyntheticBadge /> Some of these chats are synthetic demo data.</p> : null}
             <p className={styles.previewNote}>The redacted full chats behind this listing, as one JSONL file under the {listing.chats.licence} licence. You see the numbers before you pay.</p>
             {listing.chats.sources ? (
               <ul className={styles.sources} aria-label="Chats by coding agent">
