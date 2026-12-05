@@ -36,7 +36,7 @@ const PRICE_TIMEOUT_MS = 15_000;
 const BUY_TIMEOUT_MS = 60_000;
 const MERGE_TIMEOUT_MS = 20_000;
 
-const MERGE_SYSTEM = `You merge the answers that knowledge agents sold about one question into a single answer.
+const MERGE_SYSTEM = `You merge the answers that listings sold about one question into a single answer.
 - Use only what the answers say. Never add outside knowledge, and never invent APIs, file paths or results.
 - Keep each citation exactly as written, [node:<id>], next to the fact it supports.
 - If the answers disagree, say so. If none of them covers the question, say that in one sentence.

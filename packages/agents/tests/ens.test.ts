@@ -516,7 +516,7 @@ test("--owner maps a seeded name to its owner, and an owner is never used as a p
   assert.deepEqual(spec.datas, {}, "no payment-preference or ENSIP-28 record from a MetaMask address");
 });
 
-test("scoped EAC delegation lets a creator set project and members (Agent context 7.8)", () => {
+test("scoped EAC delegation lets a seller set project and members (Agent context 7.8)", () => {
   const delegatee = "0x000000000000000000000000000000000000dEaD";
   const calls = buildDelegateResolverCalls(delegatee);
   for (const key of [ENS_TEXT_KEYS.project, ENS_TEXT_KEYS.members]) {
