@@ -4,11 +4,13 @@ import {
   buildPublishBody,
   createBrowserModelCaller,
   defaultProjectName,
+  deterministicNodeId,
   discoverClaudeCodeChats,
   getNodeById,
   importChatToDb,
   loadKeepList,
   loadManualRedactions,
+  listEdges,
   listFeatureReviews,
   openGraphDb,
   parseChatFileWithMeta,
@@ -169,6 +171,14 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
       const existing = getNodeById(db, id);
       // Checked before any model call, so a new listing without a title costs nothing.
       if (!existing && !title?.trim()) throw new Error(`${id} is a new listing, so it needs a title too. Ask the user for one.`);
+      // shortcut: today a chat imported into two listings gets one shared chat node, which pulls each listing's nodes into
+      // the other's draft and its publish. Refused until BMC-79's import-once lands; drop this check then.
+      const elsewhere = (picked as Array<{ sessionId: string; chatHash: string }>).flatMap((chat) =>
+        listEdges(db, { src: deterministicNodeId("chat", chat.chatHash, chat.chatHash), type: "BUILT_IN" })
+          .filter((edge) => edge.dst !== id)
+          .map((edge) => `${chat.sessionId} (in ${edge.dst})`),
+      );
+      if (elsewhere.length > 0) throw new Error(`Already imported into another listing: ${elsewhere.join(", ")}. For now a chat can go into one listing only. Nothing was imported.`);
       const results: Array<Record<string, unknown>> = [];
       for (const chat of picked as Exclude<(typeof picked)[number], string>[]) {
         const parsed = parseChatFileWithMeta(chat.transcriptPath, { sessionId: chat.sessionId, projectId: chat.projectId, repoRoot: root, synthetic: false, source: "claude-code" });

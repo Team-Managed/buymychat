@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { openGraphDb, upsertEdge, upsertNode, upsertProvenance, SIGNING_DOMAIN } from "@buymychat/vault";
+import { chatHash, claudeCodeProjectDir, deterministicNodeId, openGraphDb, upsertEdge, upsertNode, upsertProvenance, SIGNING_DOMAIN } from "@buymychat/vault";
 import type { DeviceFile } from "@buymychat/wallet";
 import { recoverTypedDataAddress } from "viem";
 import { createBuyer, type Ens } from "../src/buyer.ts";
@@ -66,6 +66,25 @@ test("labels, prices and links are checked before anything is sent", () => {
   assert.deepEqual(checkExtras({ github: "Team-Managed/buymychat" }), { github: "https://github.com/Team-Managed/buymychat" });
   assert.equal(checkExtras({ github: "https://github.com/a/b.git" }).github, "https://github.com/a/b");
   assert.throws(() => checkExtras({ links: [{ label: "Docs", url: "http://insecure.test" }] }), /https/);
+});
+
+test("import refuses a chat already in another listing, before any model call", async () => {
+  const { seller, dir } = setup();
+  process.env.CLAUDE_CONFIG_DIR = path.join(dir, "claude");
+  const chats = claudeCodeProjectDir(dir);
+  fs.mkdirSync(chats, { recursive: true });
+  fs.writeFileSync(path.join(chats, "s1.jsonl"), JSON.stringify({ type: "user", sessionId: "s1", cwd: dir, message: { role: "user", content: "hi" } }) + "\n");
+  const listed = (await seller.importChats("demo")) as { chats: Array<{ id: string }> };
+  assert.deepEqual(listed.chats.map((chat) => chat.id), ["s1"]);
+
+  const db = openGraphDb(undefined, dir);
+  const hash = chatHash("claude-code", "s1");
+  upsertNode(db, { id: deterministicNodeId("chat", hash, hash), type: "chat", title: "s1" });
+  upsertNode(db, { id: "other", type: "feature", title: "Another listing" });
+  upsertEdge(db, { src: deterministicNodeId("chat", hash, hash), dst: "other", type: "BUILT_IN" });
+  db.close();
+  await assert.rejects(seller.importChats("demo", undefined, ["s1"]), /Already imported into another listing: s1 \(in other\)/);
+  delete process.env.CLAUDE_CONFIG_DIR;
 });
 
 test("review lists proposed nodes with their quotes, and approval needs a clean leak scan", async () => {
