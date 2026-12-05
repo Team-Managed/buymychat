@@ -26,9 +26,6 @@ importers:
       '@buymychat/wallet':
         specifier: workspace:*
         version: link:../../packages/wallet
-      gsap:
-        specifier: ^3.15.1
-        version: 3.15.1
       next:
         specifier: ^16.5.0
         version: 16.5.0(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -66,9 +63,18 @@ importers:
       '@buymychat/wallet':
         specifier: workspace:*
         version: link:../wallet
+      '@hiero-ledger/sdk':
+        specifier: 2.90.1
+        version: 2.90.1
       '@neondatabase/serverless':
         specifier: ^1.2.2
         version: 1.2.2
+      '@x402/core':
+        specifier: ~2.33.0
+        version: 2.33.0
+      '@x402/hedera':
+        specifier: ~2.33.0
+        version: 2.33.0(protobufjs@8.6.6)
       server-only:
         specifier: ^0.0.1
         version: 0.0.1
@@ -794,9 +800,6 @@ packages:
   get-caller-file@2.0.5:
     resolution: {integrity: sha512-DyFP3BM/3YHTQOCUL/w0OZHR0lpKeGrxotcHWcqNEdnltqFwXVfhEBQ94eIo34AfQpo0rGki4cyIiftY06h2Fg==}
     engines: {node: 6.* || 8.* || >= 10.*}
-
-  gsap@3.15.1:
-    resolution: {integrity: sha512-63yjWRFWj3QRP1UOuD8kcidCcy3nxb1mMRpwHr/xJRvPfm9GtWOXFAYUiL0ro1fgPq2nY53LR+98pAgy9BumBg==}
 
   help-me@5.0.0:
     resolution: {integrity: sha512-7xgomUX6ADmcYzFik0HzAxh/73YlKR9bmFzf51CZwR+b6YtzU2m0u49hQCqV6SvlqIqsaxovfwdvbnsw3b/zpg==}
@@ -1577,8 +1580,6 @@ snapshots:
   forge-light@1.1.4: {}
 
   get-caller-file@2.0.5: {}
-
-  gsap@3.15.1: {}
 
   help-me@5.0.0: {}
 

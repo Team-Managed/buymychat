@@ -22,6 +22,14 @@
     "./browser": {
       "types": "./dist/browser.d.ts",
       "default": "./dist/browser.js"
+    },
+    "./pocket": {
+      "types": "./dist/pocket.d.ts",
+      "default": "./dist/pocket.js"
+    },
+    "./x402": {
+      "types": "./dist/x402.d.ts",
+      "default": "./dist/x402.js"
     }
   },
   "scripts": {

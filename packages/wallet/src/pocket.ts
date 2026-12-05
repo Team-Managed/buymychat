@@ -4,6 +4,8 @@ import { saveDevice, type DeviceFile, type DeviceOptions } from "./device.ts";
 import { accountOf, HASHSCAN_URL, mirrorGet as mirror, MIRROR_URL, TINYBARS_PER_HBAR, type FetchFn, type MirrorOptions } from "./mirror.ts";
 export { accountOf, HASHSCAN_URL, MIRROR_URL } from "./mirror.ts";
 export type { FetchFn, MirrorOptions } from "./mirror.ts";
+import { deviceClient } from "./x402.ts";
+export { deviceClient } from "./x402.ts";
 
 // A device's pocket is a small Hedera account at the device key's EVM address (BMC-53, Agent context §7.15).
 // The owner creates it by sending HBAR from MetaMask, and Hedera makes the account on that first transfer.
@@ -53,12 +55,6 @@ export async function waitForAccount(idOrAddress: string, { fetchFn, tries = 20,
     await sleep(delayMs);
   }
   throw new Error(`There is no Hedera account at ${idOrAddress} yet. Fund it from MetaMask first.`);
-}
-
-/** A Hedera client that pays and signs as the pocket, with the device key alone. Close it when done. */
-export function deviceClient(device: DeviceFile): Client {
-  if (!device.pocket) throw new Error("This device has no pocket yet. Run vault login.");
-  return Client.forTestnet().setOperator(AccountId.fromString(device.pocket), PrivateKey.fromStringECDSA(device.privateKey.slice(2)));
 }
 
 export type SetupOptions = DeviceOptions & MirrorOptions & { tries?: number; delayMs?: number; settleMs?: number };

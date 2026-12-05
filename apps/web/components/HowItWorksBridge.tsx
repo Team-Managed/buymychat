@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { animateWhenVisible } from "./animate-when-visible";
 
 const COLORS = ["#FDFCDC", "#00AFB9", "#0081A7", "#FED9B7", "#F07167"];
 
@@ -13,7 +14,7 @@ export function HowItWorksBridge() {
     if (!canvas || !ctx) return;
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let frame = 0;
+    let stop = () => {};
     let width = 0;
     let height = 0;
     const resize = () => {
@@ -89,15 +90,9 @@ export function HowItWorksBridge() {
     };
 
     if (reducedMotion) draw(0);
-    else {
-      const loop = (now: number) => {
-        draw(now);
-        frame = requestAnimationFrame(loop);
-      };
-      frame = requestAnimationFrame(loop);
-    }
+    else stop = animateWhenVisible(canvas, draw);
     return () => {
-      cancelAnimationFrame(frame);
+      stop();
       observer.disconnect();
     };
   }, []);

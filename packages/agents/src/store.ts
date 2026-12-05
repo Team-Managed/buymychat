@@ -87,13 +87,41 @@ function toSummary(row: Record<string, unknown>): ListingSummary {
   };
 }
 
-/** Free: every published listing, or one project's listings from all its creators. */
-export async function listListings(sql: Sql, options: { project?: string } = {}): Promise<ListingSummary[]> {
+/** Free: every published listing, or those of one project, one creator, or a given set of names. */
+export async function listListings(sql: Sql, options: { project?: string; owner?: string; listings?: string[] } = {}): Promise<ListingSummary[]> {
   const rows = await sql.query(
-    `SELECT ${SUMMARY_COLUMNS} FROM features f WHERE ($1::text IS NULL OR f.project = $1) ORDER BY f.published_at DESC, f.listing`,
-    [options.project ?? null],
+    `SELECT ${SUMMARY_COLUMNS} FROM features f
+     WHERE ($1::text IS NULL OR f.project = $1) AND ($2::text IS NULL OR f.owner = $2) AND ($3::text[] IS NULL OR f.listing = ANY($3))
+     ORDER BY f.published_at DESC, f.listing`,
+    [options.project ?? null, options.owner ?? null, options.listings ?? null],
   );
   return rows.map(toSummary);
+}
+
+/**
+ * Free: the listings whose node titles share a word with the question, best match first (the broker's discovery,
+ * BMC-15). Titles only, like every free helper, so a ranking never reveals what a paid body says. Any shared word
+ * counts, because a plain-language question rarely matches a title word for word.
+ */
+export async function rankListings(sql: Sql, question: string, limit: number): Promise<string[]> {
+  const rows = await sql.query(
+    `SELECT f.listing, sum(ts_rank(to_tsvector('english', n.title), q)) AS rank
+     FROM nodes n
+     JOIN features f ON f.owner = n.owner AND f.feature_id = n.feature_id,
+          to_tsquery('simple', replace(plainto_tsquery('english', $1)::text, '&', '|')) q
+     WHERE to_tsvector('english', n.title) @@ q
+     GROUP BY f.listing
+     ORDER BY rank DESC, f.listing
+     LIMIT $2`,
+    [question, limit],
+  );
+  return rows.map((r) => String(r.listing));
+}
+
+/** Free: one published listing's summary, or null. */
+export async function findListing(sql: Sql, listing: string): Promise<ListingSummary | null> {
+  const [row] = await sql.query(`SELECT ${SUMMARY_COLUMNS} FROM features f WHERE f.listing = $1`, [listing]);
+  return row ? toSummary(row) : null;
 }
 
 /** Free: the listing's node titles and edges, never bodies (7.13). Null when the listing isn't published. */
@@ -101,15 +129,15 @@ export async function getPreview(
   sql: Sql,
   listing: string,
 ): Promise<{ feature: ListingSummary; nodes: NodeTitle[]; edges: Array<{ src: string; dst: string; type: string }> } | null> {
-  const [feature] = await sql.query(`SELECT ${SUMMARY_COLUMNS} FROM features f WHERE f.listing = $1`, [listing]);
+  const feature = await findListing(sql, listing);
   if (!feature) return null;
-  const key = [feature.owner, feature.feature_id];
+  const key = [feature.owner, feature.featureId];
   const [nodes, edges] = await Promise.all([
     sql.query("SELECT id, type, title FROM nodes WHERE owner = $1 AND feature_id = $2 ORDER BY created_at, id", key),
     sql.query("SELECT src, dst, type FROM edges WHERE owner = $1 AND feature_id = $2 ORDER BY src, dst, type", key),
   ]);
   return {
-    feature: toSummary(feature),
+    feature,
     nodes: nodes.map((n) => ({ id: String(n.id), type: String(n.type), title: String(n.title) })),
     edges: edges.map((e) => ({ src: String(e.src), dst: String(e.dst), type: String(e.type) })),
   };
@@ -129,7 +157,8 @@ export async function searchNodes(
     `SELECT f.listing, n.id, n.type, n.title, ts_rank(n.search, q) AS rank
      FROM nodes n
      JOIN features f ON f.owner = n.owner AND f.feature_id = n.feature_id,
-          websearch_to_tsquery('english', $1) q
+          -- Any word of the question, as in rankListings: a full question rarely has every word in one node.
+          to_tsquery('simple', replace(plainto_tsquery('english', $1)::text, '&', '|')) q
      WHERE n.search @@ q AND ($2::text IS NULL OR f.listing = $2)
      ORDER BY rank DESC, n.id
      LIMIT $3`,

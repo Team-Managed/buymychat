@@ -39,7 +39,7 @@ test("free helpers return titles only; bodies and quotes come only from getNodes
   assert.equal(await getPreview(sql, "missing.kunal.buymychat.eth"), null);
 
   const hits = await searchNodes(sql, "needs token association");
-  assert.deepEqual(hits.map((h) => h.id), ["d1"]); // matched on the body...
+  assert.deepEqual(hits.map((h) => h.id), ["d1", "x1"]); // matched on the body, most matching words first...
   for (const free of [listings, preview, hits]) {
     assert.equal(JSON.stringify(free).includes("SECRET BODY"), false); // ...but never returned it
     assert.equal(JSON.stringify(free).includes("we settle in HBAR"), false);
@@ -48,6 +48,16 @@ test("free helpers return titles only; bodies and quotes come only from getNodes
   const [paid] = await getNodes(sql, "x402.kunal.buymychat.eth", ["d1"]);
   assert.equal(paid?.body, "SECRET BODY: USDC needs token association");
   assert.deepEqual(paid?.quotes, [{ sessionHash: "843d6add9a1164e1", messageId: "m1", quote: "we settle in HBAR" }]);
+});
+
+test("a full-sentence question finds its node, though no node holds every word of it", async (t) => {
+  const sql = await testSql();
+  t.after(() => sql.close());
+  await replaceFeature(sql, feature(), new Date(at));
+  // Matching every word (websearch_to_tsquery) found nothing here, so paid answers fell back to the oldest nodes.
+  const hits = await searchNodes(sql, "How do I get paid when the facilitator rejects my USDC payment?", { listing: "x402.kunal.buymychat.eth" });
+  assert.equal(hits[0]?.id, "x1");
+  assert.deepEqual(await searchNodes(sql, "the and of"), []); // only stop words: no hits, so the caller's fallback applies
 });
 
 test("republishing a feature replaces its rows and leaves other creators untouched", async (t) => {

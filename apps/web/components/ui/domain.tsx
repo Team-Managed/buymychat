@@ -1,5 +1,5 @@
 export function TxLink({ txId, network = 'testnet' }: { txId: string; network?: 'mainnet' | 'testnet' | 'previewnet' }) {
-  const base = network === 'mainnet' ? 'https://hashscan.io/mainnet' : 'https://hashscan.io/' + network;
+  const base = 'https://hashscan.io/' + network;
   const shortId = txId.length > 24 ? txId.slice(0, 12) + '…' + txId.slice(-8) : txId;
 
   return (

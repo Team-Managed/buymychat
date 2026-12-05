@@ -8,6 +8,7 @@ import { runCli } from "../src/cli.ts";
 import { writeAllowlist } from "../src/discover.ts";
 import { hashSessionId } from "../src/parse.ts";
 import {
+  getNodeById,
   getProvenanceForNode,
   listEdges,
   listNodes,
@@ -348,6 +349,30 @@ test("ingestSessionToDb chunks, asks for the extraction schema, dedupes, persist
   assert.equal(getProvenanceForNode(db, decision.id).length, 2);
 });
 
+test("ingest with a feature title creates the feature node and links the session; without one, a missing feature fails before any model call", async (t) => {
+  const db = openGraphDb(":memory:");
+  t.after(() => db.close());
+  let calls = 0;
+  const fetchFn = (async () => {
+    calls++;
+    return new Response(chatReply({ decisions: [], deadEnds: [], fixes: [], files: [], libraries: [] }));
+  }) as typeof fetch;
+  const options = { apiKey: "test-openai-key", fetchFn, featureId: "x402" };
+
+  await assert.rejects(ingestSessionToDb(db, makeSession(), options), /Feature node not found: x402\. Add --feature-title/);
+  await assert.rejects(ingestSessionToDb(db, makeSession(), { ...options, featureTitle: "  " }), /Add --feature-title/);
+  assert.equal(calls, 0);
+
+  const ingested = await ingestSessionToDb(db, makeSession(), { ...options, featureTitle: "x402 on Hedera" });
+  const feature = getNodeById(db, "x402");
+  assert.deepEqual([feature?.type, feature?.title, feature?.status, feature?.synthetic], ["feature", "x402 on Hedera", "proposed", false]);
+  assert.deepEqual(listEdges(db, { dst: "x402" }), [{ src: ingested.sessionNode.id, dst: "x402", type: "BUILT_IN" }]);
+
+  await ingestSessionToDb(db, makeSession(), { ...options, featureTitle: "Renamed" });
+  assert.equal(getNodeById(db, "x402")?.title, "x402 on Hedera");
+  await assert.rejects(runCli(["ingest", "--feature-title", "x402"]), /needs an ID too/);
+});
+
 test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs token usage", async (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-cli-ingest-"));
   t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
@@ -396,7 +421,9 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
     },
   ]);
 
+  let modelRequests = 0;
   const server = http.createServer((req, res) => {
+    modelRequests++;
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
     req.on("end", () => {
@@ -498,4 +525,12 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
   } finally {
     db.close();
   }
+
+  // A mistyped feature ID fails before redaction or extraction, so it costs no model call.
+  const before = modelRequests;
+  await assert.rejects(
+    runCli(["ingest", "--source", "local-agent", "--repo", repoRoot, "--file", transcriptPath, "--feature-id", "typo", "--api-url", `http://127.0.0.1:${addr.port}/v1/chat/completions`]),
+    /Feature node not found: typo/,
+  );
+  assert.equal(modelRequests, before);
 });

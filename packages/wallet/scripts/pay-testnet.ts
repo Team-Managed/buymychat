@@ -1,6 +1,6 @@
 // Pays one x402 request from this computer's pocket, straight through Blocky402's /verify and /settle (BMC-53),
 // because our API has no paid routes yet (BMC-48). Hedera testnet only. It checks the payment path between team
-// test accounts, so it is never revenue: keep payTo in TEAM_ACCOUNT_IDS.
+// test accounts, so it is never revenue.
 //   node packages/wallet/scripts/pay-testnet.ts <payTo 0.0.x> [hbar, default 0.01]
 import { HTTPFacilitatorClient } from "@x402/core/server";
 import { readDevice } from "../src/device.ts";

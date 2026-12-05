@@ -20,4 +20,9 @@ test("the schema applies twice without error and enforces the node and edge type
     sql.query("INSERT INTO edges VALUES ('kunal.buymychat.eth', 'f1', 'a', 'b', 'SOLVES')"),
     /foreign key/,
   );
+  // A sale is one of the four kinds, and one Hedera transaction is one row.
+  const sale = "INSERT INTO sales (listing, kind, amount, asset, payer_account, pay_to, tx_id) VALUES ('x402.kunal.buymychat.eth', $1, 100, '0.0.0', '0.0.5005', '0.0.6006', $2)";
+  await assert.rejects(sql.query(sale, ["refund", "0.0.1@1.1"]), /check constraint/);
+  await sql.query(sale, ["ask", "0.0.1@1.2"]);
+  await assert.rejects(sql.query(sale, ["ask", "0.0.1@1.2"]), /unique/);
 });

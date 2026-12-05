@@ -72,6 +72,8 @@ export type TurnChunk = {
 
 export type ExtractOptions = OpenAiClientOptions & {
   featureId?: string;
+  /** Creates the feature node with this title when featureId names no node yet. An existing node is never renamed. */
+  featureTitle?: string;
   maxTurnsPerChunk?: number;
   maxCharsPerChunk?: number;
   /** Browser clients supply the signed model route; the Node wrapper supplies the CLI model client. */

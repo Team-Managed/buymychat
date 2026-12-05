@@ -36,7 +36,7 @@ export function getSql(): Sql {
   return shared;
 }
 
-const MIGRATIONS = ["001_init.sql", "002_devices.sql"];
+const MIGRATIONS = ["001_init.sql", "002_devices.sql", "003_broker_ledger.sql", "004_broker_ledger_hcs.sql", "005_sales.sql"];
 
 /** Applies the schema. Every statement is idempotent, so running it again changes nothing. */
 export async function migrate(sql: Sql): Promise<number> {
