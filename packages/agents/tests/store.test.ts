@@ -39,7 +39,7 @@ test("free helpers return titles only; bodies and quotes come only from getNodes
   assert.equal(await getPreview(sql, "missing.kunal.buymychat.eth"), null);
 
   const hits = await searchNodes(sql, "needs token association");
-  assert.deepEqual(hits.map((h) => h.id), ["d1"]); // matched on the body...
+  assert.deepEqual(hits.map((h) => h.id), ["d1", "x1"]); // matched on the body, most matching words first...
   for (const free of [listings, preview, hits]) {
     assert.equal(JSON.stringify(free).includes("SECRET BODY"), false); // ...but never returned it
     assert.equal(JSON.stringify(free).includes("we settle in HBAR"), false);
