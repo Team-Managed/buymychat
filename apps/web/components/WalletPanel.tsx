@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { isAddressEqual, toHex, type Address } from "viem";
 import type { BrowserDevice, BrowserPocketStatus } from "@buymychat/wallet/browser";
 import { TxLink } from "@/components/ui/domain";
+import { PartnerLogo, type PartnerName } from "./PartnerLogo";
 import { shortenAddress } from "@/lib/format-address";
 import { publicApiUrl } from "@/lib/public-api";
 import {
@@ -66,7 +67,7 @@ function Purchases({ pocket }: { pocket: string }) {
         <li key={row.id}>
           <a href={`/l/${encodeURIComponent(row.listing)}`}>{row.listing}</a>
           <span>{row.kind === "dataset" ? "chats" : row.kind}{row.asset === "0.0.0" && /^\d+$/.test(row.amount) ? ` · ${formatHbar(Number(row.amount) / 1e8)}` : ""}</span>
-          {row.txId ? <TxLink txId={row.txId} /> : null}
+          {row.txId ? <span><PartnerLogo name="hedera" size={12} decorative /> <TxLink txId={row.txId} /></span> : null}
         </li>
       ))}
     </ul>
@@ -146,11 +147,11 @@ export default function WalletPanel({
   const enough = requiredHbar === null || balance + 1e-8 >= requiredHbar;
   const ready = connected && Boolean(pocket?.pocket) && hasRecovery && enough;
   const minTopUp = pocket?.pocket ? 0.1 : MIN_FIRST_TOP_UP_HBAR;
-  const steps = [
-    { label: "Connect", detail: "MetaMask", done: Boolean(wallet) },
-    { label: "Your ENS name", detail: "buymychat.eth", done: connected || Boolean(name) },
+  const steps: Array<{ label: string; detail: string; done: boolean; logo?: PartnerName }> = [
+    { label: "Connect", detail: "MetaMask", done: Boolean(wallet), logo: "metamask" },
+    { label: "Your ENS name", detail: "buymychat.eth", done: connected || Boolean(name), logo: "ens" },
     { label: "Connect", detail: "this browser", done: connected },
-    { label: "Top up", detail: "its pocket", done: connected && Boolean(pocket?.pocket) && hasRecovery },
+    { label: "Top up", detail: "its pocket, on Hedera", done: connected && Boolean(pocket?.pocket) && hasRecovery, logo: "hedera" },
   ];
 
   const connectWallet = () => run("wallet", async () => setWallet(await connectMetaMask()));
@@ -238,7 +239,7 @@ export default function WalletPanel({
         <div className={styles.heading}>
           <div>
             <p className={styles.kicker}>WALLET</p>
-            <h3 id="wallet-panel-title">{connected && device?.name ? <em>{device.name}</em> : <>Set up your <em>wallet.</em></>}</h3>
+            <h3 id="wallet-panel-title">{connected && device?.name ? <><PartnerLogo name="ens" size={24} /> <em>{device.name}</em></> : <>Set up your <em>wallet.</em></>}</h3>
           </div>
           <button type="button" className={styles.cancel} onClick={onClose}>Close</button>
         </div>
@@ -246,7 +247,7 @@ export default function WalletPanel({
         <ol className={styles.steps}>
           {steps.map((step, index) => (
             <li key={index} className={step.done ? styles.stepDone : styles.step}>
-              <b>{String(index + 1).padStart(2, "0")}</b><span>{step.label}</span><small>{step.detail}</small>
+              <b>{String(index + 1).padStart(2, "0")}</b><span>{step.logo ? <><PartnerLogo name={step.logo} size={13} decorative /> </> : null}{step.label}</span><small>{step.detail}</small>
             </li>
           ))}
         </ol>
@@ -254,7 +255,7 @@ export default function WalletPanel({
         {busy === "loading" ? <p className={styles.intro}>Checking this browser…</p> : !wallet ? (
           <div className={styles.block}>
             <p className={styles.intro}>Everyone starts here, buyers and sellers alike. MetaMask connects on Hedera testnet.</p>
-            <button type="button" className={styles.primary} onClick={connectWallet} disabled={Boolean(busy)}>{busy === "wallet" ? "Connecting…" : "Connect MetaMask"}</button>
+            <button type="button" className={styles.primary} onClick={connectWallet} disabled={Boolean(busy)}><PartnerLogo name="metamask" decorative /> {busy === "wallet" ? "Connecting…" : "Connect MetaMask"}</button>
           </div>
         ) : !connected && !name ? (
           <div className={styles.block}>
@@ -263,7 +264,7 @@ export default function WalletPanel({
               <button type="button" aria-pressed={nameMode === "have"} onClick={() => setNameMode("have")}>I already have one</button>
             </div>
             <label className={styles.ensName}>
-              <span>Your ENS name</span>
+              <span><PartnerLogo name="ens" size={12} decorative /> Your ENS name</span>
               <span className={styles.nameInput}>
                 <input type="text" autoComplete="off" spellCheck={false} placeholder="alice" value={label} onChange={(event) => setLabel(event.target.value)} disabled={Boolean(busy)} />
                 <b>.buymychat.eth</b>
@@ -281,7 +282,7 @@ export default function WalletPanel({
           </div>
         ) : !connected ? (
           <div className={styles.block}>
-            <p className={styles.intro}>Connect this browser as <strong>{name}</strong>. MetaMask asks for one signature, with no fee. After that, this browser signs and pays by itself, without a popup each time.</p>
+            <p className={styles.intro}>Connect this browser as <PartnerLogo name="ens" size={14} /> <strong>{name}</strong>. MetaMask asks for one signature, with no fee. After that, this browser signs and pays by itself, without a popup each time.</p>
             <button type="button" className={styles.primary} onClick={connectBrowser} disabled={Boolean(busy)}>{busy === "browser" ? "Connecting…" : "Connect this browser"}</button>
             <button type="button" className={styles.link} onClick={() => setName("")} disabled={Boolean(busy)}>Use another name</button>
           </div>
@@ -298,7 +299,7 @@ export default function WalletPanel({
                 <input type="number" min={minTopUp} step="0.1" value={amount} onChange={(event) => setAmount(event.target.value)} disabled={Boolean(busy)} />
                 <b>HBAR</b>
               </label>
-              <button type="button" className={styles.primary} onClick={topUp} disabled={Boolean(busy) || Number(amount) < minTopUp}>{busy === "topup" ? "Topping up…" : "Top up"}</button>
+              <button type="button" className={styles.primary} onClick={topUp} disabled={Boolean(busy) || Number(amount) < minTopUp}><PartnerLogo name="hedera" decorative /> {busy === "topup" ? "Topping up…" : "Top up"}</button>
             </div>
             {(pocket?.budgetHbar ?? 0) > 0 && hasRecovery ? (
               <button type="button" className={styles.secondary} onClick={topUpFromBudget} disabled={Boolean(busy) || !(Number(amount) > 0)}>Top up from your spending budget ({formatHbar(pocket?.budgetHbar ?? 0)} left), no MetaMask</button>
@@ -310,7 +311,7 @@ export default function WalletPanel({
         {connected && device ? (
           <div className={styles.summary}>
             <p>Sales are paid to this name: <code>{owner}</code></p>
-            <p>This browser <code>{shortenAddress(device.address)}</code> · pocket {pocket?.pocket ? <><code>{pocket.pocket}</code> · <strong>{formatHbar(balance)}</strong></> : "not topped up yet"}</p>
+            <p>This browser <code>{shortenAddress(device.address)}</code> · <PartnerLogo name="hedera" size={13} /> pocket {pocket?.pocket ? <><code>{pocket.pocket}</code> · <strong>{formatHbar(balance)}</strong></> : "not topped up yet"}</p>
             {pocket?.pocket && hasRecovery && walletMatches ? (
               <div className={styles.actions}>
                 <label className={styles.amount}>
@@ -333,7 +334,7 @@ export default function WalletPanel({
           </div>
         ) : null}
 
-        {lastTx ? <p className={styles.tx}>Last transaction <TxLink txId={lastTx} /></p> : null}
+        {lastTx ? <p className={styles.tx}><PartnerLogo name="hedera" size={12} decorative /> Last transaction <TxLink txId={lastTx} /></p> : null}
         {notice ? <p className={styles.notice} role="status">{notice}</p> : null}
         {ready && onReady ? <button type="button" className={styles.continue} onClick={onReady}>Continue <span aria-hidden="true">→</span></button> : null}
       </section>

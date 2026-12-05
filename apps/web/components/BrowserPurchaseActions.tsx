@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { SyntheticBadge, TxLink } from "@/components/ui/domain";
 import WalletPanel from "./WalletPanel";
+import { PartnerLogo } from "./PartnerLogo";
 import { publicApiUrl } from "@/lib/public-api";
 import styles from "./browser-purchase.module.css";
 
@@ -353,7 +354,7 @@ export default function BrowserPurchaseActions({
     <section className={styles.panel} aria-label="Buy from this listing">
       <p className={styles.kicker}>BUY FROM THE BROWSER</p>
       <h2>Ask, or buy the Pack</h2>
-      <p className={styles.intro}>The exact HBAR price comes from the paid route. First-time wallet setup stays here; nothing is paid until you confirm the quoted price.</p>
+      <p className={styles.intro}>Pay with <PartnerLogo name="x402" size={14} decorative /> x402 on <PartnerLogo name="hedera" size={14} decorative /> Hedera, from this browser&apos;s pocket. You see the exact HBAR price first, and nothing is paid until you confirm it.</p>
       {askPrice !== null ? (
         <>
           <label className={styles.label} htmlFor="buyer-question">{askPrice ? `Ask this listing · $${askPrice}` : "Ask this listing"}</label>
@@ -376,7 +377,7 @@ export default function BrowserPurchaseActions({
       ) : null}
 
       {notice ? <p className={styles.notice} role="status">{notice}</p> : null}
-      {transaction && !pack ? <p className={styles.tx}>HashScan receipt <TxLink txId={transaction} /></p> : null}
+      {transaction && !pack ? <p className={styles.tx}><PartnerLogo name="hedera" size={13} decorative /> HashScan receipt <TxLink txId={transaction} /></p> : null}
 
       {savedReceipt && !pending && !busy && !answer && !pack && !transaction ? (
         <article className={styles.result} aria-label="Previous purchase receipt">
@@ -430,8 +431,8 @@ export default function BrowserPurchaseActions({
             <p className={styles.kicker}>CONFIRM ONE PAYMENT</p>
             <h3 id="payment-title">{pending.mode === "ask" ? "Buy this Ask?" : "Buy this Pack?"}</h3>
             <p>{pending.description}</p>
-            <div className={styles.price}><span>Exact Hedera price</span><strong>{hbarPrice(pending.priceHbar)} HBAR</strong></div>
-            <p className={styles.finePrint}>${pending.priceUsd.toFixed(2)} USD · this uses the browser's pocket. MetaMask will not open for this purchase.</p>
+            <div className={styles.price}><span><PartnerLogo name="hedera" size={14} decorative /> Exact Hedera price</span><strong>{hbarPrice(pending.priceHbar)} HBAR</strong></div>
+            <p className={styles.finePrint}>${pending.priceUsd.toFixed(2)} USD, paid with <PartnerLogo name="x402" size={12} decorative /> x402 from this browser&apos;s pocket. MetaMask won&apos;t open for this purchase.</p>
             {spentUsd + pending.priceUsd > maxSpendUsd + 1e-9 ? <p className={styles.limit}>Above the remaining session cap. No payment will be signed.</p> : null}
             <div className={styles.actions}>
               <button className={styles.secondary} onClick={() => setPending(null)} disabled={Boolean(busy)}>Cancel</button>
