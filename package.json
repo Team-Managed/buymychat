@@ -9,7 +9,8 @@
   },
   "scripts": {
     "typecheck": "pnpm -r --if-present typecheck",
-    "test": "pnpm -r --if-present test"
+    "test": "pnpm -r --if-present test",
+    "specs:export": "node scripts/export-specs.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
