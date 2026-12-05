@@ -13,7 +13,7 @@ import {
   ChatsRefused,
   writeChatsExport,
 } from "../src/chats.ts";
-import { CHATS_LICENCE_TEXT, exportChatsCore, parseChatsJsonl, scanChatsRecords, sha256Text } from "../src/chats-core.ts";
+import { CHATS_LICENCE_TEXT, chatsJsonl, exportChatsCore, parseChatsJsonl, scanChatsRecords, sha256Text } from "../src/chats-core.ts";
 import { runCli } from "../src/cli.ts";
 import { claudeCodeProjectDir } from "../src/discover.ts";
 import type { ParsedChat, Turn } from "../src/types.ts";
@@ -249,6 +249,8 @@ test("an upload reads back only this chat's chats-v1 records, and the leak scann
   const { jsonl } = await exportChats(chat(), { apiKey: "test-key", fetchFn: stubModel() });
   const records = parseChatsJsonl(jsonl, "abcd1234abcd1234");
   assert.equal(records.length, 2);
+  // An export and a buyer's saved download are the same file, byte for byte.
+  assert.equal(chatsJsonl(records), jsonl);
   assert.deepEqual(scanChatsRecords(records), []);
 
   assert.throws(() => parseChatsJsonl(jsonl, "ffff0000ffff0000"), /record of the chat ffff0000ffff0000/);

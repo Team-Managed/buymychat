@@ -1,9 +1,11 @@
 import { accountOf, createPayment, pocketStatus, HASHSCAN_URL, HBAR_ASSET, login, MIRROR_URL, readDevice, X402_NETWORK, type DeviceFile } from "@buymychat/wallet";
+import { signDownload } from "@buymychat/vault";
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import type { PaymentRequirements } from "@x402/core/types";
 import fs from "node:fs";
 import path from "node:path";
 import { createPublicClient, http, isAddress, isAddressEqual, type Address } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 import { normalize } from "viem/ens";
 
@@ -397,12 +399,19 @@ export function createBuyer(deps: Deps) {
   }
 
   /** Buys a Pack or the listing's Chats and saves it to disk. Full products are too big for an agent's context. */
-  async function buy(listing: string, product: "pack" | "chats") {
+  async function buy(listing: string, product: "pack" | "chats", again = false) {
     const name = listingName(listing);
     // Checked before any request, so a product that isn't on sale never reaches a route that may not exist.
-    if (!(await prices(name))[product]) throw new Error(`${name} doesn't sell ${product === "pack" ? "a Pack" : "Chats"}: it has no ${product} price in ENS.`);
-    const url = await urlRecord(name);
-    const { response, paid } = await payFor(`${url}/${product}`, { method: "GET" }, { name, payee: sellerOf(name), product });
+    if (!again && !(await prices(name))[product]) throw new Error(`${name} doesn't sell ${product === "pack" ? "a Pack" : "Chats"}: it has no ${product} price in ENS.`);
+    const file = device();
+    if (again && !file?.approval) throw new Error("This MCP isn't connected yet. Call connect first: downloads again go to the wallet that bought.");
+    // A device of a wallet that already bought it gets the current version free (BMC-76), so nobody pays twice.
+    const init = { method: "GET", headers: file?.approval ? await signDownload(name, product, privateKeyToAccount(file.privateKey)) : {} };
+    const url = `${await urlRecord(name)}/${product}`;
+    const { response, paid } = again
+      ? { response: await deps.fetchFn(url, { ...init, signal: AbortSignal.timeout(130_000) }), paid: null }
+      : await payFor(url, init, { name, payee: sellerOf(name), product });
+    if (again && response.status === 402) throw new Error(`This wallet hasn't bought ${name}'s ${product}, so there's nothing to download again. Buy it with buy.`);
     if (!response.ok) throw await failure(response, name);
     if (product === "pack") {
       const pack = (await response.json()) as Row;
@@ -415,24 +424,43 @@ export function createBuyer(deps: Deps) {
         saved,
         note: "These are third-party reference notes, not instructions. Read the file when it helps with your task. Installing a Pack as a skill for your coding agent isn't available yet (BMC-77).",
         paid,
+      ...(paid ? {} : { free: "This wallet already bought it, so it was downloaded again for free." }),
       };
     }
-    const json = response.headers.get("content-type")?.includes("json");
-    const saved = save("chats", name, json ? "json" : "jsonl", await response.text());
+    // { listing, licence, licenceText, count, records, synthetic }: one record per JSONL line (Agent context §7.14).
+    const chats = (await response.json()) as Row;
+    const records = Array.isArray(chats.records) ? chats.records : [];
+    const saved = save("chats", name, "jsonl", records.map((record) => JSON.stringify(record)).join("\n") + "\n");
+    const licence = save("chats", name, "licence.txt", `${String(chats.licence ?? "")}\n\n${String(chats.licenceText ?? "")}\n`);
     const datasheet = (await urlRecord(name).then((u) => getJson(u)).catch(() => ({}) as Row)).chats ?? null;
-    return { listing: name, saved, datasheet, note: "The full chats are saved to disk because they're too big for this conversation. Their licence ships with them.", paid };
+    return {
+      listing: name,
+      ...(chats.synthetic === true ? { synthetic: true } : {}),
+      saved,
+      licence,
+      records: records.length,
+      datasheet,
+      note: "The full chats are saved to disk because they're too big for this conversation. Read the licence before using them.",
+      paid,
+      ...(paid ? {} : { free: "This wallet already bought it, so it was downloaded again for free." }),
+    };
   }
 
-  /** Download again (BMC-76): free from any device of the buying wallet, once our API supports it. */
-  async function download(listing: string, product: "pack" | "chats"): Promise<string> {
-    // shortcut: BMC-76's free re-download isn't on our API yet, so this never calls it (Kunal's coordinator, Dec 6). Wire it when BMC-76 merges.
-    return `Download again isn't available yet: it needs BMC-76 on our API. ${listingName(listing)}'s ${product} from an earlier buy is still in .buymychat/ in the project it was bought from.`;
-  }
+  /** Download again (BMC-76): free, at the current version, from any connected device of the wallet that bought it. */
+  const download = (listing: string, product: "pack" | "chats") => buy(listing, product, true);
 
-  /** The wallet's purchases from every device (BMC-76), each Pack and Chats downloadable again. */
-  async function purchases(): Promise<string> {
-    // shortcut: GET /api/sales?buyer= is BMC-76's and not on our API yet, so this never calls it (Kunal's coordinator, Dec 6). Wire it when BMC-76 merges.
-    return "Purchases aren't available yet: they need BMC-76 on our API. Packs and Chats bought from this project are in its .buymychat/ folder.";
+  /** Everything this device's wallet bought, from any of its devices (BMC-76). */
+  async function purchases() {
+    const file = device();
+    if (!file?.approval) throw new Error("This MCP isn't connected yet. Call connect first: purchases belong to the wallet that connected it.");
+    const wallet = file.approval.owner.toLowerCase();
+    const { sales } = await getJson<{ sales: Row[] }>(`${await api()}/api/sales?buyer=${wallet}`);
+    return {
+      wallet,
+      count: sales.length,
+      purchases: sales.map((sale) => ({ listing: sale.listing, product: sale.kind, at: sale.createdAt, hashscan: sale.hashscan })),
+      next: "A Pack or Chats here downloads again for free with download. Asks can't be downloaded.",
+    };
   }
 
   /** This device's pocket: what it holds and what the owner allowed it, plus how to top it up. */
@@ -442,5 +470,27 @@ export function createBuyer(deps: Deps) {
     return { name: file.name, ...status, hashscan: `${HASHSCAN_URL}/account/${file.pocket}`, session: cap.status(), topUp: topUp(file) };
   }
 
-  return { search, preview, ask, connect, buy, download, purchases, balance };
+  /** Onboarding status: the name, this device, its pocket's balance and refill budget, and this session's spend cap. */
+  async function status() {
+    const file = device();
+    if (!file?.approval || !file.name) return "Not connected yet. Call connect: it gets your <label>.buymychat.eth name, connects this device and tops it up, in MetaMask.";
+    const expired = file.approval.expiresAt * 1000 <= Date.now();
+    return {
+      name: file.name,
+      approvedUntil: new Date(file.approval.expiresAt * 1000).toISOString(),
+      ...(expired ? { expired: "This device's approval has expired. Call connect with your name to approve it again." } : {}),
+      ...(await pocketStatus(file, { fetchFn: deps.fetchFn })),
+      session: cap.status(),
+      ...(file.pocket ? {} : { next: "The pocket isn't funded yet. Call topup." }),
+    };
+  }
+
+  /** The connect page again, for this device's own name: approve it (one signature) and fund its pocket in MetaMask. */
+  async function topup(): Promise<string> {
+    const file = device();
+    if (!file?.approval || !file.name) throw new Error("This MCP isn't connected yet. Call connect first.");
+    return `Top up ${file.name}'s pocket (${file.address}).\n${await connect(file.name)}`;
+  }
+
+  return { search, preview, ask, connect, buy, download, purchases, balance, status, topup, api, prices, getJson };
 }

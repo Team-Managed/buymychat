@@ -1,4 +1,6 @@
 import { sha256, toBytes } from "viem";
+import { postToApi } from "./api-client.ts";
+import { signPublishChat, type TypedDataSigner } from "./sign.ts";
 import { redactChatCore, scanForLeaks, type ContextualPiiOptions, type RedactOptions } from "./redact-core.ts";
 import type { ParsedChat, RedactionSpan, Turn } from "./types.ts";
 
@@ -278,6 +280,25 @@ export function scanChatsRecords(records: ChatsRecord[]): string[] {
 
 export type ChatsExport = { records: ChatsRecord[]; jsonl: string };
 
+/** Records as one JSONL file, a record per line: what an export writes and what a buyer saves (Agent context 7.14). */
+export function chatsJsonl(records: ChatsRecord[]): string {
+  return records.map((record) => JSON.stringify(record)).join("\n") + "\n";
+}
+
+/**
+ * Uploads one approved chat for a listing's Chats: signed by the device, one request per chat, after the listing's
+ * nodes are published (POST /api/publish/chat). `jsonl` must be the approved file's exact text and `sha256` the hash
+ * its approval recorded; the server refuses anything else. The web, the CLI and the MCP all upload through this.
+ */
+export async function publishChat(
+  apiUrl: string,
+  chat: { seller: string; listing: string; chatHash: string; sha256: string; jsonl: string },
+  account: TypedDataSigner,
+  fetchFn?: typeof fetch,
+): Promise<{ ok: true; listing: string; chatHash: string; bytes: number; listingBytes: number }> {
+  return postToApi(apiUrl, "/api/publish/chat", await signPublishChat(chat, account), fetchFn);
+}
+
 export type ChatsApproval = {
   chatHash: string;
   sha256: string;
@@ -310,7 +331,7 @@ export async function exportChatsCore(
     throw new ChatsRefused(`The leak scanner still finds ${leaks.length} item(s): ${leaks.slice(0, 3).join("; ")}. Nothing was written.`);
   }
   const records = buildChatsRecords(capped.turns, redacted.meta, [...stripped.spans, ...redacted.spans]);
-  return { records, jsonl: records.map((record) => JSON.stringify(record)).join("\n") + "\n" };
+  return { records, jsonl: chatsJsonl(records) };
 }
 
 const FENCE = "~~~~";
