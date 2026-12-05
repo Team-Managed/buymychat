@@ -63,3 +63,22 @@ test("publish limits: request size, features per creator and features in the sto
   const third = await signPublish({ ...second, featureId: "third", listing: "third.kunal.buymychat.eth" }, CREATOR);
   assert.equal((await handlePublish(third, { ...deps, limits: { ...limits, maxFeaturesPerOwner: 10 } })).status, 503);
 });
+
+test("a malformed node, edge or quote gets a 400 that names it, not a 500", async (t) => {
+  const sql = await testSql();
+  t.after(() => sql.close());
+  const deps = { sql, verify: { isController } };
+  const [feat, dec] = body.nodes as [PublishBody["nodes"][0], PublishBody["nodes"][0]];
+  const cases: Array<[string, Partial<PublishBody>, RegExp]> = [
+    ["node without data", { nodes: [feat, { ...dec, data: undefined as never }] }, /nodes\[1\]\.data/],
+    ["bad date", { nodes: [feat, { ...dec, createdAt: "yesterday" }] }, /nodes\[1\]\.createdAt/],
+    ["edge missing dst", { edges: [{ src: "dec", type: "SOLVES" } as never] }, /edges\[0\]\.dst/],
+    ["unknown node type", { nodes: [feat, { ...dec, type: "secret" as never }] }, /nodes_type_check/],
+    ["duplicate node id", { nodes: [feat, dec, { ...dec }] }, /nodes_pkey/],
+  ];
+  for (const [name, change, error] of cases) {
+    const result = await handlePublish(await signPublish({ ...body, ...change }, CREATOR), deps);
+    assert.equal(result.status, 400, name);
+    assert.match(String(result.body.error), error, name);
+  }
+});

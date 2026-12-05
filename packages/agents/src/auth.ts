@@ -104,6 +104,26 @@ const SIGNED_FIELDS = {
   signature: (v: unknown) => isHex(v),
 };
 
+const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+
+/** The first malformed node, edge or quote, named like `nodes[2].createdAt`, or null when all are well formed. */
+function malformedItem(r: Record<string, unknown>): string | null {
+  const checks: Array<[string, Record<string, (v: unknown) => boolean>]> = [
+    ["nodes", { id: isString, type: isString, title: (v) => typeof v === "string", body: (v) => typeof v === "string", data: isRecord, createdAt: (v) => typeof v === "string" && !Number.isNaN(Date.parse(v)) }],
+    ["edges", { src: isString, dst: isString, type: isString }],
+    ["provenance", { nodeId: isString, sessionHash: isString, messageId: isString, quote: (v) => v === null || typeof v === "string" }],
+  ];
+  for (const [list, fields] of checks) {
+    for (const [i, item] of (r[list] as unknown[]).entries()) {
+      if (!isRecord(item)) return `${list}[${i}]`;
+      for (const [field, check] of Object.entries(fields)) {
+        if (!check(item[field])) return `${list}[${i}].${field}`;
+      }
+    }
+  }
+  return null;
+}
+
 export async function verifyPublish(request: unknown, options: VerifyOptions): Promise<SignedPublish> {
   if (!request || typeof request !== "object") throw new HttpError(400, "Expected a JSON object");
   const r = request as Record<string, unknown>;
@@ -117,6 +137,8 @@ export async function verifyPublish(request: unknown, options: VerifyOptions): P
     edges: Array.isArray,
     provenance: Array.isArray,
   });
+  const malformed = malformedItem(r);
+  if (malformed) throw new HttpError(400, `Invalid or missing field: ${malformed}`);
   const signed = r as SignedPublish;
   if (!isListingOf(signed.listing, signed.owner)) {
     throw new HttpError(400, `The listing ${signed.listing} must be a subname of ${signed.owner}`);

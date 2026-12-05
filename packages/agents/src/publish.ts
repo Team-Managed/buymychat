@@ -51,9 +51,13 @@ export function handlePublish(
     try {
       await replaceFeature(deps.sql, signed);
     } catch (error) {
-      if (error instanceof Error && /unique|duplicate/i.test(error.message)) {
+      const message = error instanceof Error ? error.message : "";
+      if (message.includes("features_listing_key")) {
         throw new HttpError(409, `The listing ${signed.listing} is already used by another feature`);
       }
+      // A schema rule the body broke, like an unknown node type or a duplicate node ID. Name the rule, not the data.
+      const rule = /violates (?:check|unique|foreign key|not-null) constraint "([^"]+)"/.exec(message)?.[1];
+      if (rule) throw new HttpError(400, `The feature breaks the store's rule ${rule}`);
       throw error;
     }
     console.log(`publish ok owner=${signed.owner} feature=${signed.featureId} nodes=${signed.nodes.length}`);
