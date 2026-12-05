@@ -1,12 +1,12 @@
 import { ApiError, postToApi } from "./api-client.ts";
 import type { JsonSchemaReply } from "./openai.ts";
 import { signModelCall, type ModelTask } from "./sign.ts";
-import type { LocalAccount } from "viem/accounts";
+import type { TypedDataSigner } from "./sign.ts";
 
 export type ModelRouteOptions = {
   apiUrl: string;
   owner: string;
-  account: LocalAccount;
+  account: TypedDataSigner;
   fetchFn?: typeof fetch;
   maxRetries?: number;
   retryBaseDelayMs?: number;

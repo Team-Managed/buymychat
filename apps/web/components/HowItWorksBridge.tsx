@@ -37,7 +37,7 @@ export function HowItWorksBridge() {
       const deckY = Math.round(height * 0.52 / cell) * cell;
       const left = cell;
       const right = width - cell;
-      const forkX = Math.round(width * 0.84 / cell) * cell;
+      const branchX = Math.round(width * 0.84 / cell) * cell;
 
       // Pixel suspension bridge spans the full landscape.
       for (let x = left; x <= right; x += cell) {
@@ -66,15 +66,15 @@ export function HowItWorksBridge() {
         }
       }
 
-      // At the far end, a purchased session can continue into agent use or a royalty-bearing fork.
+      // At the far end, a purchase branches to the buyer's agent and to the seller's name.
       const branchStart = deckY + 4;
       const branchEndX = width - cell * 2;
       const endpoints = [height * 0.12, height * 0.88];
       endpoints.forEach((endY, branch) => {
-        const count = Math.ceil(Math.max(branchEndX - forkX, Math.abs(endY - branchStart)) / cell);
+        const count = Math.ceil(Math.max(branchEndX - branchX, Math.abs(endY - branchStart)) / cell);
         for (let i = 0; i <= count; i++) {
           const t = i / count;
-          const x = Math.round((forkX + (branchEndX - forkX) * t) / cell) * cell;
+          const x = Math.round((branchX + (branchEndX - branchX) * t) / cell) * cell;
           const y = Math.round((branchStart + (endY - branchStart) * t) / cell) * cell;
           ctx.fillStyle = i === count ? "#FDFCDC" : branch === 0 ? "#00AFB9" : "#FED9B7";
           ctx.fillRect(x, y, 6, 6);
@@ -82,7 +82,7 @@ export function HowItWorksBridge() {
       });
 
       const progress = (now * 0.001 * 0.14) % 1;
-      const packetX = left + progress * (forkX - left);
+      const packetX = left + progress * (branchX - left);
       const packetT = (packetX - left) / Math.max(1, right - left);
       const packetY = deckY - Math.sin(packetT * Math.PI) * Math.min(height * 0.27, 88) + 8;
       ctx.fillStyle = "#FDFCDC";
@@ -97,5 +97,5 @@ export function HowItWorksBridge() {
     };
   }, []);
 
-  return <canvas ref={canvasRef} className="how-bridge-canvas" role="img" aria-label="Animated pixel suspension bridge that branches toward agent use and royalty sharing" />;
+  return <canvas ref={canvasRef} className="how-bridge-canvas" role="img" aria-label="Animated pixel suspension bridge that branches toward the buyer's agent and the seller" />;
 }
