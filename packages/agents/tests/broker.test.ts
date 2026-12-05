@@ -6,6 +6,7 @@ import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
 import { ExactHederaScheme } from "@x402/hedera/exact/server";
 import { generatePrivateKey } from "viem/accounts";
 import { BROKER_ENS, brokerPayer, handleBrokerAsk, type BrokerDeps } from "../src/broker.ts";
+import { hbar, readLedger, recordEntries } from "../src/ledger.ts";
 import { handlePaid, type ListingRecords } from "../src/paid.ts";
 import { rankListings, replaceFeature } from "../src/store.ts";
 import { testSql } from "./helpers.ts";
@@ -19,6 +20,7 @@ const RECORDS: Record<string, ListingRecords> = {
   [BROKER_ENS]: { price: "0.05", packPrice: null, payTo: BROKER_ACCOUNT, synthetic: "false", parent: null },
   [listing("hbar")]: { price: "0.01", packPrice: null, payTo: "0.0.101", synthetic: "false", parent: null },
   [listing("fees")]: { price: "0.01", packPrice: null, payTo: "0.0.102", synthetic: "true", parent: null },
+  // Above the broker's whole budget (70% of $0.05), so it's never bought.
   [listing("costly")]: { price: "0.04", packPrice: null, payTo: "0.0.103", synthetic: "false", parent: null },
 };
 
@@ -130,7 +132,7 @@ test("free checks run before the buyer is asked to pay; the 402 carries the brok
   assert.deepEqual(listings.calls, []);
 });
 
-test("a paid question buys one answer from each matching listing, one payment each, and merges them into one cited answer", async (t) => {
+test("a paid question buys slices within budget, one payment each, and returns one cited answer with every spend booked", async (t) => {
   const sql = await published();
   t.after(() => sql.close());
   const { deps, broker, listings, seen, slicePayments } = setup(sql);
@@ -146,15 +148,30 @@ test("a paid question buys one answer from each matching listing, one payment ea
     { listing: listing("hbar"), nodeId: "f-hbar", title: "Pay x402 in HBAR on Hedera" },
     { listing: listing("fees"), nodeId: "f-fees", title: "Blocky402 pays the Hedera fees" },
   ]);
-  assert.equal(new Set(body.spent.map((s: { txId: string }) => s.txId)).size, 3);
-  assert.equal(new Set(slicePayments).size, 3);
+  // The costly listing ranked but didn't fit the budget; the other two were each paid with their own payment.
+  assert.deepEqual(body.spent.map((s: { listing: string; amount: string }) => [s.listing, s.amount]).sort(), [
+    [listing("fees"), "0.22232104"],
+    [listing("hbar"), "0.22232104"],
+  ]);
+  assert.equal(new Set(body.spent.map((s: { txId: string }) => s.txId)).size, 2);
+  assert.equal(new Set(slicePayments).size, 2);
   const paidTo = slicePayments.map((p) => decodePaymentSignatureHeader(p).accepted.payTo).sort();
-  assert.deepEqual(paidTo, ["0.0.101", "0.0.102", "0.0.103"]);
-  assert.deepEqual(listings.calls.sort(), ["settle", "settle", "settle", "verify", "verify", "verify"]);
-  assert.deepEqual(seen.sort(), ["answer", "answer", "answer", "merge"]);
+  assert.deepEqual(paidTo, ["0.0.101", "0.0.102"]);
+  assert.deepEqual(listings.calls.sort(), ["settle", "settle", "verify", "verify"]);
+  assert.deepEqual(seen.sort(), ["answer", "answer", "merge"]);
+
+  const ledger = await readLedger(sql);
+  assert.deepEqual(ledger.entries.map((e) => [e.kind, e.counterparty]).sort(), [
+    ["earn", "0.0.5005"],
+    ["offchain_cost", "openai"],
+    ["spend", "0.0.101"],
+    ["spend", "0.0.102"],
+  ]);
+  // $0.05 earned, two $0.01 slices, and 900 + 60 tokens of gpt-6-luna ($0.00012)
+  assert.deepEqual(ledger.totals, { token: "HBAR", earn: "1.11160516", spend: "0.44464208", offchain_cost: "0.00266786", net: "0.66429522" });
 });
 
-test("if no slice can be bought, the buyer isn't charged", async (t) => {
+test("if no slice can be bought, the buyer isn't charged and nothing is booked", async (t) => {
   const sql = await published();
   t.after(() => sql.close());
   const noPayout = Object.fromEntries(Object.entries(RECORDS).map(([name, r]) => [name, name === BROKER_ENS ? r : { ...r, payTo: null }]));
@@ -165,9 +182,10 @@ test("if no slice can be bought, the buyer isn't charged", async (t) => {
   assert.equal(response.status, 503);
   assert.deepEqual(broker.calls, ["verify"]);
   assert.deepEqual(seen, []);
+  assert.deepEqual((await readLedger(sql)).entries, []);
 });
 
-test("if the merge fails, the buyer still gets the slices as sold", async (t) => {
+test("if the merge fails, the buyer still gets the slices as sold, and no model cost is booked", async (t) => {
   const sql = await published();
   t.after(() => sql.close());
   const { deps } = setup(sql);
@@ -183,4 +201,22 @@ test("if the merge fails, the buyer still gets the slices as sold", async (t) =>
   assert.equal(response.status, 200, JSON.stringify(body));
   assert.equal(body.answer, `From ${listing("hbar")}:\nAnswer [node:f-hbar].`);
   assert.deepEqual(body.citations, [{ listing: listing("hbar"), nodeId: "f-hbar", title: "Pay x402 in HBAR on Hedera" }]);
+  assert.deepEqual((await readLedger(sql)).entries.map((e) => e.kind).sort(), ["earn", "spend"]);
+});
+
+test("ledger amounts are exact HBAR, and totals cover every entry", async (t) => {
+  const sql = await testSql();
+  t.after(() => sql.close());
+  assert.equal(hbar(1n), "0.00000001");
+  assert.equal(hbar("12345678901"), "123.45678901");
+  const entry = { v: 1, token: "HBAR", counterparty: "0.0.1", txId: "", listing: BROKER_ENS, note: "", ts: at } as const;
+  await recordEntries(sql, [
+    { ...entry, kind: "earn", amount: "0.5" },
+    { ...entry, kind: "spend", amount: "0.2" },
+    { ...entry, kind: "offchain_cost", amount: "0.00000001" },
+  ]);
+  const ledger = await readLedger(sql);
+  assert.equal(ledger.entries.length, 3);
+  assert.equal(ledger.entries[0]!.ts, at);
+  assert.deepEqual(ledger.totals, { token: "HBAR", earn: "0.50000000", spend: "0.20000000", offchain_cost: "0.00000001", net: "0.29999999" });
 });

@@ -7,7 +7,8 @@ import type { Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { HttpError } from "./auth.ts";
 import { ANSWER_MODEL, ANSWER_SCHEMA, MAX_QUESTION_CHARS } from "./knowledge.ts";
-import { LISTING_KEYS, offerFor, sell, type Offer, type PaidDeps } from "./paid.ts";
+import { hbar, recordEntries, type LedgerEntry } from "./ledger.ts";
+import { LISTING_KEYS, offerFor, sell, usdToTinybars, type Offer, type PaidDeps } from "./paid.ts";
 import { respond } from "./publish.ts";
 import { rankListings } from "./store.ts";
 
@@ -20,6 +21,10 @@ import { rankListings } from "./store.ts";
 /** The broker's ENS name. Its eth.buymychat.price is what a buyer pays; its payout record must be the broker's own account. */
 export const BROKER_ENS = "broker.buymychat.eth";
 export const MAX_SLICES = 3;
+/** The most the broker spends on slices, as a share of what the buyer paid, so every answer keeps a margin. */
+const SPEND_PERCENT = 70n;
+/** ANSWER_MODEL (gpt-6-luna) per token, for the off-chain cost line (7.11). The broker merges with the same model. */
+const MODEL_USD_PER_TOKEN = { input: 0.1 / 1e6, output: 0.5 / 1e6 };
 
 const MERGE_SYSTEM = `You merge the answers that knowledge agents sold about one question into a single answer.
 - Use only what the answers say. Never add outside knowledge, and never invent APIs, file paths or results.
@@ -53,10 +58,11 @@ type Slice = {
 };
 
 /**
- * Buys one answer from each listing. Each slice gets its own signed payment, because one payment buys one reply
- * (7.4). A listing that can't sell right now is skipped; its 402, 404 or 503 costs nothing.
+ * Buys one answer from each listing, in rank order, while the total stays within budget. Each slice gets its own
+ * signed payment, because one payment buys one reply (7.4). A listing that can't sell right now is skipped; its
+ * 402, 404 or 503 costs nothing.
  */
-async function buySlices(origin: string, question: string, listings: string[], payer: DeviceFile, deps: BrokerDeps): Promise<Slice[]> {
+async function buySlices(origin: string, question: string, listings: string[], budget: bigint, payer: DeviceFile, deps: BrokerDeps): Promise<Slice[]> {
   const fetchFn = deps.fetchFn ?? fetch;
   const ask = (url: string, headers: Record<string, string> = {}) =>
     fetchFn(url, {
@@ -84,7 +90,13 @@ async function buySlices(origin: string, question: string, listings: string[], p
       }
     }),
   );
-  const picked = offers.filter((offer) => offer !== null);
+  const picked: Array<NonNullable<(typeof offers)[number]>> = [];
+  let left = budget;
+  for (const offer of offers) {
+    if (!offer || BigInt(offer.accepted.amount) > left) continue;
+    left -= BigInt(offer.accepted.amount);
+    picked.push(offer);
+  }
 
   const bought = await Promise.all(
     picked.map(async ({ listing, url, accepted, resource }): Promise<Slice | null> => {
@@ -143,7 +155,7 @@ async function merge(question: string, slices: Slice[], deps: BrokerDeps): Promi
   return { text: typeof text === "string" && text.trim() ? text.trim() : null, tokens: { input: reply.inputTokens, output: reply.outputTokens } };
 }
 
-/** POST /api/broker/ask (7.5): free checks, then the 402 or the paid answer. */
+/** POST /api/broker/ask (7.5): free checks, then the 402 or the paid answer. Every earn and spend is booked. */
 export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promise<Response> {
   const body = (await request.json().catch(() => null)) as { question?: unknown; maxSlices?: unknown } | null;
   // Free checks first, as on a listing's /ask: nobody is asked to pay for a question the broker can't take.
@@ -168,12 +180,16 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
   const payer = deps.payer!;
 
   const origin = new URL(request.url).origin;
+  const budget = (BigInt(offer.amount) * SPEND_PERCENT) / 100n;
+  const slices: Slice[] = [];
+  let tokens = { input: 0, output: 0 };
   const deliver = () =>
     respond("broker", async () => {
-      const slices = await buySlices(origin, question, listings, payer, deps);
+      slices.push(...(await buySlices(origin, question, listings, budget, payer, deps)));
       const answered = slices.filter((s) => s.answer);
       if (answered.length === 0) throw new HttpError(503, "No listing could sell an answer right now. You were not charged; try again shortly.");
       const merged = await merge(question, answered, deps);
+      if (merged) tokens = merged.tokens;
       // If the model fails, the buyer still gets what the broker bought, as it was sold.
       let answer = merged?.text ?? answered.map((s) => `From ${s.listing}:\n${s.answer}`).join("\n\n");
       const synthetic = answered.some((s) => s.synthetic);
@@ -181,9 +197,27 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
       // Only nodes a seller cited count, so an invented id never reaches the buyer.
       const sources = new Map(answered.flatMap((s) => s.citations.map((c) => [c.nodeId, { listing: s.listing, nodeId: c.nodeId, title: c.title }] as const)));
       const cited = [...new Set([...answer.matchAll(/\[node:([^\]\s]+)\]/g)].map((m) => m[1]!))].flatMap((id) => sources.get(id) ?? []);
-      const spent = slices.map((s) => ({ listing: s.listing, amount: (Number(s.amount) / 1e8).toString(), txId: s.txId }));
-      console.log(`broker ok slices=${answered.length}/${listings.length} cited=${cited.length} in=${merged?.tokens.input ?? 0} out=${merged?.tokens.output ?? 0}`);
-      return { answer, citations: cited, spent, synthetic };
+      console.log(`broker ok slices=${answered.length}/${listings.length} cited=${cited.length} in=${tokens.input} out=${tokens.output}`);
+      return { answer, citations: cited, spent: slices.map((s) => ({ listing: s.listing, amount: hbar(s.amount), txId: s.txId })), synthetic };
     });
-  return sell(request, offer, deliver, deps.seller);
+  const response = await sell(request, offer, deliver, deps.seller);
+
+  // Book what happened: every slice bought is a spend, even if the buyer's payment then failed to settle.
+  const ts = new Date().toISOString();
+  const entries: LedgerEntry[] = slices.map((s) => ({ v: 1, kind: "spend", amount: hbar(s.amount), token: "HBAR", counterparty: s.payTo, txId: s.txId, listing: s.listing, note: "", ts }));
+  const usd = tokens.input * MODEL_USD_PER_TOKEN.input + tokens.output * MODEL_USD_PER_TOKEN.output;
+  const rate = usd > 0 ? await deps.rate().catch(() => null) : null;
+  const cost = rate ? usdToTinybars(usd.toFixed(8), rate) : null;
+  if (cost) {
+    const note = `${ANSWER_MODEL}: ${tokens.input} input and ${tokens.output} output tokens, $${usd.toFixed(6)}`;
+    entries.push({ v: 1, kind: "offchain_cost", amount: hbar(cost), token: "HBAR", counterparty: "openai", txId: "", listing: BROKER_ENS, note, ts });
+  }
+  const settled = response.status === 200 ? response.headers.get("PAYMENT-RESPONSE") : null;
+  if (settled) {
+    const { transaction, payer: buyer } = decodePaymentResponseHeader(settled);
+    entries.push({ v: 1, kind: "earn", amount: hbar(offer.amount), token: "HBAR", counterparty: buyer ?? "", txId: transaction, listing: BROKER_ENS, note: "", ts });
+  }
+  // The buyer has the reply either way; a lost entry is still on HashScan.
+  await recordEntries(deps.sql, entries).catch((error) => console.error("broker ledger write failed:", error instanceof Error ? error.message : "unknown error"));
+  return response;
 }
