@@ -19,24 +19,24 @@ import { rankListings } from "./store.ts";
 // The broker (BMC-15, Agent context 7.5), the agent we submit for Hedera's Most Profitable Agent prize. A buyer pays it
 // through x402 for one question. It ranks the published listings by title, buys one answer from each of the best
 // from its own Hedera account, merges them into one cited answer and keeps the difference. It buys over HTTP from
-// /api/l/<name>/ask like any outside agent, so every slice is a real x402 payment on Hedera.
+// /api/l/<name>/ask like any outside agent, so every ask is a real x402 payment on Hedera.
 // Imported as @buymychat/agents/broker, so free routes never load the Hedera SDK.
 
 /** The broker's ENS name. Its eth.buymychat.price is what a buyer pays; its payout record must be the broker's own account. */
 export const BROKER_ENS = "broker.buymychat.eth";
-export const MAX_SLICES = 3;
+export const MAX_ASKS = 3;
 /** How many title matches get priced, so listings that can't sell yet don't crowd out ones that can. */
 const MAX_CANDIDATES = 10;
-/** The most the broker spends on slices, as a share of what the buyer paid, so every answer keeps a margin. */
+/** The most the broker spends on asks, as a share of what the buyer paid, so every answer keeps a margin. */
 const SPEND_PERCENT = 70n;
 /** ANSWER_MODEL (gpt-6-luna) per token, for the off-chain cost line (7.11). The broker merges with the same model. */
 const MODEL_USD_PER_TOKEN = { input: 0.1 / 1e6, output: 0.5 / 1e6 };
-/** Pricing a slice is quick; buying one is bounded by the listing route's own 60 s; a slow merge falls back to the slices. */
+/** Pricing an Ask is quick; buying one is bounded by the listing route's own 60 s; a slow merge falls back to the asks. */
 const PRICE_TIMEOUT_MS = 15_000;
 const BUY_TIMEOUT_MS = 60_000;
 const MERGE_TIMEOUT_MS = 20_000;
 
-const MERGE_SYSTEM = `You merge the answers that knowledge agents sold about one question into a single answer.
+const MERGE_SYSTEM = `You merge the answers that listings sold about one question into a single answer.
 - Use only what the answers say. Never add outside knowledge, and never invent APIs, file paths or results.
 - Keep each citation exactly as written, [node:<id>], next to the fact it supports.
 - If the answers disagree, say so. If none of them covers the question, say that in one sentence.
@@ -77,7 +77,7 @@ export async function publishLedger(sql: Sql, payer: DeviceFile, topicId: string
   }
 }
 
-type Slice = {
+type BoughtAsk = {
   listing: string;
   payTo: string;
   amount: bigint;
@@ -98,7 +98,7 @@ const postQuestion = (deps: BrokerDeps, url: string, question: string, timeoutMs
   });
 
 /** Each listing's price, asked unpaid and free: its 402 carries the listing's ENS price and payTo at Hedera's rate. */
-function priceSlices(origin: string, question: string, listings: string[], deps: BrokerDeps): Promise<Array<Priced | null>> {
+function priceAsks(origin: string, question: string, listings: string[], deps: BrokerDeps): Promise<Array<Priced | null>> {
   return Promise.all(
     listings.map(async (listing) => {
       const url = `${origin}/api/l/${encodeURIComponent(listing)}/ask`;
@@ -119,12 +119,12 @@ function priceSlices(origin: string, question: string, listings: string[], deps:
 }
 
 /**
- * Buys one answer from each picked listing. Each slice gets its own signed payment, because one payment buys one
+ * Buys one answer from each picked listing. Each ask gets its own signed payment, because one payment buys one
  * reply (7.4). A listing that fails now isn't charged (its 503), and is left out.
  */
-async function buySlices(question: string, picked: Priced[], payer: DeviceFile, deps: BrokerDeps): Promise<Slice[]> {
+async function buyAsks(question: string, picked: Priced[], payer: DeviceFile, deps: BrokerDeps): Promise<BoughtAsk[]> {
   const bought = await Promise.all(
-    picked.map(async ({ listing, url, accepted, resource }): Promise<Slice | null> => {
+    picked.map(async ({ listing, url, accepted, resource }): Promise<BoughtAsk | null> => {
       try {
         const payment = await createPayment(payer, accepted, resource, deps.fetchFn ? { fetchFn: deps.fetchFn } : {});
         const response = await postQuestion(deps, url, question, BUY_TIMEOUT_MS, { "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(payment) });
@@ -144,18 +144,18 @@ async function buySlices(question: string, picked: Priced[], payer: DeviceFile, 
         };
       } catch (error) {
         // shortcut: a reply lost after the seller settled (its 500 or 502) isn't booked; HashScan still shows the transfer.
-        console.error(`broker slice failed listing=${listing}:`, error instanceof Error ? error.message : "unknown error");
+        console.error(`broker ask failed listing=${listing}:`, error instanceof Error ? error.message : "unknown error");
         return null;
       }
     }),
   );
-  return bought.filter((slice) => slice !== null);
+  return bought.filter((ask) => ask !== null);
 }
 
 const timed = (fetchFn: typeof fetch, ms: number) => ((url, init) => fetchFn(url, { ...init, signal: AbortSignal.timeout(ms) })) as typeof fetch;
 
-/** The slices' answers merged by the model, with its token use, or null if the model failed. */
-async function merge(question: string, slices: Slice[], deps: BrokerDeps): Promise<{ text: string | null; tokens: { input: number; output: number } } | null> {
+/** The asks' answers merged by the model, with its token use, or null if the model failed. */
+async function merge(question: string, asks: BoughtAsk[], deps: BrokerDeps): Promise<{ text: string | null; tokens: { input: number; output: number } } | null> {
   let reply;
   try {
     reply = await callOpenAiJson(
@@ -163,7 +163,7 @@ async function merge(question: string, slices: Slice[], deps: BrokerDeps): Promi
         name: "answer",
         schema: ANSWER_SCHEMA,
         system: MERGE_SYSTEM,
-        user: JSON.stringify({ question, answers: slices.map((s) => ({ listing: s.listing, answer: s.answer })) }),
+        user: JSON.stringify({ question, answers: asks.map((s) => ({ listing: s.listing, answer: s.answer })) }),
         maxTokens: 2_000,
       },
       { model: ANSWER_MODEL, ...deps.openAi, maxRetries: 0, fetchFn: timed(deps.openAi?.fetchFn ?? fetch, MERGE_TIMEOUT_MS) },
@@ -184,15 +184,15 @@ async function merge(question: string, slices: Slice[], deps: BrokerDeps): Promi
 
 /** POST /api/broker/ask (7.5): free checks, then the 402 or the paid answer. Every earn and spend is booked. */
 export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promise<Response> {
-  const body = (await request.json().catch(() => null)) as { question?: unknown; maxSlices?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { question?: unknown; maxAsks?: unknown } | null;
   // Free checks first, as on a listing's /ask: nobody is asked to pay for a question the broker can't take.
   const quoted = await respond("broker/quote", async () => {
     const question = typeof body?.question === "string" ? body.question.trim() : "";
     if (!question) throw new HttpError(400, "Send JSON with a question string");
     if (question.length > MAX_QUESTION_CHARS) throw new HttpError(413, `A question may be at most ${MAX_QUESTION_CHARS} characters`);
-    const maxSlices = body?.maxSlices ?? MAX_SLICES;
-    if (typeof maxSlices !== "number" || !Number.isInteger(maxSlices) || maxSlices < 1 || maxSlices > MAX_SLICES) {
-      throw new HttpError(400, `maxSlices must be a whole number from 1 to ${MAX_SLICES}`);
+    const maxAsks = body?.maxAsks ?? MAX_ASKS;
+    if (typeof maxAsks !== "number" || !Number.isInteger(maxAsks) || maxAsks < 1 || maxAsks > MAX_ASKS) {
+      throw new HttpError(400, `maxAsks must be a whole number from 1 to ${MAX_ASKS}`);
     }
     if (!deps.openAi?.apiKey || !deps.payer) throw new HttpError(503, "The broker is switched off on this server.");
     const listings = await rankListings(deps.sql, question, MAX_CANDIDATES);
@@ -200,10 +200,10 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
     const offer = await offerFor(BROKER_ENS, "ask", deps);
     // It earns into the account it spends from, so both sides show on one HashScan page.
     if (offer.payTo !== deps.payer.pocket) throw new HttpError(503, `${BROKER_ENS}'s ${LISTING_KEYS.payTo} record isn't the broker's own account`);
-    return { offer, question, listings, maxSlices };
+    return { offer, question, listings, maxAsks };
   });
   if (quoted.status !== 200) return Response.json(quoted.body, { status: quoted.status });
-  const { offer, question, listings, maxSlices } = quoted.body as { offer: Offer; question: string; listings: string[]; maxSlices: number };
+  const { offer, question, listings, maxAsks } = quoted.body as { offer: Offer; question: string; listings: string[]; maxAsks: number };
   const payer = deps.payer!;
   const price = BigInt(offer.amount);
 
@@ -212,8 +212,8 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
   const picked: Priced[] = [];
   if (request.headers.has("PAYMENT-SIGNATURE")) {
     let left = (price * SPEND_PERCENT) / 100n;
-    for (const priced of await priceSlices(new URL(request.url).origin, question, listings, deps)) {
-      if (picked.length === maxSlices) break;
+    for (const priced of await priceAsks(new URL(request.url).origin, question, listings, deps)) {
+      if (picked.length === maxAsks) break;
       if (!priced || BigInt(priced.accepted.amount) > left) continue;
       left -= BigInt(priced.accepted.amount);
       picked.push(priced);
@@ -223,14 +223,14 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
     }
   }
 
-  const slices: Slice[] = [];
+  const asks: BoughtAsk[] = [];
   let tokens = { input: 0, output: 0 };
   const sale: { paid?: Paid; refund?: string } = {};
   const deliver = (paid?: Paid) =>
     respond("broker", async () => {
       sale.paid = paid;
-      slices.push(...(await buySlices(question, picked, payer, deps)));
-      const answered = slices.filter((s) => s.answer);
+      asks.push(...(await buyAsks(question, picked, payer, deps)));
+      const answered = asks.filter((s) => s.answer);
       if (answered.length === 0) {
         // The buyer paid upfront, so a question nothing could answer is paid back.
         const refunded = paid?.payer
@@ -256,15 +256,15 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
       // Only nodes a seller cited count, so an invented id never reaches the buyer.
       const sources = new Map(answered.flatMap((s) => s.citations.map((c) => [c.nodeId, { listing: s.listing, nodeId: c.nodeId, title: c.title }] as const)));
       const cited = [...new Set([...answer.matchAll(/\[node:([^\]\s]+)\]/g)].map((m) => m[1]!))].flatMap((id) => sources.get(id) ?? []);
-      console.log(`broker ok slices=${answered.length}/${picked.length} cited=${cited.length} in=${tokens.input} out=${tokens.output}`);
-      return { answer, citations: cited, spent: slices.map((s) => ({ listing: s.listing, amount: hbar(s.amount), txId: s.txId })), synthetic };
+      console.log(`broker ok asks=${answered.length}/${picked.length} cited=${cited.length} in=${tokens.input} out=${tokens.output}`);
+      return { answer, citations: cited, spent: asks.map((s) => ({ listing: s.listing, amount: hbar(s.amount), txId: s.txId })), synthetic };
     });
-  // Upfront: the buyer's payment settles before any slice is bought, so a replayed or drained payment costs nothing.
+  // Upfront: the buyer's payment settles before any ask is bought, so a replayed or drained payment costs nothing.
   const response = await sell(request, offer, deliver, deps, { upfront: true, kind: "broker" });
 
-  // Book what happened: every slice bought is a spend, and so is a refund.
+  // Book what happened: every ask bought is a spend, and so is a refund.
   const ts = new Date().toISOString();
-  const entries: LedgerEntry[] = slices.map((s) => ({ v: 1, kind: "spend", amount: hbar(s.amount), token: "HBAR", counterparty: s.payTo, txId: s.txId, listing: s.listing, note: "", ts }));
+  const entries: LedgerEntry[] = asks.map((s) => ({ v: 1, kind: "spend", amount: hbar(s.amount), token: "HBAR", counterparty: s.payTo, txId: s.txId, listing: s.listing, note: "", ts }));
   const usd = tokens.input * MODEL_USD_PER_TOKEN.input + tokens.output * MODEL_USD_PER_TOKEN.output;
   const rate = usd > 0 ? await deps.rate().catch(() => null) : null;
   const cost = rate ? usdToTinybars(usd.toFixed(8), rate) : null;

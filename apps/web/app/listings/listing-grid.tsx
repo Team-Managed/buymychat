@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { EnsName } from "@/components/ui/ens-name";
 import { Price, SyntheticBadge } from "@/components/ui/domain";
 import { EmptyState } from "@/components/ui/utility";
+import { readAskPrice } from "@/lib/listing-ens";
 import { publicApiUrl } from "@/lib/public-api";
 import styles from "./listing.module.css";
 
@@ -18,11 +19,10 @@ type ListingRecord = {
   status: "loading" | "ready" | "unavailable";
 };
 
-type ListingCardData = { listing: string; owner: string; project: string; title: string | null; synthetic: boolean; nodeCount: number };
+type ListingCardData = { listing: string; seller: string; project: string; title: string | null; synthetic: boolean; nodeCount: number };
 
 const recordKeys = {
   description: "description",
-  askPrice: "eth.buymychat.price",
   packPrice: "eth.buymychat.pack_price",
   tags: "eth.buymychat.tags",
   project: "eth.buymychat.project",
@@ -100,7 +100,7 @@ export default function ListingGrid({ initialListings, initialError }: { initial
               const name = normalize(listing.listing);
               const [description, askPrice, packPrice, tags, project, synthetic] = await Promise.all([
                 client.getEnsText({ name, key: recordKeys.description }),
-                client.getEnsText({ name, key: recordKeys.askPrice }),
+                readAskPrice(client, name),
                 client.getEnsText({ name, key: recordKeys.packPrice }),
                 client.getEnsText({ name, key: recordKeys.tags }),
                 client.getEnsText({ name, key: recordKeys.project }),
@@ -161,7 +161,7 @@ export default function ListingGrid({ initialListings, initialError }: { initial
                   <EnsName name={listing.listing} />
                   <p className={styles.description}>{record.status === "loading" ? "Reading listing details from ENS…" : record.description || "No description is set for this listing."}</p>
                   <div className={styles.cardMeta}>
-                    <span>Seller <b>{listing.owner}</b></span>
+                    <span>Seller <b>{listing.seller}</b></span>
                     <span>Project <b>{record.project || listing.project || "—"}</b></span>
                   </div>
                   {record.tags.length ? <div className={styles.tags}>{record.tags.map((tag) => <span key={tag}>{tag}</span>)}</div> : null}

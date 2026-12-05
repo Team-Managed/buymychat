@@ -2,19 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { handleSales } from "../src/free.ts";
 import { recordSale, type NewSale, type Sale } from "../src/sales.ts";
-import { replaceFeature } from "../src/store.ts";
+import { replaceListing } from "../src/store.ts";
 import { testSql } from "./helpers.ts";
 
 const at = "2026-12-05T10:00:00.000Z";
 
 async function withListings() {
   const sql = await testSql();
-  for (const owner of ["kunal.buymychat.eth", "tyra.buymychat.eth"]) {
-    await replaceFeature(sql, {
-      owner,
+  for (const seller of ["kunal.buymychat.eth", "tyra.buymychat.eth"]) {
+    await replaceListing(sql, {
+      seller,
       featureId: "f-x402",
       project: "buymychat.kunal.buymychat.eth",
-      listing: `x402.${owner}`,
+      listing: `x402.${seller}`,
       synthetic: false,
       contentHash: "0xabc",
       nodes: [{ id: "f-x402", type: "feature", title: "x402 on Hedera", body: "PAID BODY", data: {}, createdAt: at }],
@@ -36,7 +36,7 @@ const sale = (listing: string, payerAccount: string, kind: NewSale["kind"] = "as
   txId: `0.0.7162784@1796457000.${String(++tx).padStart(9, "0")}`,
 });
 
-test("GET /api/sales filters by listing, owner and payer, newest first, 50 a page, with HashScan links", async (t) => {
+test("GET /api/sales filters by listing, seller and payer, newest first, 50 a page, with HashScan links", async (t) => {
   const sql = await withListings();
   t.after(() => sql.close());
   await recordSale(sql, sale("x402.kunal.buymychat.eth", "0.0.5005"));
@@ -61,9 +61,9 @@ test("GET /api/sales filters by listing, owner and payer, newest first, 50 a pag
   );
 
   assert.deepEqual((await listed({ listing: "X402.kunal.buymychat.eth" })).sales.map((s) => s.payerAccount), ["0.0.7007", "0.0.5005"]);
-  assert.deepEqual((await listed({ owner: "tyra.buymychat.eth" })).sales.map((s) => s.kind), ["pack"]);
+  assert.deepEqual((await listed({ seller: "tyra.buymychat.eth" })).sales.map((s) => s.kind), ["pack"]);
   assert.deepEqual((await listed({ payer: "0.0.5005" })).sales.map((s) => s.listing), ["x402.tyra.buymychat.eth", "x402.kunal.buymychat.eth"]);
-  assert.deepEqual((await listed({ owner: "kunal.buymychat.eth", payer: "0.0.5005" })).sales.length, 1);
+  assert.deepEqual((await listed({ seller: "kunal.buymychat.eth", payer: "0.0.5005" })).sales.length, 1);
 
   for (let i = 0; i < 51; i++) await recordSale(sql, sale("x402.kunal.buymychat.eth", "0.0.8008"));
   const first = await listed({ payer: "0.0.8008" });

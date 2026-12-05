@@ -39,9 +39,8 @@ const nodeStyles: Record<string, string> = {
   library: 'library',
   commit: 'commit',
   feature: 'feature',
-  session: 'session',
+  chat: 'chat',
   problem: 'problem',
-  pack: 'pack',
 };
 
 const nodeLabels: Record<string, string> = {
@@ -52,9 +51,8 @@ const nodeLabels: Record<string, string> = {
   library: 'Library',
   commit: 'Commit',
   feature: 'Feature',
-  session: 'Session',
+  chat: 'Chat',
   problem: 'Problem',
-  pack: 'Pack',
 };
 
 const nodeMarks: Record<string, string> = {
@@ -65,9 +63,8 @@ const nodeMarks: Record<string, string> = {
   library: '⌘',
   commit: '▤',
   feature: '◇',
-  session: '◷',
+  chat: '◷',
   problem: '!',
-  pack: '⬡',
 };
 
 export function NodeTypeChip({ type }: { type: string }) {

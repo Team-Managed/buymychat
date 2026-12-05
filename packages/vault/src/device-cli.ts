@@ -28,10 +28,10 @@ function parseArgs(argv: string[]): { flags: Record<string, string>; positionals
 export async function runDeviceCli(argv: string[], runtime: { fetchFn?: typeof fetch } = {}): Promise<number> {
   const args = parseArgs(argv);
   if (argv[0] === "login") {
-    const name = (args.flags["--name"] ?? process.env.CREATOR_ENS_NAME)?.trim().toLowerCase();
+    const name = (args.flags["--name"] ?? process.env.SELLER_ENS_NAME ?? process.env.CREATOR_ENS_NAME)?.trim().toLowerCase();
     const apiUrl = (args.flags["--api-url"] ?? process.env.BUYMYCHAT_API_URL)?.replace(/\/+$/, "");
     if (!name || !apiUrl) {
-      throw new Error("Usage: vault login --name <your-name.eth> [--fund <hbar>]. Set BUYMYCHAT_API_URL (and optionally CREATOR_ENS_NAME) in .env.");
+      throw new Error("Usage: vault login --name <your-name.eth> [--fund <hbar>]. Set BUYMYCHAT_API_URL (and optionally SELLER_ENS_NAME) in .env.");
     }
     const fund = args.flags["--fund"];
     const result = await login({ name, apiUrl, fundHbar: fund ? Number(fund) : undefined, fetchFn: runtime.fetchFn });

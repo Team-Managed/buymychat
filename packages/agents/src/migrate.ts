@@ -1,5 +1,6 @@
 import { migrate, neonSql } from "./db.ts";
 
-// pnpm --filter @buymychat/agents db:migrate, with DATABASE_URL from `vercel env pull`.
-const count = await migrate(neonSql());
-console.log(`Applied ${count} schema statements.`);
+// pnpm --filter @buymychat/agents db:migrate [last file], with DATABASE_URL from `vercel env pull`.
+// Name the last file to stop there. 006b_drop_old_names.sql runs only when named, once the new code is live.
+const applied = await migrate(neonSql(), process.argv[2]);
+console.log(applied.length ? `Applied ${applied.join(", ")}.` : "Nothing to apply.");

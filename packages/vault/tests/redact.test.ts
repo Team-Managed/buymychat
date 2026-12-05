@@ -6,12 +6,12 @@ import os from "node:os";
 import path from "node:path";
 import {
   redact,
-  redactSession,
+  redactChat,
   redactWithPii,
   scanForLeaks,
 } from "../src/redact.ts";
 import { loadKeepList, loadManualRedactions } from "../src/redact-node.ts";
-import { hashSessionId } from "../src/parse.ts";
+import { chatHash } from "../src/parse.ts";
 import type { Turn } from "../src/types.ts";
 
 // An OpenAI Chat Completions reply carrying a JSON-schema answer.
@@ -25,7 +25,7 @@ function makeTurn(overrides: Partial<Turn>): Turn {
   return {
     id: "abcd1234abcd1234:step-0",
     parentId: null,
-    sessionHash: "abcd1234abcd1234",
+    chatHash: "abcd1234abcd1234",
     role: "user",
     text: "",
     timestamp: "2026-12-03T20:00:00Z",
@@ -41,7 +41,7 @@ test("redact rewrites repo paths and removes non-repo Windows and POSIX home pat
     text: [
       "Repo file c:\\Users\\Demo\\buymychat\\packages\\vault\\src\\parse.ts",
       "and file:///c:/Users/Demo/buymychat/README.md",
-      "plus C:\\Users\\Demo\\.agent\\sessions\\secret.txt",
+      "plus C:\\Users\\Demo\\.agent\\chats\\secret.txt",
       "and /Users/alice/.claude/projects/chat.jsonl",
       "and /home/dev/.env",
     ].join(" "),
@@ -550,7 +550,7 @@ test("redactWithPii sizes batches, splits a batch when the reply is cut off, cov
   assert.match(refused.reviewError ?? "", /incomplete reply \(refusal\)/);
 });
 
-test("redactSession redacts the title and summary and drops raw session ids and paths", async (t) => {
+test("redactChat redacts the title and summary and drops raw session ids and paths", async (t) => {
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
@@ -568,12 +568,12 @@ test("redactSession redacts the title and summary and drops raw session ids and 
   const addr = server.address();
   assert.ok(addr && typeof addr === "object");
 
-  const sessionHash = hashSessionId("raw-session-id");
-  const result = await redactSession(
+  const hash = chatHash("claude-code", "raw-session-id");
+  const result = await redactChat(
     {
       meta: {
         sessionId: "raw-session-id",
-        sessionHash,
+        chatHash: hash,
         projectId: "-Users-demo-buymychat",
         title: "Fix /Users/demo/notes.md for Alice Johnson",
         summary: "Asked alice@example.com",
@@ -582,18 +582,18 @@ test("redactSession redacts the title and summary and drops raw session ids and 
         source: "claude-code",
         synthetic: false,
       },
-      turns: [makeTurn({ id: "u1", sessionHash, text: "Hello" })],
+      turns: [makeTurn({ id: "u1", chatHash: hash, text: "Hello" })],
     },
     { apiKey: "test-openai-key", apiUrl: `http://127.0.0.1:${addr.port}/v1/chat/completions` },
   );
 
   assert.deepEqual(result.meta, {
-    sessionHash,
+    chatHash: hash,
     source: "claude-code",
     synthetic: false,
     title: "Fix [REDACTED:path] for [REDACTED:manual]",
     summary: "Asked [REDACTED:email]",
-    parentSessionHash: hashSessionId("raw-parent-id"),
+    parentChatHash: chatHash("claude-code", "raw-parent-id"),
   });
   assert.deepEqual(result.turns.map((turn) => turn.id), ["u1"]);
   assert.ok(result.spans.every((span) => span.turnId === "u1"));
