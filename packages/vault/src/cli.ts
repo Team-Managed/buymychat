@@ -13,7 +13,7 @@ import { importChatToDb } from "./extract-node.ts";
 import { parseChatFileWithMeta } from "./parse.ts";
 import { buildPublishBody, defaultProjectName } from "./publish.ts";
 import { approveAll, listFeatureReviews, proposedNodes, rejectNodes, ReviewRefused, setReviewStatus, type ReviewItem } from "./review.ts";
-import { signPublish, signPublishChat } from "./sign.ts";
+import { signPublish } from "./sign.ts";
 import {
   redactChat,
   scanForLeaks,
@@ -24,6 +24,7 @@ import {
   approveChats,
   checkChatsApproval,
   DEFAULT_APPROVALS_FILE,
+  publishChat,
   DEFAULT_CHATS_DIR,
   exportChats,
   ChatsRefused,
@@ -435,9 +436,9 @@ export async function runCli(givenArgv: string[], runtime: CliRuntimeOptions = {
         continue;
       }
       const jsonl = fs.readFileSync(path.join(chatsFiles.dir, `${chatHash}.jsonl`), "utf8");
-      const upload = await signPublishChat({ seller: creds.seller, listing: body.listing, chatHash, sha256: check.approval.sha256, jsonl }, creds.account);
+      const chat = { seller: creds.seller, listing: body.listing, chatHash, sha256: check.approval.sha256, jsonl };
       try {
-        chats.push({ chatHash, uploaded: true, ...(await postToApi<Record<string, unknown>>(creds.apiUrl, "/api/publish/chat", upload, runtime.fetchFn)) });
+        chats.push({ ...(await publishChat(creds.apiUrl, chat, creds.account, runtime.fetchFn)), chatHash, uploaded: true });
       } catch (error) {
         chats.push({ chatHash, uploaded: false, reason: error instanceof Error ? error.message : "upload failed" });
       }

@@ -93,8 +93,7 @@ test("buy chats saves the records as JSONL with the licence beside it", async ()
   const out = JSON.parse(state.printed.join("\n"));
   assert.equal(out.saved, path.join(dir, ".buymychat", "chats", "notes-seller-buymychat-eth.jsonl"));
   assert.equal(fs.readFileSync(out.saved, "utf8"), '{"id":"a"}\n{"id":"b"}\n');
-  assert.equal(fs.readFileSync(out.licence, "utf8"), "# Licence");
-  assert.equal(fs.existsSync(out.saved.replace(/\.jsonl$/, ".json")), false);
+  assert.equal(fs.readFileSync(out.licence, "utf8"), "buymychat-chats-v1\n\n# Licence\n");
 });
 
 test("listings and sales read this device's name; --json prints the raw reply; unknown flags and products stop", async () => {
@@ -116,16 +115,16 @@ test("a Pack this wallet already bought comes again free; download never pays fo
   const owned = setup({ owned: true });
   assert.equal(await owned.session.run(["download", LISTING, "pack"]), 0);
   assert.equal(owned.state.payments, 0);
-  assert.match(owned.state.printed.join("\n"), /Downloaded again for free/);
+  assert.match(owned.state.printed.join("\n"), /downloaded again for free/);
   assert.match(fs.readFileSync(path.join(owned.dir, ".buymychat", "packs", "notes-seller-buymychat-eth.md"), "utf8"), /# Notes v2/);
   // buy sends the same signature, so buying again never charges twice.
   owned.state.printed.length = 0;
   await owned.session.run(["buy", LISTING, "pack"]);
   assert.deepEqual([owned.state.payments, owned.state.asked], [0, []]);
-  assert.match(owned.state.printed.join("\n"), /already bought this/);
+  assert.match(owned.state.printed.join("\n"), /already bought it/);
 
   const stranger = setup();
-  await assert.rejects(stranger.session.run(["download", LISTING, "pack"]), /hasn't bought the Pack of notes\.seller\.buymychat\.eth[\s\S]*Nothing was paid/);
+  await assert.rejects(stranger.session.run(["download", LISTING, "pack"]), /hasn't bought notes\.seller\.buymychat\.eth's pack, so there's nothing to download again\. Buy it with buymychat buy/);
   assert.deepEqual([stranger.state.payments, stranger.state.asked], [0, []]);
   assert.ok(stranger.state.signed.every(Boolean));
 });
