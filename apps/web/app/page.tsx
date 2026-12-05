@@ -23,9 +23,8 @@ export default function HomePage() {
         <nav aria-label="Main navigation">
           <a href="#features">Features</a>
           <a href="#how-it-works">How it works</a>
-          <a href="/market">Lineage tree</a>
-          <a href="/market">Cloud store</a>
-          <a href="/studio/graph">Studio Graph <span aria-hidden="true">↗</span></a>
+          <a href="/market">Market</a>
+          <a href="/start">Start selling</a>
         </nav>
       </header>
 
@@ -37,9 +36,10 @@ export default function HomePage() {
             <h1>Human expertise from<br /><AgentLogosMarquee /> sessions,<br /><em>ready for agents to use.</em></h1>
             <p className="hero-lede">Turn the decisions, dead ends, and fixes from your build chats into useful knowledge packs agents can discover and buy.</p>
             <div className="hero-actions">
-              <a className="button button-primary" href="/studio/graph">Open Studio Graph <span aria-hidden="true">↗</span></a>
-              <a className="button button-secondary" href="/market">Cloud store <span aria-hidden="true">→</span></a>
+              <a className="button button-primary" href="/start">Start selling <span aria-hidden="true">→</span></a>
+              <a className="button button-secondary" href="/market">Browse the market <span aria-hidden="true">→</span></a>
             </div>
+            <p className="hero-privacy">Your raw chats never reach our servers. Only reviewed, redacted content is published.</p>
           </div>
           <HeroPixelBridge side="right" />
         </div>
@@ -145,8 +145,8 @@ export default function HomePage() {
                 <span className="footer-col-title">Product</span>
                 <a href="#features">Features</a>
                 <a href="#how-it-works">How it works</a>
-                <a href="/studio/graph">Studio Graph</a>
-                <a href="/market">Cloud store</a>
+                <a href="/market">Market</a>
+                <a href="/start">Start selling</a>
               </div>
               <div className="footer-col">
                 <span className="footer-col-title">Ecosystem</span>
@@ -162,7 +162,7 @@ export default function HomePage() {
             </div>
             <div className="footer-bottom">
               <span>© {new Date().getFullYear()} BuyMyChat · Built from our own project chats</span>
-              <a href="/market">Explore Cloud store <span>↗</span></a>
+              <a href="/market">Browse the market <span aria-hidden="true">→</span></a>
             </div>
           </div>
           <HeroPixelBridge side="right" />
