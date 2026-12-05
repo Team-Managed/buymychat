@@ -11,9 +11,11 @@ import {
 } from "@x402/core/server";
 import { HBAR_ASSET_ID, HEDERA_TESTNET_CAIP2, HEDERA_TESTNET_MIRROR_NODE_URL } from "@x402/hedera";
 import { ExactHederaScheme } from "@x402/hedera/exact/server";
+import { getAddress, isAddress, type Address } from "viem";
 import { normalize } from "viem/ens";
 import type { Sql } from "./db.ts";
 import { HttpError, sepoliaClient, type EnsReader } from "./auth.ts";
+import { approvedOwner } from "./devices.ts";
 import { askListing, MAX_QUESTION_CHARS, packListing } from "./knowledge.ts";
 import { respond, type HandlerResult } from "./publish.ts";
 import { recordSale, type SaleKind } from "./sales.ts";
@@ -78,6 +80,31 @@ export function mirrorHbarRate(fetchFn: typeof fetch = fetch): () => Promise<Hba
   };
 }
 
+/** The mirror node's `evm_address` for an account. A plain account's is its long-zero address, which is no device. */
+export function mirrorAccountAlias(fetchFn: typeof fetch = fetch): AccountAlias {
+  return async (account) => {
+    const response = await fetchFn(`${HEDERA_TESTNET_MIRROR_NODE_URL}/api/v1/accounts/${account}`, { signal: AbortSignal.timeout(5_000) });
+    if (!response.ok) throw new Error(`mirror account HTTP ${response.status}`);
+    const { evm_address: alias } = (await response.json()) as { evm_address?: string };
+    return alias && isAddress(alias) ? getAddress(alias) : null;
+  };
+}
+
+/**
+ * The wallet that approved the device whose pocket paid, lowercase, or null: a plain x402 buyer has no device. A
+ * failed lookup also gives null, because the buyer has paid and the reply must still go out.
+ */
+async function buyerWalletOf(sql: Sql, payer: string | undefined, accountAlias: AccountAlias | undefined): Promise<string | null> {
+  if (!accountAlias || !payer || !/^0\.0\.\d+$/.test(payer)) return null;
+  try {
+    const device = await accountAlias(payer);
+    return device ? ((await approvedOwner(sql, device))?.toLowerCase() ?? null) : null;
+  } catch (error) {
+    console.error(`buyer wallet lookup failed payer=${payer}:`, error instanceof Error ? error.message : "unknown error");
+    return null;
+  }
+}
+
 /** A USD decimal string (an ENS price) in tinybars, rounded up. Null unless it's a positive decimal. */
 export function usdToTinybars(usd: string, rate: HbarRate): bigint | null {
   const match = /^(\d{1,9})(?:\.(\d{1,8}))?$/.exec(usd.trim());
@@ -104,12 +131,17 @@ export type Offer = {
   question?: string;
 };
 
+/** A Hedera account's EVM alias. A pocket's alias is its device's address (Agent context 7.15). */
+export type AccountAlias = (account: string) => Promise<Address | null>;
+
 export type PaidDeps = {
   sql: Sql;
   records: ListingReader;
   rate: () => Promise<HbarRate>;
   seller: x402ResourceServer;
   openAi?: OpenAiClientOptions;
+  /** Finds the paying pocket's device, so a sale records the buyer's wallet (BMC-76). Without it, none is recorded. */
+  accountAlias?: AccountAlias;
 };
 
 /**
@@ -211,13 +243,14 @@ export type Paid = { transaction: string; payer?: string };
  * only after it succeeds, and the body goes out only once settled: no payment, no node bodies, and a failed answer
  * costs the buyer nothing. With `upfront`, x402's upfront flow settles before `deliver` instead, for work that costs
  * real money (the broker's Asks): a replayed or drained payment then fails before anything is spent.
- * Each settled sale is recorded in `sales` (BMC-61) as `kind`, the offer's product unless given.
+ * Each settled sale is recorded in `sales` (BMC-61) as `kind`, the offer's product unless given, with the buyer's
+ * wallet when a connected device paid (BMC-76).
  */
 export async function sell(
   request: Request,
   offer: Offer,
   deliver: (paid?: Paid) => Promise<HandlerResult>,
-  { sql, seller }: Pick<PaidDeps, "sql" | "seller">,
+  { sql, seller, accountAlias }: Pick<PaidDeps, "sql" | "seller" | "accountAlias">,
   options: { upfront?: boolean; kind?: SaleKind } = {},
 ): Promise<Response> {
   const url = new URL(request.url);
@@ -286,6 +319,7 @@ export async function sell(
       payerAccount: settled.payer ?? null,
       payTo: offer.payTo,
       txId: settled.transaction,
+      buyerWallet: await buyerWalletOf(sql, settled.payer, accountAlias),
     };
     console.log(`sold ${sale.kind} listing=${sale.listing} payTo=${sale.payTo} tinybars=${sale.amount} tx=${sale.txId}`);
     // The buyer has paid, so the reply goes out even if the index write fails; the sale is still on HashScan.

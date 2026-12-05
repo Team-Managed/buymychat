@@ -15,9 +15,11 @@ export type NewSale = {
   payerAccount: string | null;
   payTo: string;
   txId: string;
+  /** The wallet that approved the paying device (BMC-76), lowercase. Null for a buyer with no device. */
+  buyerWallet?: string | null;
 };
 
-export type Sale = NewSale & { id: string; createdAt: string; hashscan: string };
+export type Sale = Omit<NewSale, "buyerWallet"> & { id: string; createdAt: string; hashscan: string };
 
 export const SALES_PAGE = 50;
 
@@ -27,9 +29,9 @@ const HASHSCAN_URL = "https://hashscan.io/testnet";
 /** One row per Hedera transaction: a repeated settle result for the same payment is ignored. */
 export async function recordSale(sql: Sql, sale: NewSale): Promise<void> {
   await sql.query(
-    `INSERT INTO sales (listing, kind, amount, asset, payer_account, pay_to, tx_id) VALUES ($1, $2, $3, $4, $5, $6, $7)
+    `INSERT INTO sales (listing, kind, amount, asset, payer_account, pay_to, tx_id, buyer_wallet) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      ON CONFLICT (tx_id) DO NOTHING`,
-    [sale.listing, sale.kind, sale.amount, sale.asset, sale.payerAccount, sale.payTo, sale.txId],
+    [sale.listing, sale.kind, sale.amount, sale.asset, sale.payerAccount, sale.payTo, sale.txId, sale.buyerWallet ?? null],
   );
 }
 
