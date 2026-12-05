@@ -17,7 +17,7 @@
 .kit-card h3 { margin:0 0 14px; font-size:12px; font-weight:700; }
 .kit-card p { color:var(--muted); }
 .swatches { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; }
-.swatch { display:flex; min-height:92px; border:1px solid var(--border); flex-direction:column; justify-content:flex-end; gap:4px; padding:9px; border-radius:var(--radius-sm); font:600 10px/1.3 var(--font-sans); }
+.swatch { display:flex; min-height:92px; border:1px solid var(--border); flex-direction:column; justify-content:flex-end; gap:4px; padding:9px; border-radius:var(--radius-sm); font:600 10px/1.3 var(--font-body); }
 .swatch strong { font-size:11px; }
 .type-sample { display:flex; align-items:baseline; justify-content:space-between; gap:12px; padding:9px 0; border-bottom:1px solid var(--border); }
 .type-sample:last-child { border-bottom:0; }
