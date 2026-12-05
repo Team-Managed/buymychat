@@ -1,10 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { createBrowserModelCaller, extractChat, redactChat, scanForLeaks, type NodeStatus, type NodeType } from "@buymychat/vault/core";
+import { createBrowserModelCaller, exportChats, extractChat, redactChat, scanForLeaks, sha256Text, type NodeStatus, type NodeType } from "@buymychat/vault/core";
 import { privateKeyToAccount } from "viem/accounts";
 import type { BrowserDevice } from "@buymychat/wallet/browser";
-import { PartnerLogo } from "@/components/PartnerLogo";
 import { publicApiBase } from "@/lib/public-api";
 import {
   DEFAULT_SETTINGS,
@@ -16,8 +15,9 @@ import {
   type RedactionEdits,
   type ReviewNode,
 } from "@/lib/sell-drafts";
-import ImportStep, { formatTokens, type ImportTarget, type ReadChat } from "./import-step";
+import ImportStep, { type ImportTarget, type ReadChat } from "./import-step";
 import RedactionReview, { finalTurns } from "./redaction-review";
+import NodeReview from "./node-review";
 import styles from "./sell.module.css";
 
 export type Notice = { kind: "info" | "success" | "error"; text: string };
@@ -177,6 +177,57 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
     }
   }
 
+  function patchNode(listing: ListingDraft, nodeId: string, patch: Partial<Pick<ReviewNode, "title" | "body" | "status">>) {
+    const nodes = listing.nodes.map((node) => node.id === nodeId ? { ...node, ...patch } : node);
+    const title = nodeId === listing.rootId && patch.title !== undefined ? patch.title : listing.title;
+    void persist([{ ...listing, nodes, title, updatedAt: new Date().toISOString() }], []);
+  }
+
+  function approveAll(listing: ListingDraft) {
+    const nodes = listing.nodes.map((node) => node.status === "proposed" ? { ...node, status: "approved" as const } : node);
+    void persist([{ ...listing, nodes, updatedAt: new Date().toISOString() }], []);
+  }
+
+  /** Moves a node, its quotes and the links that still make sense to another listing draft (each node is in one listing). */
+  function moveNode(from: ListingDraft, nodeId: string, toLabel: string) {
+    const to = listings.find((listing) => listing.label === toLabel);
+    const node = from.nodes.find((n) => n.id === nodeId);
+    if (!to || !node || nodeId === from.rootId) return;
+    const now = new Date().toISOString();
+    const targetIds = new Set([...to.nodes.map((n) => n.id), nodeId]);
+    const nextFrom: ListingDraft = {
+      ...from,
+      updatedAt: now,
+      nodes: from.nodes.filter((n) => n.id !== nodeId),
+      edges: from.edges.filter((e) => e.src !== nodeId && e.dst !== nodeId),
+      provenance: from.provenance.filter((row) => row.nodeId !== nodeId),
+    };
+    const nextTo: ListingDraft = {
+      ...to,
+      updatedAt: now,
+      nodes: uniqueBy([...to.nodes, node], (n) => n.id),
+      edges: uniqueBy([...to.edges, ...from.edges.filter((e) => (e.src === nodeId || e.dst === nodeId) && targetIds.has(e.src) && targetIds.has(e.dst))], (e) => `${e.src}|${e.dst}|${e.type}`),
+      provenance: [...to.provenance, ...from.provenance.filter((row) => row.nodeId === nodeId)],
+    };
+    void persist([nextFrom, nextTo], []);
+    setNotice({ kind: "success", text: `Moved “${node.title}” to ${to.title}.` });
+  }
+
+  /** Builds the full-chat export (every turn model-checked, leak scan clean) and keeps its hash as the approval. */
+  async function approveFullChat(chat: DraftChat, consent: string) {
+    setBusy(`full:${chat.chatHash}`);
+    try {
+      const manualRedactions = chat.edits.added.map((text) => ({ pattern: text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), reason: "Removed by the seller" }));
+      const { jsonl } = await exportChats(chat.parsed, { modelCall: modelCall(), manualRedactions });
+      await persist([], [{ ...chat, fullChat: { sha256: sha256Text(jsonl), jsonl, consent, approvedAt: new Date().toISOString() } }]);
+      setNotice({ kind: "success", text: `The full chat is approved. It goes up after the publish, in its own signed request.` });
+    } catch (error) {
+      setNotice({ kind: "error", text: errorText(error, "The full chat couldn't be approved.") });
+    } finally {
+      setBusy("");
+    }
+  }
+
   function editRedaction(chatHash: string, edits: RedactionEdits) {
     const chat = chats.find((c) => c.chatHash === chatHash);
     if (chat) void persist([], [{ ...chat, edits }]);
@@ -225,19 +276,6 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
         onImport={(picked, target) => void importChats(picked, target)}
       />
 
-      {active ? (
-        <article className={styles.panel}>
-          <div className={styles.panelHead}>
-            <div><p className={styles.kicker}>{active.label}.{seller}</p><h2>{active.title}</h2></div>
-          </div>
-          <ul className={styles.listingChats}>
-            {activeChats.map((chat) => (
-              <li key={chat.chatHash}><PartnerLogo name="claude" size={14} /> {chat.title} <small>{chat.turnCount} turns · {formatTokens(chat.tokens)} tokens</small></li>
-            ))}
-          </ul>
-        </article>
-      ) : null}
-
       {activeChats.length ? <RedactionReview key={activeLabel} chats={activeChats} onEdit={editRedaction} /> : null}
 
       {active && activeChats.some((chat) => !chat.extracted) ? (
@@ -250,6 +288,20 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
             {busy === "extract" ? "Extracting…" : `Extract nodes from ${activeChats.filter((chat) => !chat.extracted).length} ${activeChats.filter((chat) => !chat.extracted).length === 1 ? "chat" : "chats"}`} <span>→</span>
           </button>
         </div>
+      ) : null}
+
+      {active ? (
+        <NodeReview
+          draft={active}
+          listings={listings}
+          chats={activeChats}
+          busy={busy}
+          onPatchNode={(nodeId, patch) => patchNode(active, nodeId, patch)}
+          onApproveAll={() => approveAll(active)}
+          onMove={(nodeId, to) => moveNode(active, nodeId, to)}
+          onApproveFullChat={(chat, consent) => void approveFullChat(chat, consent)}
+          onDropFullChat={(chat) => void persist([], [{ ...chat, fullChat: undefined }])}
+        />
       ) : null}
 
       {notice ? (
