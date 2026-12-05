@@ -237,7 +237,7 @@ export default function WalletPanel({
         <div className={styles.heading}>
           <div>
             <p className={styles.kicker}>WALLET</p>
-            <h3 id="wallet-panel-title">{connected && device?.name ? device.name : "Set up your wallet"}</h3>
+            <h3 id="wallet-panel-title">{connected && device?.name ? <em>{device.name}</em> : <>Set up your <em>wallet.</em></>}</h3>
           </div>
           <button type="button" className={styles.cancel} onClick={onClose}>Close</button>
         </div>

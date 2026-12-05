@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import WalletPanel, { formatHbar, WALLET_CHANGED } from "./WalletPanel";
 
 /** The header button: this browser's pocket balance, or "Wallet" before onboarding. It opens the wallet panel. */
@@ -34,7 +35,8 @@ export default function WalletButton() {
   return (
     <>
       <button type="button" className="walletButton" onClick={() => setOpen(true)} aria-haspopup="dialog">{label}</button>
-      {open ? <WalletPanel onClose={() => setOpen(false)} /> : null}
+      {/* Portal: inside the header nav, the landing page's nav styles would restyle the panel. */}
+      {open ? createPortal(<WalletPanel onClose={() => setOpen(false)} />, document.body) : null}
     </>
   );
 }

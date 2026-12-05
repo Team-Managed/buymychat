@@ -33,8 +33,10 @@
 .sharedHomeNav nav { display: flex; align-items: center; justify-content: flex-end; gap: 34px; }
 .sharedHomeNav nav a { color: var(--muted); font: 500 14px/1.4 var(--font-body); text-decoration: none; transition: color .15s ease; }
 .sharedHomeNav nav a:hover { color: var(--foreground); }
-.sharedHomeNav .walletButton { min-height: 34px; padding: 0 14px; border: 1px solid color-mix(in srgb, var(--foreground) 25%, transparent); border-radius: 999px; background: transparent; color: var(--foreground); font: 600 13px/1 var(--font-body); white-space: nowrap; cursor: pointer; }
-.sharedHomeNav .walletButton:hover { border-color: var(--accent); }
+/* Same as the landing's secondary button, small. Monospace because it shows a balance. */
+.sharedHomeNav .walletButton { min-height: 34px; padding: 0 13px; border: 1px solid var(--mint); border-radius: 3px; background: transparent; color: var(--mint-pale); font: 600 13px/1 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: nowrap; cursor: pointer; transition: border-color .16s, transform .16s; }
+.sharedHomeNav .walletButton:hover { border-color: var(--brand-red); transform: translateY(-1px); }
+.sharedHomeNav .walletButton:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 .home-footer.sharedHomeFooter { width: 100%; margin: 0; padding: 16px 0 12px; background: #000; }
 .sharedHomeFooter .footer-stage { width: 100%; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 760px) minmax(0, 1fr); align-items: center; gap: 0; }
