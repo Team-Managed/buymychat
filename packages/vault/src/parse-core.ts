@@ -36,7 +36,8 @@ type RawRecord = {
   tool_calls?: unknown;
 };
 
-// The source id each format hashes with. Antigravity's chats are `local-agent` today; BMC-78 adopts `antigravity`.
+// The source id each format hashes with. Antigravity's chats are `local-agent` in ChatMetadata until the import
+// switches to the adapters (BMC-78); its adapter's id, `antigravity`, is what it already hashes with.
 const SOURCE_IDS: Record<ChatMetadata["source"], string> = { "claude-code": "claude-code", "local-agent": "antigravity" };
 
 /** A chat's id: a hash of the source agent plus that agent's own session id (Agent context §9). */

@@ -1,4 +1,4 @@
-import { claudeCodeSessionId, parseClaudeCodeLines, type ParseOptions } from "./parse-core.ts";
+import { claudeCodeSessionId, parseAntigravityLines, parseClaudeCodeLines, type ParseOptions } from "./parse-core.ts";
 import type { Turn } from "./types.ts";
 
 // One source adapter per coding agent (BMC-78, Agent context §9). Everything that differs between agents lives
@@ -6,7 +6,7 @@ import type { Turn } from "./types.ts";
 // which of its tools work on the seller's own machine, so their output may stay in Chats (§7.14). Only an adapter
 // uses its agent's own field names. Finding the files is Node-only, so discovery stays in discover.ts.
 
-export type SourceId = "claude-code";
+export type SourceId = "claude-code" | "antigravity";
 
 export type ParsedLines = { turns: Turn[]; title?: string; sessionId: string };
 
@@ -29,4 +29,18 @@ export const claudeCodeSource: ChatSource = {
   parse: (lines, options) => parseClaudeCodeLines(lines, options),
 };
 
-export const CHAT_SOURCES: Record<SourceId, ChatSource> = { "claude-code": claudeCodeSource };
+/** Antigravity's lines carry no session id: discovery passes its conversation id. Ids hash with `antigravity`. */
+export const antigravitySource: ChatSource = {
+  id: "antigravity",
+  localTools: new Set([
+    "run_command", "command_status", "read_file", "view_file", "view_file_outline", "write_to_file",
+    "replace_file_content", "multi_replace_file_content", "list_dir", "find_by_name", "grep_search",
+  ]),
+  sessionId: (_lines, options) => {
+    if (!options?.sessionId) throw new Error("An Antigravity chat needs its conversation id from discovery.");
+    return options.sessionId;
+  },
+  parse: (lines, options = {}) => ({ turns: parseAntigravityLines(lines, options), sessionId: antigravitySource.sessionId(lines, options) }),
+};
+
+export const CHAT_SOURCES: Record<SourceId, ChatSource> = { "claude-code": claudeCodeSource, antigravity: antigravitySource };

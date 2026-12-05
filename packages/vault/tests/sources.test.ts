@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chatHash, parseChatTextWithMeta } from "../src/parse-core.ts";
+import { chatHash, parseAntigravityLines, parseChatTextWithMeta } from "../src/parse-core.ts";
 import { dropThirdPartyOutput } from "../src/chats-core.ts";
-import { CHAT_SOURCES, claudeCodeSource } from "../src/sources-core.ts";
+import { antigravitySource, CHAT_SOURCES, claudeCodeSource } from "../src/sources-core.ts";
 import type { Turn } from "../src/types.ts";
 
 // Source adapters (BMC-78). All values below are made up.
@@ -24,6 +24,22 @@ test("Claude Code behind ChatSource gives the same turns, title and chat id as b
   assert.equal(claudeCodeSource.sessionId(claudeCodeLines), "cc-1");
   assert.equal(after.turns[0]!.chatHash, chatHash("claude-code", "cc-1"));
   assert.equal(CHAT_SOURCES["claude-code"], claudeCodeSource);
+});
+
+test("Antigravity is the antigravity source, and its chat ids don't change", () => {
+  const lines = [
+    { step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", status: "DONE", created_at: "2026-12-06T10:00:00Z", content: "<USER_REQUEST>Why HBAR?</USER_REQUEST>" },
+    { step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: "2026-12-06T10:00:01Z", content: "Fees are fixed in USD." },
+  ].map((record) => JSON.stringify(record));
+  const parsed = antigravitySource.parse(lines, { sessionId: "ag-1" });
+  assert.deepEqual(parsed.turns, parseAntigravityLines(lines, { sessionId: "ag-1" }));
+  assert.equal(parsed.sessionId, "ag-1");
+  assert.equal(antigravitySource.id, "antigravity");
+  // Same hash as before the adapter: "local-agent" has always hashed as antigravity.
+  assert.equal(parsed.turns[0]!.chatHash, chatHash("local-agent", "ag-1"));
+  assert.ok(parsed.turns.length >= 2);
+  assert.throws(() => antigravitySource.parse(lines), /conversation id/);
+  assert.equal(CHAT_SOURCES.antigravity, antigravitySource);
 });
 
 test("the Chats allow list still keeps local tool output and drops everything else", () => {
