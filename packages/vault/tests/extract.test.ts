@@ -497,7 +497,7 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
     command: string;
     totals: { nodes: number; inputTokens: number; outputTokens: number };
   };
-  assert.equal(output.command, "ingest");
+  assert.equal(output.command, "import");
   assert.equal(output.totals.nodes, 4);
   assert.equal(output.totals.inputTokens, 210);
   assert.equal(output.totals.outputTokens, 55);

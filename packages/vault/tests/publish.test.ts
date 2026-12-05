@@ -130,8 +130,8 @@ test("vault publish signs the approved feature with the device key and posts it 
 
 test("a mistyped command stops with an error instead of falling back to a paid ingest", async () => {
   await assert.rejects(runCli(["publish"]), /Usage: vault publish/);
-  await assert.rejects(runCli(["trajectory"]), /Usage: vault trajectory/);
-  await assert.rejects(runCli(["trajectory", "exprot"]), /Usage: vault trajectory/);
+  await assert.rejects(runCli(["trajectory"]), /Usage: buymychat chats/);
+  await assert.rejects(runCli(["chats", "exprot"]), /Usage: buymychat chats/);
   await assert.rejects(runCli(["ingest", "oops"]), /Unknown argument "oops"/);
   await assert.rejects(runCli(["publish", "feat", "extra"]), /Unknown argument "extra"/);
 });

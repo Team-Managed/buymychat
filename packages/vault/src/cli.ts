@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline/promises";
-import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 import { DEFAULT_GRAPH_DB_REL, getNodeById, openGraphDb } from "./db.ts";
 import {
@@ -40,7 +39,7 @@ import type {
   Turn,
 } from "./types.ts";
 
-type CliCommand = "ingest" | "ingest-parse" | "trajectory-export" | "trajectory-approve" | "publish" | "review";
+type CliCommand = "import" | "ingest-parse" | "chats-export" | "chats-approve" | "publish" | "review";
 
 export type CliRuntimeOptions = {
   fetchFn?: typeof fetch;
@@ -87,7 +86,7 @@ type RedactionSettings = {
 
 function parseCliArgs(argv: string[]): CliOptions {
   const opts: CliOptions = {
-    command: "ingest",
+    command: "import",
     source: "claude-code",
     repoRoot: process.cwd(),
     dbPath: DEFAULT_GRAPH_DB_REL,
@@ -100,15 +99,15 @@ function parseCliArgs(argv: string[]): CliOptions {
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "ingest" || arg === "ingest-parse") {
+    if (i === 0 && (arg === "import" || arg === "ingest-parse")) {
       opts.command = arg;
-    } else if (arg === "trajectory") {
+    } else if (i === 0 && arg === "chats") {
       const sub = argv[++i];
       if (sub !== "export" && sub !== "approve") {
-        throw new Error("Usage: vault trajectory <export|approve>. Run vault --help.");
+        throw new Error("Usage: buymychat chats <export|approve>. Run buymychat --help.");
       }
-      opts.command = sub === "export" ? "trajectory-export" : "trajectory-approve";
-    } else if (arg === "publish" || arg === "review") {
+      opts.command = sub === "export" ? "chats-export" : "chats-approve";
+    } else if (i === 0 && (arg === "publish" || arg === "review")) {
       opts.command = arg;
     } else if (arg === "--listing" && argv[i + 1]) {
       opts.listing = argv[++i]!.toLowerCase();
@@ -152,27 +151,26 @@ function parseCliArgs(argv: string[]): CliOptions {
     } else if (arg === "--help" || arg === "-h") {
       console.log(
         [
-          "Usage: vault <ingest|ingest-parse> [--source claude-code|local-agent] [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--feature-id <id> [--feature-title <title>]] [--conversation <id>] [--file <path>] [--limit <n>] [--out <data/out.json>]",
-          "       vault trajectory export [--conversation <id>] [--file <path>] [--limit <n>]",
-          '       vault trajectory approve <chatHash> --consent "Name One,Name Two"',
-          "       vault review [--db <data/graph.sqlite>]               list features with their proposed, approved and rejected node counts",
-          "       vault review <featureId>                              approve or reject the feature's proposed nodes one at a time",
-          "       vault review <featureId> [--reject <nodeId>]... [--approve-all]   no prompts: reject those nodes, then approve the rest",
-          "       vault publish <featureId> --listing <name.your-ens.eth> [--project <project.your-ens.eth>] [--db <data/graph.sqlite>]",
-          "       vault login --name <your-ens.eth> [--fund <hbar>]   approve this computer as a device in MetaMask",
-          "       vault device                                        show this device, its approval and its pocket",
-          "       vault refill <hbar>                                 top up this device's pocket from the owner's refill budget",
-          "       vault logout                                        return the pocket's HBAR to the owner and remove this device",
+          "Usage: buymychat import [--source claude-code|local-agent] [--repo <dir>] [--db <data/graph.sqlite>] [--project-id <id>] [--feature-id <id> [--feature-title <title>]] [--conversation <id>] [--file <path>] [--limit <n>]",
+          "       buymychat chats export [--conversation <id>] [--file <path>] [--limit <n>]",
+          '       buymychat chats approve <chatHash> --consent "Name One,Name Two"',
+          "       buymychat review [<featureId> [--reject <nodeId>]... [--approve-all]]",
+          "       buymychat publish <featureId> --listing <name.your-ens.eth> [--project <project.your-ens.eth>]",
+          "       buymychat connect --name <your-ens.eth> [--fund <hbar>]   connect this computer as a device in MetaMask",
+          "       buymychat status                                          this device, its approval and its pocket",
+          "       buymychat topup <hbar>                                    top up this device's pocket from the wallet's budget",
+          "       buymychat disconnect                                      return the pocket's HBAR to the wallet and remove this device",
+          "       (vault and the old names ingest, login, logout, refill, device and trajectory still work)",
         ].join("\n"),
       );
       process.exit(0);
     } else if (!arg!.startsWith("-") && (opts.command === "publish" || opts.command === "review") && !opts.featureId) {
       opts.featureId = arg;
-    } else if (!arg!.startsWith("-") && opts.command === "trajectory-approve" && !opts.chatHash) {
+    } else if (!arg!.startsWith("-") && opts.command === "chats-approve" && !opts.chatHash) {
       opts.chatHash = arg;
     } else {
       // Never fall back to the default command: a mistyped publish must not start a paid import.
-      throw new Error(`Unknown argument "${arg}". Run vault --help.`);
+      throw new Error(`Unknown argument "${arg}". Run buymychat --help.`);
     }
   }
   return opts;
@@ -317,10 +315,21 @@ async function reviewInteractively(db: DatabaseSync, featureId: string): Promise
   console.log(`Next: vault publish ${featureId} --listing <name.your-ens.eth>`);
 }
 
-// Handled by device-cli.ts, which is loaded only for these, so the rest of the vault never loads the Hedera SDK.
-const DEVICE_COMMANDS = new Set(["login", "device", "refill", "logout"]);
+// Handled by device-cli.ts, which is loaded only for these, so the rest of the CLI never loads the Hedera SDK.
+const DEVICE_COMMANDS = new Set(["connect", "status", "topup", "disconnect"]);
 
-export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): Promise<number> {
+/** The names before BMC-64 (Agent context §9), still accepted so older docs and scripts keep working. */
+export const OLD_COMMAND_NAMES: Record<string, string> = {
+  ingest: "import",
+  login: "connect",
+  logout: "disconnect",
+  refill: "topup",
+  device: "status",
+  trajectory: "chats",
+};
+
+export async function runCli(givenArgv: string[], runtime: CliRuntimeOptions = {}): Promise<number> {
+  const argv = givenArgv[0] && OLD_COMMAND_NAMES[givenArgv[0]] ? [OLD_COMMAND_NAMES[givenArgv[0]]!, ...givenArgv.slice(1)] : givenArgv;
   if (DEVICE_COMMANDS.has(argv[0] ?? "")) {
     loadRepoEnv(process.cwd());
     const { runDeviceCli } = await import("./device-cli.ts");
@@ -390,12 +399,12 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
     return 0;
   }
 
-  if (opts.command === "trajectory-approve") {
+  if (opts.command === "chats-approve") {
     if (!opts.chatHash) {
-      throw new Error('Name the chat: vault trajectory approve <chatHash> --consent "Name One,Name Two"');
+      throw new Error('Name the chat: buymychat chats approve <chatHash> --consent "Name One,Name Two"');
     }
     const approval = approveChats(opts.chatHash, opts.consent, chatsFiles);
-    console.log(JSON.stringify({ command: "trajectory approve", ...approval }, null, 2));
+    console.log(JSON.stringify({ command: "chats approve", ...approval }, null, 2));
     return 0;
   }
 
@@ -421,7 +430,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
     keepTerms: loadKeepList(path.join(opts.repoRoot, "data", "keep.json")),
   };
 
-  if (opts.command === "trajectory-export") {
+  if (opts.command === "chats-export") {
     const exported: Array<Record<string, unknown>> = [];
     let refused = 0;
     for (const chat of targetChats) {
@@ -440,7 +449,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
           review: path.relative(opts.repoRoot, written.markdownPath),
           jsonl: path.relative(opts.repoRoot, written.jsonlPath),
           sha256: written.sha256,
-          next: `vault trajectory approve ${written.chatHash} --consent "Name One,Name Two"`,
+          next: `buymychat chats approve ${written.chatHash} --consent "Name One,Name Two"`,
         });
       } catch (error) {
         if (!(error instanceof ChatsRefused)) throw error;
@@ -448,11 +457,11 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
         console.error(`Refused chat ${chat.sessionId.slice(0, 8)}…: ${error.message}`);
       }
     }
-    console.log(JSON.stringify({ command: "trajectory export", exported, refused }, null, 2));
+    console.log(JSON.stringify({ command: "chats export", exported, refused }, null, 2));
     return refused > 0 ? 1 : 0;
   }
 
-  if (opts.command === "ingest") {
+  if (opts.command === "import") {
     const db = openGraphDb(opts.dbPath, opts.repoRoot);
     try {
       // Checked before the loop: redaction already calls the model, and a mistyped ID must cost nothing.
@@ -510,7 +519,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
       console.log(
         JSON.stringify(
           {
-            command: "ingest",
+            command: "import",
             discoverySource: discovery.source,
             dbPath: path.isAbsolute(opts.dbPath)
               ? path.relative(opts.repoRoot, opts.dbPath) || path.basename(opts.dbPath)
@@ -600,16 +609,4 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
   );
 
   return totalLeaks > 0 ? 1 : 0;
-}
-
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  runCli(process.argv.slice(2))
-    .then((code) => {
-      process.exitCode = code;
-    })
-    .catch((err: unknown) => {
-      const msg = err instanceof Error ? err.message : "Unknown error";
-      console.error(`Vault CLI error: ${msg}`);
-      process.exitCode = 1;
-    });
 }
