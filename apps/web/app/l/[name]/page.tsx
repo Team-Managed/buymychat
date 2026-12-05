@@ -6,10 +6,11 @@ import BrowserPurchaseActions from "@/components/BrowserPurchaseActions";
 import { SyntheticBadge } from "@/components/ui/domain";
 import RecentListingSales from "./recent-sales";
 import styles from "./listing-purchase.module.css";
+import { readAskPrice } from "@/lib/listing-ens";
 import { publicApiUrl } from "@/lib/public-api";
 
 type Preview = {
-  feature: { listing: string; owner: string; project: string; title: string | null; synthetic: boolean; nodeCount: number };
+  feature: { listing: string; seller: string; project: string; title: string | null; synthetic: boolean; nodeCount: number };
   nodes: Array<{ id: string; type: string; title: string }>;
   edges: Array<{ src: string; dst: string; type: string }>;
 };
@@ -30,7 +31,7 @@ async function readEnsRecords(nameInput: string): Promise<ListingEnsRecords> {
     const name = normalize(nameInput);
     const [description, askPrice, packPrice, tags, synthetic, project] = await Promise.all([
       ensClient.getEnsText({ name, key: "description" }),
-      ensClient.getEnsText({ name, key: "eth.buymychat.price" }),
+      readAskPrice(ensClient, name),
       ensClient.getEnsText({ name, key: "eth.buymychat.pack_price" }),
       ensClient.getEnsText({ name, key: "eth.buymychat.tags" }),
       ensClient.getEnsText({ name, key: "eth.buymychat.synthetic" }),
@@ -84,7 +85,7 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
           <p className={styles.name}>{preview.feature.listing}</p>
           <p className={styles.summary}>{records.description || `${preview.feature.nodeCount} approved graph nodes. Preview shows titles and relationships only; paid content is delivered after x402 settlement.`}</p>
           <div className={styles.recordSummary}>
-            <span><small>Seller</small><b>{preview.feature.owner}</b></span>
+            <span><small>Seller</small><b>{preview.feature.seller}</b></span>
             <span><small>Project</small><b>{project || "—"}</b></span>
             {records.askPrice ? <span><small>Ask price</small><b>${records.askPrice} USD</b></span> : null}
             {records.packPrice ? <span><small>Pack price</small><b>${records.packPrice} USD</b></span> : null}
