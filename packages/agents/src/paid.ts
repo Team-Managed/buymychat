@@ -17,7 +17,7 @@ import { HttpError, sepoliaClient, type EnsReader } from "./auth.ts";
 import { askListing, MAX_QUESTION_CHARS, packListing } from "./knowledge.ts";
 import { respond, type HandlerResult } from "./publish.ts";
 import { recordSale, type SaleKind } from "./sales.ts";
-import { RECORD_KEYS } from "./ens-records.ts";
+import { RECORD_KEYS } from "@buymychat/wallet/ens-records";
 import { isFreeName } from "./names.ts";
 import { findListing } from "./store.ts";
 

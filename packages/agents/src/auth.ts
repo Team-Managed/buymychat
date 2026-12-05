@@ -12,7 +12,7 @@ import {
   type SignedModelCall,
   type SignedPublish,
 } from "@buymychat/vault";
-import { RECORD_KEYS } from "./ens-records.ts";
+import { RECORD_KEYS } from "@buymychat/wallet/ens-records";
 
 // One verifier for every signed seller request: POST /api/publish and the hosted model calls (BMC-47).
 

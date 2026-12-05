@@ -2,7 +2,8 @@ import { bytesToHex, encodeFunctionData, isAddressEqual, parseAbi, zeroAddress, 
 import { normalize, packetToBytes } from "viem/ens";
 
 // A listing's and a project's ENS records (BMC-60, Agent context §7.8), built in one place for the web, the CLI and
-// the MCP. Browser-safe: no key, no env, no Node. It returns plain { to, data } transactions for the seller's own
+// the MCP. It sits in the wallet package because all three (and agents) depend on it; the vault CLI can't depend on
+// agents. Browser-safe: no key, no env, no Node. It returns plain { to, data } transactions for the seller's own
 // wallet to sign (MetaMask in the browser, or the local signing page for the CLI and MCP), so the same calls could
 // also go through BMC-55's governed account.
 
@@ -286,6 +287,21 @@ async function nameRecordCalls(client: EnsChain, wallet: Address, seller: string
 export async function listingRecordCalls(input: ListingRecordInput, chain: { client: EnsChain; wallet: Address }) {
   const { listing, texts } = listingTexts(input);
   return { listing, texts, ...(await nameRecordCalls(chain.client, chain.wallet, checkName(input.seller), listing, texts)) };
+}
+
+export type Prices = { askPriceUsd?: string; packPriceUsd?: string; chatsPriceUsd?: string };
+
+/** "Change price": rewrites only a published listing's three price records. A missing price takes that product off sale. */
+export async function priceCalls(listing: string, prices: Prices, chain: { client: EnsChain }): Promise<EnsCall[]> {
+  const name = checkName(listing, "Listing");
+  const texts = {
+    [RECORD_KEYS.askPrice]: checkPrice(prices.askPriceUsd, "Ask"),
+    [RECORD_KEYS.packPrice]: checkPrice(prices.packPriceUsd, "Pack"),
+    [RECORD_KEYS.chatsPrice]: checkPrice(prices.chatsPriceUsd, "Chats"),
+  };
+  const { owner, resolver } = await locateName(chain.client, name);
+  if (owner === zeroAddress || resolver === zeroAddress) throw new RecordError(`${name} has no ENS records yet. Publish it first.`);
+  return [setTextsCall(resolver, name, texts)];
 }
 
 /** Empties every record a listing may carry, retired keys included, for "Also clear the ENS records" after a withdraw (BMC-80). */

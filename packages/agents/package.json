@@ -15,10 +15,6 @@
       "types": "./dist/paid.d.ts",
       "default": "./dist/paid.js"
     },
-    "./ens-records": {
-      "types": "./dist/ens-records.d.ts",
-      "default": "./dist/ens-records.js"
-    },
     "./broker": {
       "types": "./dist/broker.d.ts",
       "default": "./dist/broker.js"

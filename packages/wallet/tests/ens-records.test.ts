@@ -10,6 +10,7 @@ import {
   listingRecordCalls,
   listingTexts,
   membersCalls,
+  priceCalls,
   projectRecordCalls,
   RecordError,
   RETIRED_KEYS,
@@ -124,6 +125,12 @@ test("clearing a listing empties its records and the retired ones, and members a
   assert.ok(sets.every((args) => args[2] === ""));
   assert.ok(sets.some((args) => args[1] === "eth.buymychat.hedera_account"));
   assert.deepEqual(await clearListingCalls("gone.alice.buymychat.eth", { client: fakeChain(names) }), []);
+
+  const [price] = await priceCalls("x402-hedera.alice.buymychat.eth", { packPriceUsd: "0.3" }, { client: fakeChain(names) });
+  const prices = (decodeFunctionData({ abi: resolverAbi, data: price!.data }).args[0] as `0x${string}`[]).map((c) => decodeFunctionData({ abi: resolverAbi, data: c }).args.slice(1));
+  assert.deepEqual(prices, [["eth.buymychat.ask_price", ""], ["eth.buymychat.pack_price", "0.3"], ["eth.buymychat.chats_price", ""]]);
+  await assert.rejects(priceCalls("gone.alice.buymychat.eth", { askPriceUsd: "1" }, { client: fakeChain(names) }), /Publish it first/);
+  await assert.rejects(priceCalls("x402-hedera.alice.buymychat.eth", { askPriceUsd: "free" }, { client: fakeChain(names) }), RecordError);
 
   const [members] = await membersCalls("x402-hedera.alice.buymychat.eth", ["kunal.buymychat.eth", " ", "Tyra.buymychat.eth", "kunal.buymychat.eth"], { client: fakeChain(names) });
   const [set] = (decodeFunctionData({ abi: resolverAbi, data: members!.data }).args[0] as `0x${string}`[]).map((c) => decodeFunctionData({ abi: resolverAbi, data: c }).args);

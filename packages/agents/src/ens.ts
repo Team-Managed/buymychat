@@ -31,7 +31,7 @@ import {
   normalize,
   packetToBytes,
 } from "viem/ens";
-import { RECORD_KEYS } from "./ens-records.ts";
+import { RECORD_KEYS } from "@buymychat/wallet/ens-records";
 
 export const DEFAULT_ENS_PARENT_NAME = "buymychat.eth";
 export const DEFAULT_SEPOLIA_RPC_URL = "https://ethereum-sepolia-rpc.publicnode.com";
