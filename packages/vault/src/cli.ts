@@ -13,6 +13,7 @@ import { sellerCredentials, postToApi } from "./api.ts";
 import { importChatToDb } from "./extract-node.ts";
 import { parseChatFileWithMeta } from "./parse.ts";
 import { buildPublishBody, defaultProjectName } from "./publish.ts";
+import { checkListingRecords, parseLinks, writeListingRecords, writePrices, type RecordsRuntime } from "./records-cli.ts";
 import { approveAll, listFeatureReviews, proposedNodes, rejectNodes, ReviewRefused, setReviewStatus, type ReviewItem } from "./review.ts";
 import { signPublish } from "./sign.ts";
 import {
@@ -40,10 +41,12 @@ import type {
   Turn,
 } from "./types.ts";
 
-type CliCommand = "ingest" | "ingest-parse" | "trajectory-export" | "trajectory-approve" | "publish" | "review";
+type CliCommand = "ingest" | "ingest-parse" | "trajectory-export" | "trajectory-approve" | "publish" | "review" | "price";
 
 export type CliRuntimeOptions = {
   fetchFn?: typeof fetch;
+  /** Tests stand in for Sepolia and the signing page. */
+  records?: RecordsRuntime;
 };
 
 type CliOptions = {
@@ -65,6 +68,14 @@ type CliOptions = {
   project?: string;
   approveAll: boolean;
   reject: string[];
+  /** ENS records (BMC-60): USD prices, tags, GitHub repo and links. */
+  ask?: string;
+  pack?: string;
+  chats?: string;
+  tags?: string;
+  github?: string;
+  links: string[];
+  recordsOnly: boolean;
 };
 
 type ProcessedChatReport = {
@@ -96,6 +107,8 @@ function parseCliArgs(argv: string[]): CliOptions {
     consent: [],
     approveAll: false,
     reject: [],
+    links: [],
+    recordsOnly: false,
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -108,8 +121,14 @@ function parseCliArgs(argv: string[]): CliOptions {
         throw new Error("Usage: vault trajectory <export|approve>. Run vault --help.");
       }
       opts.command = sub === "export" ? "trajectory-export" : "trajectory-approve";
-    } else if (arg === "publish" || arg === "review") {
+    } else if (arg === "publish" || arg === "review" || arg === "price") {
       opts.command = arg;
+    } else if ((arg === "--ask" || arg === "--pack" || arg === "--chats" || arg === "--tags" || arg === "--github") && argv[i + 1] !== undefined) {
+      opts[arg.slice(2) as "ask" | "pack" | "chats" | "tags" | "github"] = argv[++i]!;
+    } else if (arg === "--link" && argv[i + 1]) {
+      opts.links.push(argv[++i]!);
+    } else if (arg === "--records-only") {
+      opts.recordsOnly = true;
     } else if (arg === "--listing" && argv[i + 1]) {
       opts.listing = argv[++i]!.toLowerCase();
     } else if (arg === "--project" && argv[i + 1]) {
@@ -159,6 +178,9 @@ function parseCliArgs(argv: string[]): CliOptions {
           "       vault review <featureId>                              approve or reject the feature's proposed nodes one at a time",
           "       vault review <featureId> [--reject <nodeId>]... [--approve-all]   no prompts: reject those nodes, then approve the rest",
           "       vault publish <featureId> --listing <name.your-ens.eth> [--project <project.your-ens.eth>] [--db <data/graph.sqlite>]",
+          '            [--ask <usd>] [--pack <usd>] [--chats <usd>] [--tags "a,b"] [--github owner/repo] [--link "Docs=https://…"]... [--records-only]',
+          "            then writes the listing's ENS records from your wallet in MetaMask; a missing price means not for sale",
+          "       vault price <label> [--ask <usd>] [--pack <usd>] [--chats <usd>]   change a published listing's prices in MetaMask",
           "       vault login --name <your-ens.eth> [--fund <hbar>]   approve this computer as a device in MetaMask",
           "       vault device                                        show this device, its approval and its pocket",
           "       vault refill <hbar>                                 top up this device's pocket from the owner's refill budget",
@@ -166,7 +188,7 @@ function parseCliArgs(argv: string[]): CliOptions {
         ].join("\n"),
       );
       process.exit(0);
-    } else if (!arg!.startsWith("-") && (opts.command === "publish" || opts.command === "review") && !opts.featureId) {
+    } else if (!arg!.startsWith("-") && (opts.command === "publish" || opts.command === "review" || opts.command === "price") && !opts.featureId) {
       opts.featureId = arg;
     } else if (!arg!.startsWith("-") && opts.command === "trajectory-approve" && !opts.chatHash) {
       opts.chatHash = arg;
@@ -384,9 +406,44 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
     } finally {
       db.close();
     }
-    const signed = await signPublish(body, creds.account);
-    const reply = await postToApi<Record<string, unknown>>(creds.apiUrl, "/api/publish", signed, runtime.fetchFn);
-    console.log(JSON.stringify({ command: "publish", ...reply }, null, 2));
+    const listing = opts.listing;
+    const records = {
+      seller: creds.seller,
+      label: listing.slice(0, -creds.seller.length - 1),
+      title: body.nodes.find((node) => node.id === body.featureId)!.title,
+      askPriceUsd: opts.ask,
+      packPriceUsd: opts.pack,
+      chatsPriceUsd: opts.chats,
+      tags: opts.tags,
+      synthetic: body.synthetic,
+      project: body.project,
+      github: opts.github,
+      links: parseLinks(opts.links),
+      apiUrl: creds.apiUrl,
+    };
+    checkListingRecords(records); // a bad price stops here, before anything is published
+    // Our API first: if it refuses, nothing is written to ENS (BMC-60).
+    const reply = opts.recordsOnly
+      ? { listing, recordsOnly: true }
+      : await postToApi<Record<string, unknown>>(creds.apiUrl, "/api/publish", await signPublish(body, creds.account), runtime.fetchFn);
+    let written;
+    try {
+      written = await writeListingRecords(records, creds.wallet, runtime.records);
+    } catch (error) {
+      console.log(JSON.stringify({ command: "publish", ...reply, records: "not written" }, null, 2));
+      const retry = `vault publish ${opts.featureId} --listing ${listing} --records-only`;
+      throw new Error(`${listing} is published but not priced: ${error instanceof Error ? error.message : String(error)}\nRetry the ENS step with: ${retry} (and the same prices)`);
+    }
+    console.log(JSON.stringify({ command: "publish", ...reply, records: written.transactions }, null, 2));
+    return 0;
+  }
+
+  if (opts.command === "price") {
+    if (!opts.featureId) throw new Error("Usage: vault price <label> [--ask <usd>] [--pack <usd>] [--chats <usd>]");
+    const creds = sellerCredentials();
+    const listing = opts.featureId.includes(".") ? opts.featureId.toLowerCase() : `${opts.featureId.toLowerCase()}.${creds.seller}`;
+    const written = await writePrices(listing, { askPriceUsd: opts.ask, packPriceUsd: opts.pack, chatsPriceUsd: opts.chats }, creds.wallet, runtime.records);
+    console.log(JSON.stringify({ command: "price", listing, records: written.transactions }, null, 2));
     return 0;
   }
 
