@@ -32,7 +32,6 @@ import {
   formatEnsip28AccountKey,
   hederaEntityToEvmAddress,
   listingInputFromFeatureNode,
-  mergeListingsIndex,
   ownerOptionsFromFlags,
   normalizeEnsName,
   parseAgentRecords,
@@ -152,7 +151,6 @@ test("parseListingRecords and parseAgentRecords extract typed fields and validat
       "agent-context": "Sells BuildMyChat knowledge slices",
       "agent-endpoint[mcp]": "https://mcp.example",
       "eth.buymychat.synthetic": "false",
-      "eth.buymychat.listings": "x402.kunal.buymychat.eth, ens.kunal.buymychat.eth",
       "eth.buymychat.hedera_account": "0.0.11712677",
       "eth.buymychat.hedera_asset": "0.0.0",
     },
@@ -163,7 +161,6 @@ test("parseListingRecords and parseAgentRecords extract typed fields and validat
   assert.equal(agent.mcpEndpoint, "https://mcp.example");
   assert.equal(agent.hederaAccountId, "0.0.11712677");
   assert.equal(agent.hederaAssetId, "0.0.0");
-  assert.deepEqual(agent.listings, ["x402.kunal.buymychat.eth", "ens.kunal.buymychat.eth"]);
 });
 
 test("createEnsReadCache caches values for 60s TTL and refreshes after expiration", async () => {
@@ -243,7 +240,7 @@ test("ENSv2 role bitmaps, deterministic salts, and VerifiableFactory proxy init 
   assert.deepEqual(decodedRes.args[1], []);
 });
 
-test("buildListingRecordsPreview, listingInputFromFeatureNode, mergeListingsIndex, and batch calls build exact records", () => {
+test("buildListingRecordsPreview, listingInputFromFeatureNode, and batch calls build exact records", () => {
   const input = listingInputFromFeatureNode(
     {
       id: "a5be3ce3ecb5",
@@ -287,10 +284,6 @@ test("buildListingRecordsPreview, listingInputFromFeatureNode, mergeListingsInde
     /Invalid listing price/,
   );
 
-  assert.equal(
-    mergeListingsIndex("a.kunal.buymychat.eth, B.kunal.buymychat.eth", "b.kunal.buymychat.eth"),
-    "a.kunal.buymychat.eth,b.kunal.buymychat.eth",
-  );
 
   const batchCalls = buildRecordsBatchCalls(preview.ens, {
     texts: preview.texts,

@@ -6,8 +6,8 @@ import {
   buildSeedTreePlan,
   delegateSubtreeAccess,
   ownerOptionsFromFlags,
-  listListings,
   readAgent,
+  readListing,
   seedBuymychatEnsTree,
   verifySubtreePermissions,
   type SeedTreePlanOptions,
@@ -217,7 +217,6 @@ async function main(): Promise<void> {
           created: l.subname.created,
           resolver: l.subname.resolver,
           recordsTxHash: l.recordsTxHash,
-          parentIndexTxHash: l.parentIndexTxHash,
           txCount: l.txHashes.length,
         })),
         delegations,
@@ -231,10 +230,10 @@ async function main(): Promise<void> {
     const verifiedAgents = await Promise.all(
       result.agents.map((a) => readAgent(a.ens, { useCache: false })),
     );
-    const verifiedListings = await listListings({
-      parentName: result.parentName,
-      useCache: false,
-    });
+    // Read back exactly the listings this run seeded; the store, not an ENS scan, is the index of listings.
+    const verifiedListings = await Promise.all(
+      result.listings.map((l) => readListing(l.ens, { useCache: false })),
+    );
     console.log(
       JSON.stringify(
         {
@@ -245,7 +244,6 @@ async function main(): Promise<void> {
                   synthetic: a.synthetic,
                   url: a.url,
                   hederaAccountId: a.hederaAccountId,
-                  listings: a.listings,
                   resolver: a.resolver,
                 }
               : null,
