@@ -9,7 +9,7 @@ import {
   withTransaction,
   type UpsertNodeInput,
 } from "./db.ts";
-import { callOpenAiJson, type OpenAiClientOptions } from "./openai.ts";
+import { callModel, type JsonSchemaRequest, type OpenAiClientOptions } from "./openai.ts";
 import { scanForLeaks, type RedactedSessionMeta } from "./redact.ts";
 import type {
   ExtractionUsage,
@@ -567,6 +567,23 @@ function accumulateExtractedPayload(
   }
 }
 
+/** What an extraction call sends: one chunk of redacted turns. */
+export type ExtractionInput = { sessionHash: string; chunk: string; turns: string };
+
+/** Builds the extraction request. The hosted API runs this too, so the prompt stays on the server. */
+export function buildExtractionRequest(input: ExtractionInput): JsonSchemaRequest {
+  if (typeof input?.sessionHash !== "string" || typeof input.chunk !== "string" || typeof input.turns !== "string") {
+    throw new TypeError("Invalid extraction input");
+  }
+  return {
+    name: EXTRACTION_SCHEMA_NAME,
+    schema: EXTRACTION_OUTPUT_SCHEMA,
+    system: EXTRACTION_SYSTEM_PROMPT,
+    user: `Session hash: ${input.sessionHash}\nChunk ${input.chunk}\nRedacted turns:\n${input.turns}`,
+    maxTokens: EXTRACTION_MAX_TOKENS,
+  };
+}
+
 export async function extractSession(
   session: RedactedSession,
   options: ExtractOptions = {},
@@ -623,14 +640,10 @@ export async function extractSession(
   const turnTimestampById = new Map<string, string>(turns.map((t) => [t.id, t.timestamp]));
 
   for (const chunk of chunks) {
-    const reply = await callOpenAiJson(
-      {
-        name: EXTRACTION_SCHEMA_NAME,
-        schema: EXTRACTION_OUTPUT_SCHEMA,
-        system: EXTRACTION_SYSTEM_PROMPT,
-        user: `Session hash: ${meta.sessionHash}\nChunk ${chunk.index + 1}/${chunks.length}\nRedacted turns:\n${chunk.serializedPrompt}`,
-        maxTokens: EXTRACTION_MAX_TOKENS,
-      },
+    const reply = await callModel(
+      "extract",
+      { sessionHash: meta.sessionHash, chunk: `${chunk.index + 1}/${chunks.length}`, turns: chunk.serializedPrompt },
+      buildExtractionRequest,
       options,
     );
 

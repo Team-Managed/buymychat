@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { callOpenAiJson, type OpenAiClientOptions } from "./openai.ts";
+import { callModel, type JsonSchemaRequest, type OpenAiClientOptions } from "./openai.ts";
 import { hashSessionId } from "./parse.ts";
 import type {
   ManualRedactionRule,
@@ -982,6 +982,38 @@ const REVIEW_MAX_TOKENS = 16_000;
 
 type ReviewItem = { turnId: string; text: string };
 
+/** What a redaction review sends: one batch of rule-redacted text, plus the names that are public. */
+export type ReviewInput = { batch: ReviewItem[]; projectName?: string; publicNames: string[] };
+
+const isStringList = (value: unknown, max: number) =>
+  Array.isArray(value) && value.length <= max && value.every((item) => typeof item === "string" && item.length <= 200);
+
+/** Builds the review request. The hosted API runs this too, so the prompt stays on the server. */
+export function buildReviewRequest(input: ReviewInput): JsonSchemaRequest {
+  const valid =
+    Array.isArray(input?.batch) &&
+    input.batch.every((item) => typeof item?.turnId === "string" && typeof item?.text === "string") &&
+    isStringList(input.publicNames, 500) &&
+    (input.projectName === undefined || (typeof input.projectName === "string" && input.projectName.length <= 200));
+  if (!valid) {
+    throw new TypeError("Invalid redaction review input");
+  }
+  const system = [
+    REVIEW_PROMPT,
+    input.projectName ? `This session is from the project "${input.projectName}".` : "",
+    input.publicNames.length > 0 ? `These names are public, so never list them: ${input.publicNames.join(", ")}.` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  return {
+    name: "redaction_review",
+    schema: REVIEW_SCHEMA,
+    system,
+    user: JSON.stringify(input.batch),
+    maxTokens: REVIEW_MAX_TOKENS,
+  };
+}
+
 function buildReviewBatches(turns: Turn[], mask: (text: string) => string): ReviewItem[][] {
   const items: ReviewItem[] = [];
   for (const turn of turns) {
@@ -1087,7 +1119,7 @@ function finalizeReview(
 }
 
 export type ReviewedRedactionResult = RedactionResult & {
-  /** Turns the model did not review (no OPENAI_API_KEY, or its request failed). They keep the rules-only result. */
+  /** Turns the model did not review (no model access, or its request failed). They keep the rules-only result. */
   unreviewedTurnIds: string[];
   reviewError?: string;
 };
@@ -1109,28 +1141,16 @@ export async function redactWithPii(
     text.replace(markerRe, (_match, id: string) => `⟦T${id} ${tokenOutline(held.values[Number(id)]!)}⟧`),
   );
 
-  const apiKey = options.apiKey ?? process.env.OPENAI_API_KEY;
   // Compared without case or punctuation, so "BuyMyChat" matches the package name "buymychat".
   const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
   const publicNames = [options.projectName, ...(options.keepTerms ?? [])].filter((name): name is string => Boolean(name));
   const isPublic = new Set(publicNames.map(normalize));
-  const prompt = [
-    REVIEW_PROMPT,
-    options.projectName ? `This session is from the project "${options.projectName}".` : "",
-    publicNames.length > 0 ? `These names are public, so never list them: ${publicNames.join(", ")}.` : "",
-  ]
-    .filter(Boolean)
-    .join("\n\n");
 
   const review = async (batch: ReviewItem[]): Promise<ReturnType<typeof parseReview>> => {
-    const reply = await callOpenAiJson(
-      {
-        name: "redaction_review",
-        schema: REVIEW_SCHEMA,
-        system: prompt,
-        user: JSON.stringify(batch),
-        maxTokens: REVIEW_MAX_TOKENS,
-      },
+    const reply = await callModel(
+      "redact",
+      { batch, ...(options.projectName ? { projectName: options.projectName } : {}), publicNames },
+      buildReviewRequest,
       options,
     );
     if (reply.finishReason === "length" && batch.length > 1) {
@@ -1152,9 +1172,6 @@ export async function redactWithPii(
   let reviewError: string | undefined;
   for (const batch of batches) {
     try {
-      if (!apiKey) {
-        throw new Error("OPENAI_API_KEY is not set, so names were not checked and held tokens were redacted");
-      }
       const result = await review(batch);
       // The model sometimes still lists a public name; drop those findings.
       findings.push(...result.findings.filter((f) => !isPublic.has(normalize(f.exactSubstring))));
