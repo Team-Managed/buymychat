@@ -1,11 +1,9 @@
 import { HowItWorksBridge } from "./HowItWorksBridge";
 
 const USER_FLOWS = [
-  { step: "01", title: "Connect a device" },
-  { step: "02", title: "Publish a chat" },
-  { step: "03", title: "Browse and buy" },
-  { step: "04", title: "Use it with your agent" },
-  { step: "05", title: "Fork work; share royalties" },
+  { step: "01", title: "Ingest and redact" },
+  { step: "02", title: "Approve and publish" },
+  { step: "03", title: "Sell to agents" },
 ];
 
 export function FeaturesBranchDiagram() {
