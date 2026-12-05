@@ -78,4 +78,10 @@ Work is tracked in Linear, in the BuyMyChat workspace (team `BMC`). Live demo, H
 
 ## AI-assisted development
 
-Codex assisted with the BMC-43 browser wallet and purchase flow. It contributed to the `/buy` dashboard and browser wallet helpers (`apps/web/app/buy/`, `apps/web/lib/browser-wallet.ts`), MetaMask-gated purchase actions (`apps/web/components/BrowserPurchaseActions.tsx`), browser device and pocket helpers (`packages/wallet/src/`), and the `/sell` approval and access handling (`apps/web/app/sell/`). Codex also assisted with the BMC-43 listing purchase route (`apps/web/app/l/[name]/`).
+Codex assisted with the BMC-43 browser wallet and purchase flow. It contributed to the listing-page purchase actions and inline buyer setup (`apps/web/components/BrowserPurchaseActions.tsx`, `BrowserBuyerSetup.tsx`, and `browser-buyer-setup.module.css`), browser wallet helpers (`apps/web/lib/browser-wallet.ts`), and browser device and pocket helpers (`packages/wallet/src/`). The former `/buy` setup page now redirects to `/listing` (`apps/web/app/buy/page.tsx`). Codex also assisted with the BMC-39 listing detail and purchase route (`apps/web/app/l/[name]/`), including live ENS record display and recent sales.
+
+For the combined BMC-22 listing experience, Codex assisted with the real-data browse page, ENS cards, title search, and HCS broker ledger panel (`apps/web/app/listing/`, `apps/web/components/PixelMarginArt.tsx`). It also simplified the site navigation and landing page entry points (`apps/web/components/SiteChrome.tsx`, `apps/web/app/page.tsx`).
+
+The browser UI calls the deployed Vercel APIs through `apps/web/lib/public-api.ts`: listing search and creator data use `/api/listings` and `/api/sales`, listing details use `/api/l/<name>/preview`, purchases use `/api/l/<name>/ask` and `/pack`, and the broker panel uses `/api/broker/ledger`.
+
+For BMC-63, Codex assisted with seller setup and the creator dashboard in `apps/web/app/sell/creator-dashboard.tsx` and `creator-dashboard.module.css`, the `/sell` route in `apps/web/app/sell/page.tsx`, and routing the existing local workbench through `/sell/new` in `apps/web/app/sell/new/page.tsx`. A person should review the ENS ownership check, wallet actions, and listings and sales rendering before merge.
