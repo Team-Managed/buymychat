@@ -12,7 +12,7 @@ import {
 import { sellerCredentials, postToApi } from "./api.ts";
 import { importChatToDb } from "./extract-node.ts";
 import { parseChatFileWithMeta } from "./parse.ts";
-import { buildPublishBody, defaultProjectName } from "./publish.ts";
+import { buildPublishBody } from "./publish.ts";
 import { checkListingRecords, parseLinks, writeListingRecords, writePrices, type RecordsRuntime } from "./records-cli.ts";
 import { approveAll, listFeatureReviews, proposedNodes, rejectNodes, ReviewRefused, setReviewStatus, type ReviewItem } from "./review.ts";
 import { signPublish, signPublishChat } from "./sign.ts";
@@ -403,7 +403,8 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
       body = buildPublishBody(db, opts.featureId, {
         owner: creds.seller,
         listing: opts.listing,
-        project: opts.project ?? defaultProjectName(readProjectName(opts.repoRoot), creds.seller),
+        // A project is optional (BMC-60): name one only when you are in its eth.buymychat.members.
+        project: opts.project ?? "",
       });
     } finally {
       db.close();

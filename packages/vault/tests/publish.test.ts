@@ -6,7 +6,7 @@ import { openGraphDb, upsertEdge, upsertNode, upsertProvenance } from "../src/db
 import { recoverTypedDataAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { runCli } from "../src/cli.ts";
-import { buildPublishBody, defaultProjectName } from "../src/publish.ts";
+import { buildPublishBody } from "../src/publish.ts";
 import { SIGNED_TYPES, SIGNING_DOMAIN, type SignedPublish, type SignedPublishChat } from "../src/sign.ts";
 import { approveChats } from "../src/chats.ts";
 import type { NodeStatus, NodeType } from "../src/types.ts";
@@ -110,11 +110,6 @@ test("a quote cut at 240 characters never ends in half an emoji", (t) => {
   assert.ok(quote.length <= 240);
 });
 
-test("project names are ENS names under the seller, whatever the package is called", () => {
-  assert.equal(defaultProjectName("buymychat", "kunal.buymychat.eth"), "buymychat.kunal.buymychat.eth");
-  assert.equal(defaultProjectName("@Acme/Web App", "alice.eth"), "acme-web-app.alice.eth");
-});
-
 test("vault publish signs the approved feature with the device key and posts it to the API", async (t) => {
   const dir = testTempDir("vault-publish-cli-");
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -150,7 +145,7 @@ test("vault publish signs the approved feature with the device key and posts it 
   assert.deepEqual(records.sent[0]!.calls.map((c) => c.to), [KUNAL_REGISTRY, KUNAL_RESOLVER]);
 
   assert.equal(sent?.url, "https://api.test/api/publish");
-  assert.equal(sent?.body.project, "buymychat.kunal.buymychat.eth");
+  assert.equal(sent?.body.project, ""); // no project unless --project names one
   assert.deepEqual(sent?.body.nodes.map((n) => n.id), ["feat"]);
   assert.equal(JSON.stringify(sent).includes("PROPOSED"), false);
   assert.equal(JSON.stringify(sent).includes(KEY.slice(2)), false); // the key signs, it is never sent

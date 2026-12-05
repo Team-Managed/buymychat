@@ -1,12 +1,15 @@
 import "server-only";
-import { ensAddressCheck, ensMembersCheck, getSql, withDevices, type HandlerResult, type VerifyOptions } from "@buymychat/agents";
+import { ensAddressCheck, ensMembers, ensMembersCheck, ensProjectCheck, getSql, withDevices, type HandlerResult, type VerifyOptions } from "@buymychat/agents";
 
 // Shared by the route files, which stay thin: all logic lives in packages/agents.
 
 // The ENS address rule, cached per name. A request is signed by the name's ENS address, or by a device that address
 // approved (BMC-54); a device approval is accepted only from the name's ENS address.
 export const ens = ensAddressCheck();
-export const verify: VerifyOptions = { isController: withDevices(ens, getSql), isMember: ensMembersCheck() };
+// Projects' members lists, cached per instance: publish checks them, and the project filters show only current members.
+const members = ensMembers();
+export const isMember = ensMembersCheck(undefined, members);
+export const verify: VerifyOptions = { isController: withDevices(ens, getSql), isMember, isProject: ensProjectCheck(undefined, members) };
 
 // Free routes are open to the browser and to other teams' agents (Agent context 7.4).
 const CORS = { "Access-Control-Allow-Origin": "*" };
