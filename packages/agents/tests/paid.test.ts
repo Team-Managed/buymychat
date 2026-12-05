@@ -72,9 +72,10 @@ const askRequest = (headers: Record<string, string> = {}) =>
     body: JSON.stringify({ question: "Why HBAR and not USDC?" }),
   });
 
-/** What a buyer's client sends back after a 402: a signed payment for the requirements it was offered. */
+/** What a buyer's client sends back after a 402: a signed payment for the requirements it was offered. Each is new. */
+let signed = 0;
 function paymentFor(requirements: PaymentRequirements): string {
-  const payload: PaymentPayload = { x402Version: 2, resource: { url: "", description: "", mimeType: "" }, accepted: requirements, payload: { transaction: "c2lnbmVk" } };
+  const payload: PaymentPayload = { x402Version: 2, resource: { url: "", description: "", mimeType: "" }, accepted: requirements, payload: { transaction: `signed-${++signed}` } };
   return encodePaymentSignatureHeader(payload);
 }
 
@@ -146,6 +147,23 @@ test("a verified payment buys a cited answer, settled only after the answer is r
   assert.match(seen[0]!, /PAID BODY: USDC needs token association/); // the model read the paid nodes
 });
 
+test("one payment buys one reply: parallel replays get 409 and cost no model call", async (t) => {
+  const sql = await published();
+  t.after(() => sql.close());
+  const { calls, seller } = blocky402Stub();
+  const seen: string[] = [];
+  const deps = depsFor(sql, seller, openAiStub("Settle in HBAR [node:d1].", seen));
+  const offered = decodePaymentRequiredHeader((await handlePaid(askRequest(), LISTING, "ask", deps)).headers.get("PAYMENT-REQUIRED")!);
+  const payment = paymentFor(offered.accepts[0]!);
+
+  const replies = await Promise.all(Array.from({ length: 5 }, () => handlePaid(askRequest({ "PAYMENT-SIGNATURE": payment }), LISTING, "ask", deps)));
+  assert.deepEqual(replies.map((r) => r.status).sort(), [200, 409, 409, 409, 409]);
+  assert.equal(seen.length, 1);
+  assert.equal(calls.filter((c) => c === "settle").length, 1);
+  // Once sold, it stays spent.
+  assert.equal((await handlePaid(askRequest({ "PAYMENT-SIGNATURE": payment }), LISTING, "ask", deps)).status, 409);
+});
+
 test("the pack carries bodies, quotes with their session, and Markdown, for a settled payment", async (t) => {
   const sql = await published();
   t.after(() => sql.close());
@@ -174,9 +192,14 @@ test("a failed answer is never settled, and a failed settlement withholds the bo
   const failingModel = (async () => new Response("{}", { status: 500 })) as typeof fetch;
   let deps = depsFor(sql, broken.seller, failingModel);
   let offered = decodePaymentRequiredHeader((await handlePaid(askRequest(), LISTING, "ask", deps)).headers.get("PAYMENT-REQUIRED")!);
-  let response = await handlePaid(askRequest({ "PAYMENT-SIGNATURE": paymentFor(offered.accepts[0]!) }), LISTING, "ask", deps);
+  const retried = paymentFor(offered.accepts[0]!);
+  let response = await handlePaid(askRequest({ "PAYMENT-SIGNATURE": retried }), LISTING, "ask", deps);
   assert.equal(response.status, 503);
   assert.deepEqual(broken.calls, ["verify"]);
+  // "You were not charged; try again": the same signed payment still works once the model is back.
+  response = await handlePaid(askRequest({ "PAYMENT-SIGNATURE": retried }), LISTING, "ask", depsFor(sql, broken.seller, openAiStub("Settle in HBAR [node:d1].")));
+  assert.equal(response.status, 200);
+  assert.deepEqual(broken.calls, ["verify", "verify", "settle"]);
 
   const unsettled = blocky402Stub({ settles: false });
   deps = depsFor(sql, unsettled.seller, openAiStub("Settle in HBAR [node:d1]."));

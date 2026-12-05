@@ -173,6 +173,23 @@ function initialized(seller: x402ResourceServer): Promise<void> {
   return promise;
 }
 
+// One payment buys one reply. Parallel requests with the same signed payment would all pass the check before any
+// settles, and each would cost us a model call. A payment is held while a request uses it and kept once sold;
+// Hedera transactions expire within 3 minutes, so that's how long. An unsold request lets go, so the buyer can retry.
+// shortcut: held per server instance; replays that land on different instances can each still run once.
+const PAYMENT_LIFETIME_MS = 180_000;
+const paymentsInUse = new Map<string, number>();
+function claimPayment(payment: string): boolean {
+  const now = Date.now();
+  for (const [key, until] of paymentsInUse) {
+    if (until > now) break; // insertion order is expiry order
+    paymentsInUse.delete(key);
+  }
+  if (paymentsInUse.has(payment)) return false;
+  paymentsInUse.set(payment, now + PAYMENT_LIFETIME_MS);
+  return true;
+}
+
 function toResponse(instructions: HTTPResponseInstructions): Response {
   const body = instructions.isHtml || typeof instructions.body === "string" ? String(instructions.body ?? "") : JSON.stringify(instructions.body ?? {});
   return new Response(body, {
@@ -197,12 +214,9 @@ export async function sell(request: Request, offer: Offer, deliver: () => Promis
     getAcceptHeader: () => header("accept") ?? "",
     getUserAgent: () => header("user-agent") ?? "",
   };
-  const context: HTTPRequestContext = {
-    adapter,
-    path: url.pathname,
-    method: request.method,
-    paymentHeader: header("payment-signature") ?? header("x-payment"),
-  };
+  // x402 v2 only: core's server reads PAYMENT-SIGNATURE, never v1's X-PAYMENT.
+  const payment = header("payment-signature");
+  const context: HTTPRequestContext = { adapter, path: url.pathname, method: request.method, paymentHeader: payment };
   const http = new x402HTTPResourceServer(seller, {
     accepts: {
       scheme: "exact",
@@ -220,10 +234,16 @@ export async function sell(request: Request, offer: Offer, deliver: () => Promis
     console.error(`sell/${offer.product} facilitator unreachable:`, error instanceof Error ? error.message : "unknown error");
     return Response.json({ error: "Blocky402, the payment service, is unreachable. Try again shortly." }, { status: 503 });
   }
+  let claimed = false;
+  let sold = false;
   try {
     const result = await http.processHTTPRequest(context);
     if (result.type === "payment-error") return toResponse(result.response);
     if (result.type !== "payment-verified") throw new Error("x402 let a paid route through without payment");
+    if (!claimPayment(payment ?? "")) {
+      return Response.json({ error: "This payment is already in use or spent. Sign a new one." }, { status: 409 });
+    }
+    claimed = true;
 
     const delivered = await deliver();
     if (delivered.status !== 200) {
@@ -240,12 +260,15 @@ export async function sell(request: Request, offer: Offer, deliver: () => Promis
       result.beforeHandlerSettlement,
     );
     if (!settled.success) return toResponse(settled.response);
+    sold = true;
     console.log(`sold ${offer.product} listing=${offer.listing} payTo=${offer.payTo} tinybars=${offer.amount} tx=${settled.transaction}`);
     return new Response(body, { status: 200, headers: { "Content-Type": "application/json", ...settled.headers } });
   } catch (error) {
     console.error(`sell/${offer.product} failed listing=${offer.listing}:`, error instanceof Error ? error.message : "unknown error");
     const status = error instanceof FacilitatorResponseError ? 502 : 500;
     return Response.json({ error: "The payment could not be processed. Check HashScan before paying again." }, { status });
+  } finally {
+    if (claimed && !sold) paymentsInUse.delete(payment ?? "");
   }
 }
 
