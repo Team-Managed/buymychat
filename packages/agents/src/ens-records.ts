@@ -86,6 +86,12 @@ export type ListingRecordInput = CommonInput & {
   project?: string;
 };
 
+export type ProjectRecordInput = CommonInput & {
+  description: string;
+  /** Sellers allowed to publish into the project. The seller is always added as its first member. */
+  members: string[];
+};
+
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 export function checkLabel(raw: string): string {
@@ -168,6 +174,30 @@ export function listingTexts(input: ListingRecordInput): { listing: string; text
       [RECORD_KEYS.tags]: tags.join(","),
       [RECORD_KEYS.synthetic]: String(input.synthetic),
       [RECORD_KEYS.project]: input.project?.trim() ? checkName(input.project, "Project") : "",
+      [RECORD_KEYS.github]: checkGithub(input.github),
+      [RECORD_KEYS.links]: checkLinks(input.links),
+    },
+  };
+}
+
+/** The members record: the creator first, then each other name once. */
+export function membersValue(seller: string, members: string[]): string {
+  const names = [checkName(seller, "Seller"), ...members.filter((m) => m.trim()).map((m) => checkName(m, "Member"))];
+  return [...new Set(names)].join(",");
+}
+
+/** A project's text records, checked. */
+export function projectTexts(input: ProjectRecordInput): { project: string; texts: Record<string, string> } {
+  const seller = checkName(input.seller, "Seller");
+  const project = `${checkLabel(input.label)}.${seller}`;
+  const description = input.description.trim();
+  if (!description) throw new RecordError("The project needs a description.");
+  return {
+    project,
+    texts: {
+      [RECORD_KEYS.description]: description,
+      [RECORD_KEYS.url]: `${apiOrigin(input.apiUrl)}/api/p/${project}`,
+      [RECORD_KEYS.members]: membersValue(seller, input.members),
       [RECORD_KEYS.github]: checkGithub(input.github),
       [RECORD_KEYS.links]: checkLinks(input.links),
     },
@@ -265,4 +295,40 @@ export async function clearListingCalls(listing: string, chain: { client: EnsCha
   if (owner === zeroAddress || resolver === zeroAddress) return [];
   const keys = [...Object.values(RECORD_KEYS).filter((k) => k !== RECORD_KEYS.members), ...RETIRED_KEYS];
   return [setTextsCall(resolver, name, Object.fromEntries(keys.map((key) => [key, ""])))];
+}
+
+/**
+ * A project name, <label>.<seller>, created when missing, with its members (the seller first), description and url.
+ * `isListing` asks our API whether the name is already a listing (GET /api/l/<name>): a project can't take it.
+ */
+export async function projectRecordCalls(
+  input: ProjectRecordInput,
+  chain: { client: EnsChain; wallet: Address; isListing: (name: string) => Promise<boolean> },
+) {
+  const { project, texts } = projectTexts(input);
+  if (await chain.isListing(project)) throw new RecordError(`${project} is already a listing, so it can't be a project. Pick another name.`);
+  return { project, texts, ...(await nameRecordCalls(chain.client, chain.wallet, checkName(input.seller), project, texts)) };
+}
+
+/**
+ * Rewrites a project's members list. Any owner of the project may sign it: its holder, or a wallet given the right
+ * to change its records. Being a member pays nothing; each sale pays its listing's own seller.
+ */
+export async function membersCalls(project: string, members: string[], chain: { client: EnsChain }): Promise<EnsCall[]> {
+  const name = checkName(project, "Project");
+  const { owner, resolver } = await locateName(chain.client, name);
+  if (owner === zeroAddress || resolver === zeroAddress) throw new RecordError(`${name} isn't a project on ENS yet. Create it first.`);
+  const value = [...new Set(members.filter((m) => m.trim()).map((m) => checkName(m, "Member")))].join(",");
+  if (!value) throw new RecordError("A project needs at least one member.");
+  return [setTextsCall(resolver, name, { [RECORD_KEYS.members]: value })];
+}
+
+/** The API URL a listing reads at: GET /api/l/<name> answers 200 for a published listing. */
+export function listingExistsVia(apiUrl?: string, fetchFn: typeof fetch = fetch): (name: string) => Promise<boolean> {
+  return async (name) => {
+    const response = await fetchFn(`${apiOrigin(apiUrl)}/api/l/${encodeURIComponent(name)}`);
+    if (response.status === 404) return false;
+    if (!response.ok) throw new Error(`Can't check whether ${name} is a listing: HTTP ${response.status}`);
+    return true;
+  };
 }

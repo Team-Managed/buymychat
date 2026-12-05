@@ -9,6 +9,8 @@ import {
   ETH_REGISTRY,
   listingRecordCalls,
   listingTexts,
+  membersCalls,
+  projectRecordCalls,
   RecordError,
   RETIRED_KEYS,
   type EnsChain,
@@ -123,4 +125,17 @@ test("clearing a listing empties its records and the retired ones, and members a
   assert.ok(sets.some((args) => args[1] === "eth.buymychat.hedera_account"));
   assert.deepEqual(await clearListingCalls("gone.alice.buymychat.eth", { client: fakeChain(names) }), []);
 
+  const [members] = await membersCalls("x402-hedera.alice.buymychat.eth", ["kunal.buymychat.eth", " ", "Tyra.buymychat.eth", "kunal.buymychat.eth"], { client: fakeChain(names) });
+  const [set] = (decodeFunctionData({ abi: resolverAbi, data: members!.data }).args[0] as `0x${string}`[]).map((c) => decodeFunctionData({ abi: resolverAbi, data: c }).args);
+  assert.deepEqual(set!.slice(1), ["eth.buymychat.members", "kunal.buymychat.eth,tyra.buymychat.eth"]);
+  await assert.rejects(membersCalls("gone.alice.buymychat.eth", ["a.eth"], { client: fakeChain(names) }), RecordError);
+});
+
+test("a project lists its creator first, and can't take a listing's name", async () => {
+  const input = { seller: "alice.buymychat.eth", label: "myapp", description: "My app", members: ["bob.buymychat.eth", "alice.buymychat.eth"] };
+  const made = await projectRecordCalls(input, { client: fakeChain(aliceNames()), wallet: WALLET, isListing: async () => false });
+  assert.equal(made.project, "myapp.alice.buymychat.eth");
+  assert.equal(made.texts["eth.buymychat.members"], "alice.buymychat.eth,bob.buymychat.eth");
+  assert.equal(made.texts.url, "https://buymychat.vercel.app/api/p/myapp.alice.buymychat.eth");
+  await assert.rejects(projectRecordCalls(input, { client: fakeChain(aliceNames()), wallet: WALLET, isListing: async () => true }), /already a listing/);
 });
