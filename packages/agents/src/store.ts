@@ -157,7 +157,8 @@ export async function searchNodes(
     `SELECT f.listing, n.id, n.type, n.title, ts_rank(n.search, q) AS rank
      FROM nodes n
      JOIN features f ON f.owner = n.owner AND f.feature_id = n.feature_id,
-          websearch_to_tsquery('english', $1) q
+          -- Any word of the question, as in rankListings: a full question rarely has every word in one node.
+          to_tsquery('simple', replace(plainto_tsquery('english', $1)::text, '&', '|')) q
      WHERE n.search @@ q AND ($2::text IS NULL OR f.listing = $2)
      ORDER BY rank DESC, n.id
      LIMIT $3`,
