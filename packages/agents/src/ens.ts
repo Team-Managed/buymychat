@@ -473,7 +473,8 @@ function slugifyPackName(title: string): string {
   return slug || "feature-pack";
 }
 
-// Where our hosted app lives. Every URL the seed or publishListing writes points here, never at a made-up host.
+// Where our hosted app lives. Every URL the seed or publishListing writes points at a route here that exists
+// (/api/l/<name>, /api/broker, /api/listings?owner=<name>), never at a made-up host.
 function hostedAppUrl(): string {
   return (cleanText(process.env.BUYMYCHAT_API_URL) ?? "https://buymychat.vercel.app").replace(/\/+$/, "");
 }
@@ -2231,17 +2232,17 @@ export function buildSeedTreePlan(options: SeedTreePlanOptions = {}): SeedTreePl
   const kunalUrl =
     cleanText(options.kunalUrl) ??
     cleanText(process.env.BUYMYCHAT_KUNAL_URL) ??
-    `${app}/a/kunal.${parentName}`;
+    `${app}/api/listings?owner=kunal.${parentName}`;
   const tyraUrl =
     cleanText(options.tyraUrl) ??
     cleanText(process.env.BUYMYCHAT_TYRA_URL) ??
-    `${app}/a/tyra.${parentName}`;
+    `${app}/api/listings?owner=tyra.${parentName}`;
   const minalUrl =
     cleanText(options.minalUrl) ??
     cleanText(process.env.BUYMYCHAT_MINAL_URL) ??
-    `${app}/a/minal.${parentName}`;
+    `${app}/api/listings?owner=minal.${parentName}`;
   const reviewerUrl =
-    cleanText(options.reviewerUrl) ?? `${app}/a/reviewer.${parentName}`;
+    cleanText(options.reviewerUrl) ?? `${app}/api/listings?owner=reviewer.${parentName}`;
 
   const brokerHederaAccountId =
     options.brokerHederaAccountId !== undefined
