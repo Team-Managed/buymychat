@@ -30,11 +30,6 @@ export type ChatImportResult = {
   skippedTurns: number;
 };
 
-/**
- * Persists the extraction to the Node-only SQLite graph, one chunk at a time. Each chunk's nodes and its message
- * ids are saved in one transaction, so an import that stops (a crash, the daily model cap) resumes where it
- * stopped, and messages an earlier import read are never sent to the model again.
- */
 /** The listing an import goes to, and the title for a new one (the deprecated feature names still count). */
 function importTarget(db: DatabaseSync, options: ExtractOptions): { label?: string; title?: string } {
   const label = options.listing ?? options.featureId;
@@ -45,6 +40,11 @@ function importTarget(db: DatabaseSync, options: ExtractOptions): { label?: stri
   return { ...(label ? { label } : {}), ...(title ? { title } : {}) };
 }
 
+/**
+ * Persists the extraction to the Node-only SQLite graph, one chunk at a time. Each chunk's nodes and its message
+ * ids are saved in one transaction, so an import that stops (a crash, the daily model cap) resumes where it
+ * stopped, and messages an earlier import read are never sent to the model again.
+ */
 export async function importChatToDb(
   db: DatabaseSync,
   chat: RedactedChat,

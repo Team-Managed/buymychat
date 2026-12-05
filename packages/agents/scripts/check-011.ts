@@ -17,9 +17,14 @@ neonConfig.webSocketConstructor ??= globalThis.WebSocket;
 // resolve; its ./db.ts import is types only.
 const ref = process.argv[2] ?? execFileSync("git", ["merge-base", "HEAD", "origin/main"], { encoding: "utf8" }).trim();
 const dir = fs.mkdtempSync(path.join(import.meta.dirname, ".check-011-"));
-const liveText = execFileSync("git", ["show", `${ref}:packages/agents/src/store.ts`], { encoding: "utf8" });
-fs.writeFileSync(path.join(dir, "store.ts"), liveText.replace('import "server-only";', ""));
-const old = (await import(path.join(dir, "store.ts"))) as Record<string, (...args: unknown[]) => Promise<any>>;
+let old: Record<string, (...args: unknown[]) => Promise<any>>;
+try {
+  const liveText = execFileSync("git", ["show", `${ref}:packages/agents/src/store.ts`], { encoding: "utf8" });
+  fs.writeFileSync(path.join(dir, "store.ts"), liveText.replace('import "server-only";', ""));
+  old = await import(path.join(dir, "store.ts"));
+} finally {
+  fs.rmSync(dir, { recursive: true, force: true }); // loaded already; never left in the checkout
+}
 
 const client = new Client(url);
 await client.connect();
@@ -142,7 +147,6 @@ try {
     rolledBack = !(await hasLabel());
   } finally {
     await client.end();
-    fs.rmSync(dir, { recursive: true, force: true });
   }
   console.log(rolledBack ? "Rolled back: the database is as it was (listings has no label column)." : "WARNING: could not confirm the rollback. Check the database now.");
 }
