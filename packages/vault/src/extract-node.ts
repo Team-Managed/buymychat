@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import {
   getNodeById,
+  getProvenanceForNode,
   importedMessageIds,
   markMessagesImported,
   upsertEdge,
@@ -51,10 +52,10 @@ export async function importChatToDb(
     withTransaction(db, () => {
       // Created with the first saved chunk, so a failed model call leaves no empty feature behind.
       if (options.featureId && options.featureTitle?.trim() && !getNodeById(db, options.featureId)) {
-        upsertNode(db, { id: options.featureId, type: "feature", title: options.featureTitle, synthetic: chat.meta.synthetic });
+        upsertNode(db, { id: options.featureId, type: "feature", title: options.featureTitle, synthetic: chat.meta.synthetic, listing: options.featureId });
       }
       const storedChat = upsertNode(db, part.chatNode);
-      const storedNodes = part.nodes.map((node) => upsertNode(db, node));
+      const storedNodes = part.nodes.map((node) => upsertNode(db, { ...node, listing: options.featureId ?? null }));
       if (options.featureId) {
         upsertEdge(db, { src: storedChat.id, dst: options.featureId, type: "BUILT_IN" });
         edgesWritten++;
@@ -66,8 +67,10 @@ export async function importChatToDb(
       const frozen = new Set(
         [storedChat, ...storedNodes].filter((node) => node.status !== "proposed").map((node) => node.id),
       );
+      // A chat node quotes its chat once (its title, at the first message), not once per chunk.
+      const chatQuoted = getProvenanceForNode(db, storedChat.id).length > 0;
       for (const row of part.provenance) {
-        if (frozen.has(row.nodeId)) continue;
+        if (frozen.has(row.nodeId) || (chatQuoted && row.nodeId === storedChat.id)) continue;
         upsertProvenance(db, row);
         provenanceWritten++;
       }

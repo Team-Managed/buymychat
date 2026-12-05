@@ -24,10 +24,10 @@ test("the publish body holds approved nodes, edges between them and their quotes
     try { db.close(); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
-  const node = (id: string, type: NodeType, status: NodeStatus, body = `${id} body`) =>
-    upsertNode(db, { id, type, title: `${id} title`, body, status, synthetic: false, data: { k: id }, createdAt: "2026-12-05T10:00:00Z" });
+  const node = (id: string, type: NodeType, status: NodeStatus, body = `${id} body`, listing: string | null = "feat") =>
+    upsertNode(db, { id, type, title: `${id} title`, body, status, synthetic: false, data: { k: id }, createdAt: "2026-12-05T10:00:00Z", listing });
   node("feat", "feature", "approved");
-  node("sess", "chat", "approved");
+  node("sess", "chat", "approved", "sess body", null);
   node("dec", "decision", "approved");
   node("prop", "decision", "proposed", "PROPOSED BODY");
   node("rej", "dead_end", "rejected", "REJECTED BODY");
@@ -37,13 +37,14 @@ test("the publish body holds approved nodes, edges between them and their quotes
   upsertEdge(db, { src: "rej", dst: "sess", type: "FAILED_IN" });
   upsertProvenance(db, { nodeId: "dec", chatHash: "843d6add9a1164e1", messageId: "m1", quote: "q".repeat(500) });
   upsertProvenance(db, { nodeId: "prop", chatHash: "843d6add9a1164e1", messageId: "m2", quote: "PROPOSED QUOTE" });
+  upsertProvenance(db, { nodeId: "sess", chatHash: "843d6add9a1164e1", messageId: "m0", quote: "sess title" });
 
   const body = buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" });
 
   assert.deepEqual(body.nodes.map((n) => n.id).sort(), ["dec", "feat", "sess"]);
   assert.deepEqual(body.edges.map((e) => `${e.src}>${e.dst}`).sort(), ["dec>feat", "sess>feat"]);
-  assert.deepEqual(body.provenance.map((p) => p.nodeId), ["dec"]);
-  assert.ok(body.provenance[0]!.quote!.length <= 240);
+  assert.deepEqual(body.provenance.map((p) => p.nodeId), ["sess", "dec"]);
+  assert.ok(body.provenance[1]!.quote!.length <= 240);
   // The wire keeps sessionHash until BMC-79 changes the signed Publish message.
   assert.deepEqual(Object.keys(body.provenance[0]!).sort(), ["messageId", "nodeId", "quote", "sessionHash"]);
   const json = JSON.stringify(body);
@@ -56,8 +57,8 @@ test("the publish body holds approved nodes, edges between them and their quotes
   assert.throws(() => buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.tyra.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /subname/);
   assert.throws(() => buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.kunal.buymychat.eth", project: "My App" }), /normalized ENS name/);
   assert.throws(() => buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "X402.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /normalized ENS name/);
-  node("feat2", "feature", "proposed");
-  node("dec2", "decision", "approved");
+  node("feat2", "feature", "proposed", "", "feat2");
+  node("dec2", "decision", "approved", "", "feat2");
   upsertEdge(db, { src: "dec2", dst: "feat2", type: "DECIDED_FOR" });
   assert.throws(() => buildPublishBody(db, "feat2", { owner: "kunal.buymychat.eth", listing: "b.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /Approve the feature node feat2/);
   assert.throws(() => buildPublishBody(db, "nothing-approved", { owner: "kunal.buymychat.eth", listing: "a.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /no approved nodes/);
@@ -69,7 +70,7 @@ test("a quote cut at 240 characters never ends in half an emoji", (t) => {
   t.after(() => {
     try { db.close(); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
-  upsertNode(db, { id: "feat", type: "feature", title: "f", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
+  upsertNode(db, { id: "feat", type: "feature", title: "f", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z", listing: "feat" });
   // The emoji starts at UTF-16 index 239, so a plain slice(0, 240) keeps only its first half.
   upsertProvenance(db, { nodeId: "feat", chatHash: "843d6add9a1164e1", messageId: "m1", quote: "a".repeat(239) + "\u{1F600} tail" });
   const body = buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" });
@@ -88,8 +89,8 @@ test("vault publish signs the approved feature with the device key and posts it 
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "buymychat" }));
   const db = openGraphDb(path.join(dir, "data", "graph.sqlite"), dir);
-  upsertNode(db, { id: "feat", type: "feature", title: "x402", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
-  upsertNode(db, { id: "prop", type: "decision", title: "draft", body: "PROPOSED", status: "proposed", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
+  upsertNode(db, { id: "feat", type: "feature", title: "x402", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z", listing: "feat" });
+  upsertNode(db, { id: "prop", type: "decision", title: "draft", body: "PROPOSED", status: "proposed", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z", listing: "feat" });
   upsertEdge(db, { src: "prop", dst: "feat", type: "DECIDED_FOR" });
   db.close();
 

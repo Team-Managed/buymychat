@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   deleteNode,
   deterministicNodeId,
-  getFeatureSubgraph,
+  getListingSubgraph,
   getNodeById,
   getProvenanceForNode,
   GRAPH_SCHEMA_VERSION,
@@ -87,7 +87,8 @@ INSERT INTO nodes (id, type, title, body, status, created_at) VALUES
   ('dec', 'decision', 'Use Blocky402 facilitator', 'Pays on Hedera', 'approved', '2026-12-05'),
   ('fork', 'pack', 'A fork', '', 'proposed', '2026-12-05');
 INSERT INTO edges VALUES ('old-sess', 'feat', 'BUILT_IN'), ('dec', 'old-sess', 'DECIDED_FOR'), ('fork', 'feat', 'DERIVED_FROM');
-INSERT INTO provenance VALUES ('dec', 'hash0000000000ab', 'm1', 'we picked blocky402'), ('fork', 'hash0000000000ab', 'm2', null);
+INSERT INTO provenance VALUES ('dec', 'hash0000000000ab', 'm1', 'we picked blocky402'), ('fork', 'hash0000000000ab', 'm2', null),
+  ('old-sess', 'hash0000000000ab', 'm0', 'Old chat');
 PRAGMA user_version = 1;
 `;
 
@@ -104,6 +105,8 @@ test("an old graph.sqlite migrates when opened: chat nodes and chat_hash, fork l
     assert.deepEqual(listNodes(db).map((n) => `${n.id}:${n.type}`).sort(), ["dec:decision", "feat:feature", "old-sess:chat"]);
     assert.deepEqual(listEdges(db).map((e) => `${e.src}>${e.dst}:${e.type}`).sort(), ["dec>old-sess:DECIDED_FOR", "old-sess>feat:BUILT_IN"]);
     assert.deepEqual(getProvenanceForNode(db, "dec"), [{ nodeId: "dec", chatHash: "hash0000000000ab", messageId: "m1", quote: "we picked blocky402" }]);
+    // Each node now belongs to one listing: the feature it was reached from before, through its chats.
+    assert.deepEqual(getListingSubgraph(db, "feat").nodes.map((n) => n.id).sort(), ["dec", "feat", "old-sess"]);
     // The full-text index still finds old nodes, and new writes keep it and the foreign keys working.
     assert.deepEqual(searchNodes(db, "Blocky402").map((n) => n.id), ["dec"]);
     upsertNode(db, { id: "fix1", type: "fix", title: "Retry the facilitator", createdAt: "2026-12-06" });
@@ -177,6 +180,7 @@ test("FTS5 index stays synced across insert, update, delete, status filter, and 
       type: "feature",
       title: "Vault Redaction",
       status: "approved",
+      listing: featId,
     });
     upsertNode(db, {
       id: sessId,
@@ -190,6 +194,7 @@ test("FTS5 index stays synced across insert, update, delete, status filter, and 
       title: "Escape 4-backslash Windows paths",
       body: "Handled JSON-escaped backslash paths cleanly",
       status: "approved",
+      listing: featId,
     });
     upsertNode(db, {
       id: otherId,
@@ -209,10 +214,12 @@ test("FTS5 index stays synced across insert, update, delete, status filter, and 
     });
 
     assert.equal(getProvenanceForNode(db, fixId).length, 1);
+    // Import quotes a chat's first message on its chat node, which is how a listing finds the chats it holds.
+    upsertProvenance(db, { nodeId: sessId, chatHash: "sesshash00000001", messageId: "msg-1", quote: "Redact transcripts" });
 
     const hits = searchNodes(db, "Windows JSON-escaped paths?!", {
       status: "approved",
-      featureId: featId,
+      listing: featId,
     });
     assert.equal(hits.length, 1);
     assert.equal(hits[0]?.id, fixId);
@@ -232,10 +239,10 @@ test("FTS5 index stays synced across insert, update, delete, status filter, and 
     assert.equal(searchNodes(db, "backslash", { status: "approved" }).length, 0);
     assert.equal(searchNodes(db, "rewriter", { status: "approved" }).length, 1);
 
-    const subgraph = getFeatureSubgraph(db, featId, { status: "approved" });
+    const subgraph = getListingSubgraph(db, featId, { status: "approved" });
     assert.equal(subgraph.nodes.length, 3);
     assert.equal(subgraph.edges.length, 2);
-    assert.equal(subgraph.provenance.length, 1);
+    assert.equal(subgraph.provenance.length, 2);
 
     // Delete cleans nodes, edges, provenance, and FTS5 index
     assert.equal(deleteNode(db, fixId), true);

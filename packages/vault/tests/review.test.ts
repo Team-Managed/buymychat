@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { getNodeById, openGraphDb, upsertEdge, upsertNode, upsertProvenance } from "../src/db.ts";
+import { getListingSubgraph, getNodeById, openGraphDb, upsertEdge, upsertNode, upsertProvenance } from "../src/db.ts";
 import { runCli } from "../src/cli.ts";
-import { approveAll, listFeatureReviews, proposedNodes, rejectNodes, ReviewRefused, setReviewStatus } from "../src/review.ts";
+import { approveAll, listListingReviews, moveNodes, proposedNodes, rejectNodes, ReviewRefused, setReviewStatus } from "../src/review.ts";
 import type { NodeType } from "../src/types.ts";
 
 const LEAKY_QUOTE = `PRIVATE_KEY is 0x${"ab".repeat(32)}`;
@@ -19,24 +19,25 @@ function graph(t: TestContext) {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  const node = (id: string, type: NodeType) =>
-    upsertNode(db, { id, type, title: `${id} title`, body: `${id} body`, createdAt: "2026-12-05T10:00:00Z" });
+  const node = (id: string, type: NodeType, listing: string | null = "feat") =>
+    upsertNode(db, { id, type, title: `${id} title`, body: `${id} body`, createdAt: "2026-12-05T10:00:00Z", listing });
   node("feat", "feature");
-  node("sess", "chat");
+  node("sess", "chat", null);
   node("dec", "decision");
   node("fix", "fix");
-  node("other", "decision");
+  node("other", "decision", null);
   upsertEdge(db, { src: "sess", dst: "feat", type: "BUILT_IN" });
   upsertEdge(db, { src: "dec", dst: "feat", type: "DECIDED_FOR" });
   upsertEdge(db, { src: "fix", dst: "sess", type: "SOLVES" });
   upsertProvenance(db, { nodeId: "dec", chatHash: "843d6add9a1164e1", messageId: "m1", quote: "set [REDACTED:secret] in [REDACTED:path]" });
   upsertProvenance(db, { nodeId: "fix", chatHash: "843d6add9a1164e1", messageId: "m2", quote: LEAKY_QUOTE });
+  upsertProvenance(db, { nodeId: "sess", chatHash: "843d6add9a1164e1", messageId: "m0", quote: "sess title" });
   return { db, dir, dbPath, status: (id: string) => getNodeById(db, id)?.status };
 }
 
 test("review lists features with node counts, shows each proposed node's quotes and redaction marks, and approves or rejects one", (t) => {
   const { db, status } = graph(t);
-  assert.deepEqual(listFeatureReviews(db), [{ featureId: "feat", title: "feat title", synthetic: false, proposed: 4, approved: 0, rejected: 0 }]);
+  assert.deepEqual(listListingReviews(db), [{ label: "feat", title: "feat title", synthetic: false, proposed: 4, approved: 0, rejected: 0 }]);
 
   const items = proposedNodes(db, "feat");
   assert.deepEqual(items.map((item) => item.node.id).sort(), ["dec", "feat", "fix", "sess"]);
@@ -46,12 +47,12 @@ test("review lists features with node counts, shows each proposed node's quotes 
   setReviewStatus(db, "feat", "sess", "rejected");
   assert.equal(status("dec"), "approved");
   assert.equal(status("sess"), "rejected");
-  assert.deepEqual(listFeatureReviews(db), [{ featureId: "feat", title: "feat title", synthetic: false, proposed: 2, approved: 1, rejected: 1 }]);
+  assert.deepEqual(listListingReviews(db), [{ label: "feat", title: "feat title", synthetic: false, proposed: 2, approved: 1, rejected: 1 }]);
 
-  assert.throws(() => setReviewStatus(db, "feat", "other", "approved"), /not part of feature feat/);
-  assert.throws(() => rejectNodes(db, "feat", ["fix", "typo"]), /Not part of feature feat: typo\. Nothing was rejected/);
+  assert.throws(() => setReviewStatus(db, "feat", "other", "approved"), /not part of listing feat/);
+  assert.throws(() => rejectNodes(db, "feat", ["fix", "typo"]), /Not part of listing feat: typo\. Nothing was rejected/);
   assert.equal(status("fix"), "proposed");
-  assert.throws(() => proposedNodes(db, "dec"), /No feature dec/);
+  assert.throws(() => proposedNodes(db, "dec"), /No listing dec/);
   assert.equal(status("other"), "proposed");
 });
 
@@ -92,7 +93,7 @@ test("vault review --reject then --approve-all works without prompts; without a 
   assert.deepEqual(["feat", "sess", "dec", "fix", "other"].map(status), ["approved", "approved", "approved", "rejected", "proposed"]);
 
   assert.equal(await cli(), 0);
-  assert.deepEqual(JSON.parse(logs.at(-1)!).features, [{ featureId: "feat", title: "feat title", synthetic: false, proposed: 0, approved: 3, rejected: 1 }]);
+  assert.deepEqual(JSON.parse(logs.at(-1)!).listings, [{ label: "feat", title: "feat title", synthetic: false, proposed: 0, approved: 3, rejected: 1 }]);
 });
 
 test("vault review --approve-all exits 1 when the leak scanner refuses a node", async (t) => {
@@ -100,4 +101,24 @@ test("vault review --approve-all exits 1 when the leak scanner refuses a node", 
   t.mock.method(console, "log", () => {});
   assert.equal(await runCli(["review", "feat", "--approve-all", "--db", dbPath, "--repo", dir]), 1);
   assert.equal(status("fix"), "proposed");
+});
+
+test("a chat is imported once, and review moves its nodes to the listing each belongs to", (t) => {
+  const { db, dir, dbPath } = graph(t);
+  upsertNode(db, { id: "second", type: "feature", title: "Second listing", listing: "second" });
+  const ids = (label: string) => proposedNodes(db, label).map((item) => item.node.id).sort();
+
+  moveNodes(db, ["dec"], "second");
+  // The chat is in both listings now, because each holds some of its nodes; dec's decision is made for its new listing.
+  assert.deepEqual(ids("feat"), ["feat", "fix", "sess"]);
+  assert.deepEqual(ids("second"), ["dec", "second", "sess"]);
+  assert.deepEqual(getListingSubgraph(db, "second").edges.map((e) => `${e.src}>${e.dst} ${e.type}`), ["dec>second DECIDED_FOR", "sess>second BUILT_IN"]);
+
+  assert.throws(() => moveNodes(db, ["fix", "sess"], "second"), /Can't move sess: no such node, or a chat or a listing\. Nothing was moved/);
+  assert.throws(() => moveNodes(db, ["fix"], "dec"), /No listing dec/);
+  assert.deepEqual(ids("feat"), ["feat", "fix", "sess"]);
+  return runCli(["review", "--move", "fix", "--to", "second", "--db", dbPath, "--repo", dir]).then((code) => {
+    assert.equal(code, 0);
+    assert.deepEqual(ids("feat"), ["feat"]); // its chat left with its last node
+  });
 });

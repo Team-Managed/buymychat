@@ -13,7 +13,7 @@ import { sellerCredentials, postToApi } from "./api.ts";
 import { importChat } from "./extract-node.ts";
 import { parseChatFileWithMeta } from "./parse.ts";
 import { buildPublishBody, defaultProjectName } from "./publish.ts";
-import { approveAll, listFeatureReviews, proposedNodes, rejectNodes, ReviewRefused, setReviewStatus, type ReviewItem } from "./review.ts";
+import { approveAll, listListingReviews, moveNodes, proposedNodes, rejectNodes, ReviewRefused, setReviewStatus, type ReviewItem } from "./review.ts";
 import { signPublish } from "./sign.ts";
 import {
   redactChat,
@@ -65,6 +65,8 @@ type CliOptions = {
   project?: string;
   approveAll: boolean;
   reject: string[];
+  move: string[];
+  moveTo?: string;
 };
 
 type ProcessedChatReport = {
@@ -96,6 +98,7 @@ function parseCliArgs(argv: string[]): CliOptions {
     consent: [],
     approveAll: false,
     reject: [],
+    move: [],
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -118,6 +121,10 @@ function parseCliArgs(argv: string[]): CliOptions {
       opts.approveAll = true;
     } else if (arg === "--reject" && argv[i + 1]) {
       opts.reject.push(argv[++i]!);
+    } else if (arg === "--move" && argv[i + 1]) {
+      opts.move.push(argv[++i]!);
+    } else if (arg === "--to" && argv[i + 1]) {
+      opts.moveTo = argv[++i]!;
     } else if (arg === "--consent" && argv[i + 1]) {
       opts.consent.push(...argv[++i]!.split(","));
     } else if (arg === "--source" && argv[i + 1]) {
@@ -158,6 +165,7 @@ function parseCliArgs(argv: string[]): CliOptions {
           "       vault review [--db <data/graph.sqlite>]               list features with their proposed, approved and rejected node counts",
           "       vault review <featureId>                              approve or reject the feature's proposed nodes one at a time",
           "       vault review <featureId> [--reject <nodeId>]... [--approve-all]   no prompts: reject those nodes, then approve the rest",
+          "       vault review --move <nodeId>... --to <label>          move nodes to another listing (a chat is imported once)",
           "       vault publish <featureId> --listing <name.your-ens.eth> [--project <project.your-ens.eth>] [--db <data/graph.sqlite>]",
           "       vault login --name <your-ens.eth> [--fund <hbar>]   approve this computer as a device in MetaMask",
           "       vault device                                        show this device, its approval and its pocket",
@@ -342,8 +350,14 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
     }
     const db = openGraphDb(opts.dbPath, opts.repoRoot);
     try {
+      if (opts.move.length > 0 || opts.moveTo) {
+        if (opts.move.length === 0 || !opts.moveTo) throw new Error("Usage: vault review --move <nodeId>... --to <label>");
+        moveNodes(db, opts.move, opts.moveTo);
+        console.log(JSON.stringify({ command: "review", moved: opts.move, to: opts.moveTo }, null, 2));
+        return 0;
+      }
       if (!opts.featureId) {
-        console.log(JSON.stringify({ command: "review", features: listFeatureReviews(db) }, null, 2));
+        console.log(JSON.stringify({ command: "review", listings: listListingReviews(db) }, null, 2));
         return 0;
       }
       if (opts.approveAll || opts.reject.length > 0) {
