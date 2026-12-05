@@ -8,3 +8,4 @@ export * from "./db.ts";
 export * from "./extract.ts";
 export * from "./trajectory.ts";
 export * from "./publish.ts";
+export * from "./sign.ts";
