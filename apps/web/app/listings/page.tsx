@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 
 export const revalidate = 30;
 
-type ListingCardData = { listing: string; seller: string; project: string; title: string | null; synthetic: boolean; nodeCount: number };
+type ListingCardData = { listing: string; seller: string; project: string | null; title: string | null; synthetic: boolean; nodeCount: number };
 
 export default async function ListingsPage() {
   let listings: ListingCardData[] = [];

@@ -30,6 +30,14 @@
     "./x402": {
       "types": "./dist/x402.d.ts",
       "default": "./dist/x402.js"
+    },
+    "./sign-calls": {
+      "types": "./dist/sign-calls.d.ts",
+      "default": "./dist/sign-calls.js"
+    },
+    "./ens-records": {
+      "types": "./dist/ens-records.d.ts",
+      "default": "./dist/ens-records.js"
     }
   },
   "scripts": {

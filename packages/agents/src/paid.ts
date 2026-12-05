@@ -20,6 +20,8 @@ import { notPublished } from "./free.ts";
 import { askListing, chatsListing, MAX_QUESTION_CHARS, packListing } from "./knowledge.ts";
 import { respond, type HandlerResult } from "./publish.ts";
 import { hasBought, recordSale, type SaleKind } from "./sales.ts";
+import { RECORD_KEYS } from "@buymychat/wallet/ens-records";
+import { isFreeName } from "./names.ts";
 import { findListing, getChatsDatasheet } from "./store.ts";
 
 // The paid routes, POST /api/l/<name>/ask and GET /api/l/<name>/pack (BMC-48, Agent context 7.4). Imported as
@@ -28,31 +30,42 @@ import { findListing, getChatsDatasheet } from "./store.ts";
 // x402 settings as Tyra proved them in PR #6 (BMC-11): HBAR 0.0.0 with an explicit AssetAmount, Blocky402 on testnet.
 // shortcut: Hedera testnet only, like the pockets; add mainnet once BMC-33 decides it.
 
-/** The listing's ENS text records a sale reads (7.8). Payouts use the record PR #7 (BMC-16) seeds. */
+/** The listing's ENS text records a sale reads (7.8). */
 export const LISTING_KEYS = {
-  askPrice: "eth.buymychat.ask_price",
+  askPrice: RECORD_KEYS.askPrice,
   /** The old name of ask_price, read when ask_price is missing, so a listing stays on sale while BMC-60 switches it. */
   price: "eth.buymychat.price",
-  packPrice: "eth.buymychat.pack_price",
-  chatsPrice: "eth.buymychat.chats_price",
+  packPrice: RECORD_KEYS.packPrice,
+  chatsPrice: RECORD_KEYS.chatsPrice,
+  /** The old per-listing payout account, read only while the seller's name has no ETH address (BMC-60). */
   payTo: "eth.buymychat.hedera_account",
-  synthetic: "eth.buymychat.synthetic",
+  synthetic: RECORD_KEYS.synthetic,
 } as const;
 
-export type ListingRecords = Record<keyof typeof LISTING_KEYS, string | null>;
+export type ListingRecords = Record<keyof typeof LISTING_KEYS, string | null> & {
+  /** The ETH address of the name the sale pays (payeeOf), or null when it has none. */
+  payee?: string | null;
+};
 export type ListingReader = (listing: string) => Promise<ListingRecords>;
 
-// shortcut: a changed price or payout record takes up to a minute to apply here.
+/**
+ * The name a sale pays (Kunal, Dec 6): a listing pays its seller's name, <label>.<seller>'s parent. A user's own name,
+ * such as the broker's, pays itself. Expects a normalized name.
+ */
+export const payeeOf = (name: string): string => (isFreeName(name) ? name : name.slice(name.indexOf(".") + 1));
+
+// shortcut: a changed price, payout record or address takes up to a minute to apply here.
 export function ensListingReader(client: EnsReader = sepoliaClient(), ttlMs = 60_000): ListingReader {
   const cache = new Map<string, { records: ListingRecords; until: number }>();
   return async (listing) => {
     const hit = cache.get(listing);
     if (hit && hit.until > Date.now()) return hit.records;
     const name = normalize(listing);
-    const entries = await Promise.all(
-      Object.entries(LISTING_KEYS).map(async ([field, key]) => [field, (await client.getEnsText({ name, key })) || null]),
-    );
-    const records = Object.fromEntries(entries) as ListingRecords;
+    const [entries, payee] = await Promise.all([
+      Promise.all(Object.entries(LISTING_KEYS).map(async ([field, key]) => [field, (await client.getEnsText({ name, key })) || null])),
+      client.getEnsAddress({ name: normalize(payeeOf(name)) }),
+    ]);
+    const records = { ...(Object.fromEntries(entries) as ListingRecords), payee };
     if (cache.size >= 1_000) cache.clear(); // bounded memory per server instance
     cache.set(listing, { records, until: Date.now() + ttlMs });
     return records;
@@ -189,10 +202,13 @@ export async function offerFor(name: string, product: Product, deps: Pick<PaidDe
   const priceUsd = (records[priceKey] ?? (product === "ask" ? records.price : null))?.trim() ?? "";
   // A missing price means the seller doesn't sell this product (Agent context 7.8); a broken one is our problem.
   if (!priceUsd) throw new HttpError(404, `${name} doesn't sell ${PRODUCT_NAMES[product]}`);
-  const payTo = records.payTo?.trim() ?? "";
-  if (!/^0\.0\.\d+$/.test(payTo)) {
-    throw new HttpError(503, `${name} has no Hedera payout account in its ENS record ${LISTING_KEYS.payTo}`);
-  }
+  // Every sale pays the ETH address of the seller's name, which BMC-59 locks to their wallet. Blocky402 takes an EVM
+  // payTo as the account's alias (scripts/check-blocky402-payto.ts).
+  // shortcut: while a name has no address, the old hedera_account record still pays; drop it once a live sale has
+  // paid a seller's name (BMC-60).
+  const legacy = records.payTo?.trim() ?? "";
+  const payTo = records.payee?.trim() || (/^0\.0\.\d+$/.test(legacy) ? legacy : "");
+  if (!payTo) throw new HttpError(503, `${name} can't be paid: ${payeeOf(name)} has no ETH address in ENS`);
   const amount = usdToTinybars(priceUsd, rate);
   if (amount === null) throw new HttpError(503, `${name} has no valid USD price in its ENS record ${LISTING_KEYS[priceKey]}`);
   return {
