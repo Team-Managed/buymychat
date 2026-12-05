@@ -494,7 +494,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
 
         chatSummaries.push({
           chatHash: prepared.redacted.meta.chatHash,
-          chatNodeId: imported.chatNode.id,
+          chatNodeId: imported.chatNode?.id ?? null,
           title: prepared.redacted.meta.title ?? prepared.redacted.meta.summary ?? null,
           synthetic: prepared.redacted.meta.synthetic,
           turnCount: prepared.redacted.turns.length,
@@ -503,6 +503,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
           nodesByType: summarizeNodeTypes(imported.nodes),
           edgesWritten: imported.edgesWritten,
           provenanceWritten: imported.provenanceWritten,
+          skippedTurns: imported.skippedTurns,
           usage: imported.usage,
         });
       }

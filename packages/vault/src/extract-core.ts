@@ -78,6 +78,8 @@ export type ExtractOptions = OpenAiClientOptions & {
   maxCharsPerChunk?: number;
   /** Browser clients supply the signed model route; the Node wrapper supplies the CLI model client. */
   modelCall?: typeof callModel;
+  /** Called after each chunk with that chunk's part of the graph and its turn ids, so a caller can save progress. */
+  onChunk?: (part: ChatExtractionResult, turnIds: string[]) => void | Promise<void>;
 };
 
 /** A chat after redactChat(): redacted turns, and metadata with a redacted title and hashed IDs. */
@@ -624,6 +626,9 @@ export async function extractChatCore(
 
   const accMap = new Map<string, NodeAccumulator>();
   const turnTimestampById = new Map<string, string>(turns.map((t) => [t.id, t.timestamp]));
+  const decisionTarget = options.featureId ?? chatNodeId;
+  const graphOf = (map: Map<string, NodeAccumulator>, chunkUsage: ExtractionUsage) =>
+    buildGraph(map, chatNode, turns[0], decisionTarget, meta, chunkUsage);
 
   for (const chunk of chunks) {
     if (!options.modelCall) throw new Error("A model caller is required for extraction");
@@ -645,29 +650,44 @@ export async function extractChatCore(
       JSON.parse(reply.content),
       new Map(chunk.turns.map((turn) => [turn.id, turnSourceText(turn)])),
     );
-    accumulateExtractedPayload(
-      accMap,
-      extracted,
-      scopeId,
-      turnTimestampById,
-      chunk.turns[0]?.timestamp ?? firstTimestamp,
-    );
+    const fallback = chunk.turns[0]?.timestamp ?? firstTimestamp;
+    accumulateExtractedPayload(accMap, extracted, scopeId, turnTimestampById, fallback);
+    if (options.onChunk) {
+      // The same node ids as the whole result, so saving each part and merging in the store gives the same graph.
+      const part = new Map<string, NodeAccumulator>();
+      accumulateExtractedPayload(part, extracted, scopeId, turnTimestampById, fallback);
+      await options.onChunk(
+        graphOf(part, { inputTokens: reply.inputTokens, outputTokens: reply.outputTokens, chunks: 1 }),
+        chunk.turns.map((turn) => turn.id),
+      );
+    }
   }
 
+  return graphOf(accMap, usage);
+}
+
+function buildGraph(
+  accMap: Map<string, NodeAccumulator>,
+  chatNode: UpsertNodeInput,
+  firstTurn: Turn | undefined,
+  decisionTarget: string,
+  meta: RedactedChatMeta,
+  usage: ExtractionUsage,
+): ChatExtractionResult {
+  const chatNodeId = chatNode.id;
   const nodes: UpsertNodeInput[] = [];
   const edges: GraphEdge[] = [];
   const provenance: ProvenanceRow[] = [];
 
-  if (turns[0]) {
+  if (firstTurn) {
     provenance.push({
       nodeId: chatNodeId,
       chatHash: meta.chatHash,
-      messageId: turns[0].id,
+      messageId: firstTurn.id,
       quote: chatNode.title.slice(0, 200),
     });
   }
 
-  const decisionTarget = options.featureId ?? chatNodeId;
   for (const acc of accMap.values()) {
     nodes.push({
       id: acc.id,

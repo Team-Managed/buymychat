@@ -14,7 +14,7 @@ import type {
 } from "./types.ts";
 
 export const DEFAULT_GRAPH_DB_REL = path.join("data", "graph.sqlite");
-export const GRAPH_SCHEMA_VERSION = 2;
+export const GRAPH_SCHEMA_VERSION = 3;
 
 export type UpsertNodeInput = {
   id: string;
@@ -113,6 +113,13 @@ CREATE TABLE IF NOT EXISTS provenance (
   PRIMARY KEY (node_id, message_id)
 );
 CREATE INDEX IF NOT EXISTS idx_provenance_chat_hash ON provenance(chat_hash);
+
+-- Messages already imported, by message uuid, so an import resumes after a stop and a re-import reads only new
+-- messages. Keyed by the uuid alone: a resumed chat repeats earlier messages under a new chat id (BMC-79).
+CREATE TABLE IF NOT EXISTS imported_messages (
+  message_id TEXT PRIMARY KEY,
+  chat_hash TEXT NOT NULL
+);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS nodes_fts USING fts5(title, body, content='nodes');
 
@@ -416,6 +423,19 @@ export function upsertProvenance(db: DatabaseSync, row: ProvenanceRow): void {
      ON CONFLICT(node_id, message_id) DO UPDATE SET
        quote = COALESCE(NULLIF(excluded.quote, ''), provenance.quote)`,
   ).run(row.nodeId, row.chatHash, row.messageId, quote);
+}
+
+/** Which of these message ids an earlier import already read. */
+export function importedMessageIds(db: DatabaseSync, messageIds: string[]): Set<string> {
+  const done = new Set<string>();
+  const query = db.prepare("SELECT 1 FROM imported_messages WHERE message_id = ?");
+  for (const id of messageIds) if (query.get(id)) done.add(id);
+  return done;
+}
+
+export function markMessagesImported(db: DatabaseSync, chatHash: string, messageIds: string[]): void {
+  const insert = db.prepare("INSERT OR IGNORE INTO imported_messages (message_id, chat_hash) VALUES (?, ?)");
+  for (const id of messageIds) insert.run(id, chatHash);
 }
 
 export function listNodes(db: DatabaseSync, filter: ListNodesFilter = {}): GraphNode[] {
