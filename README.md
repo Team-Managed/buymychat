@@ -12,6 +12,12 @@ Built for [ETHGlobal Agentic Markets](https://ethglobal.com/events/agenticmarket
 
 BuyMyChat is an open market: any creator can sell sessions from projects they own. Each project is an ENS name that teammates can publish into under their own names, and each is paid for their own work. This week our own listings are only this project's build chats, starting with the conversation that planned it. Where the demo needs more (a third creator, the Review Panel personas), we use dummy chats, and every one of them is marked **synthetic** in its ENS records and in the UI. No personal or company chats are listed.
 
+| Product | What the buyer gets |
+| --- | --- |
+| Ask | One answer to a question, cited to graph nodes |
+| Feature pack | One feature's approved nodes, their links and short quotes, as JSON and as a Markdown skill |
+| Training data | Whole sessions ("trajectories") as JSONL for training coding agents. Each one is strictly redacted, reviewed in full and signed off by the creator, and comes with a free datasheet. Sold under the [dataset licence](docs/licence/buymychat-dataset-v1.md) |
+
 ## How it works
 
 ```mermaid
@@ -40,7 +46,7 @@ flowchart LR
 ```
 
 - **Vault** reads Claude Code transcripts, strips account IDs, paths and secrets, and extracts features, decisions, dead ends and fixes into a graph. Every node keeps a link to the message it came from. Nothing is listed until the creator approves it, and `vault publish` sends only approved content, signed with the creator's key. Model calls for redaction and extraction go through our API (BMC-47), so creators don't need their own API key.
-- **Knowledge agent** (one identity per creator: an ENS name and a payout account) answers questions and sells feature packs behind x402 from the hosted API, which reads published content from Neon. A listing stays buyable when the creator's laptop is off. Raw transcripts never leave the creator's machine.
+- **Knowledge agent** (one identity per creator: an ENS name and a payout account) answers questions and sells feature packs behind x402 from the hosted API, which reads published content from Neon. A listing stays buyable when the creator's laptop is off. Raw transcripts never leave the creator's machine. Only sessions the creator opts in for training data are uploaded, in their strictly redacted form.
 - **Broker agent** takes a buyer's question, buys only the slices it needs from knowledge agents, and returns one cited answer. It has its own Hedera account and books every earning and spend to an HCS topic. It runs in the same hosted app.
 - **ENS**: each creator is a subname of `buymychat.eth` and each feature is a subname under that, with its endpoint, price and payout account in text records.
 - **Buyer MCP**: one command gives any agent `search`, `ask`, `buy_pack` and `run_panel`, with a spend cap.
