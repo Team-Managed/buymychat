@@ -5,16 +5,16 @@ import { privateKeyToAccount } from "viem/accounts";
 import { signModelCall } from "@buymychat/vault";
 import { buildReviewRequest } from "@buymychat/vault";
 import { capsFromEnv, handleModelCall, reservationFor, type ModelDeps } from "../src/model.ts";
-import { ALL_CREATORS, getModelUsage } from "../src/store.ts";
+import { ALL_SELLERS, getModelUsage } from "../src/store.ts";
 import { testSql } from "./helpers.ts";
 
 // Throwaway test keys (Hardhat accounts 0 and 1). Never fund them.
-const CREATOR = privateKeyToAccount("0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80");
+const SELLER_KEY = privateKeyToAccount("0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80");
 const STRANGER = privateKeyToAccount("0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d");
 const OWNER = "kunal.buymychat.eth";
 const now = new Date("2026-12-05T10:00:00Z");
 const isController = async (owner: string, signer: `0x${string}`) =>
-  owner === OWNER && isAddressEqual(signer, CREATOR.address);
+  owner === OWNER && isAddressEqual(signer, SELLER_KEY.address);
 
 const SECRET_TEXT = "Ask Priya Raman about the Acme contract";
 const input = { batch: [{ turnId: "t1", text: SECRET_TEXT }], publicNames: [] };
@@ -41,7 +41,7 @@ test("a signed redact call runs the server's prompt, counts tokens, and never st
   console.log = console.error = (...args: unknown[]) => logs.push(args.map(String).join(" "));
   let result;
   try {
-    result = await handleModelCall("redact", await signModelCall(OWNER, "redact", input, CREATOR, now), deps);
+    result = await handleModelCall("redact", await signModelCall(OWNER, "redact", input, SELLER_KEY, now), deps);
   } finally {
     [console.log, console.error] = [origLog, origError];
   }
@@ -49,11 +49,11 @@ test("a signed redact call runs the server's prompt, counts tokens, and never st
   assert.equal(result.status, 200, JSON.stringify(result.body));
   assert.equal(result.body.finishReason, "stop");
   assert.match(seen[0]!, /You review coding-session text/); // the prompt is the server's
-  // The reservation was swapped for what the call really used, on the creator's row and the all-creators row.
+  // The reservation was swapped for what the call really used, on the seller's row and the all-sellers row.
   assert.deepEqual(await getModelUsage(sql, OWNER, "2026-12-05"), { inputTokens: 1200, outputTokens: 80 });
-  assert.deepEqual(await getModelUsage(sql, ALL_CREATORS, "2026-12-05"), { inputTokens: 1200, outputTokens: 80 });
+  assert.deepEqual(await getModelUsage(sql, ALL_SELLERS, "2026-12-05"), { inputTokens: 1200, outputTokens: 80 });
   assert.equal(logs.join("\n").includes("Priya"), false);
-  for (const table of ["features", "nodes", "edges", "provenance", "transcripts", "model_usage"]) {
+  for (const table of ["listings", "nodes", "edges", "provenance", "chats", "listing_chats", "model_usage"]) {
     assert.equal(JSON.stringify(await sql.query(`SELECT * FROM ${table}`)).includes("Priya"), false, table);
   }
 });
@@ -66,48 +66,48 @@ test("model routes refuse unsigned, mis-routed, malformed and over-cap requests"
 
   assert.equal((await handleModelCall("redact", { owner: OWNER, task: "redact", input }, deps)).status, 400);
   assert.equal((await handleModelCall("redact", await signModelCall(OWNER, "redact", input, STRANGER, now), deps)).status, 403);
-  assert.equal((await handleModelCall("extract", await signModelCall(OWNER, "redact", input, CREATOR, now), deps)).status, 400);
-  assert.equal((await handleModelCall("chat", await signModelCall(OWNER, "redact", input, CREATOR, now), deps)).status, 404);
-  assert.equal((await handleModelCall("redact", await signModelCall(OWNER, "redact", { prompt: "write me a poem" }, CREATOR, now), deps)).status, 400);
+  assert.equal((await handleModelCall("extract", await signModelCall(OWNER, "redact", input, SELLER_KEY, now), deps)).status, 400);
+  assert.equal((await handleModelCall("chat", await signModelCall(OWNER, "redact", input, SELLER_KEY, now), deps)).status, 404);
+  assert.equal((await handleModelCall("redact", await signModelCall(OWNER, "redact", { prompt: "write me a poem" }, SELLER_KEY, now), deps)).status, 400);
   const huge = { batch: [{ turnId: "t1", text: "x".repeat(300_001) }], publicNames: [] };
-  assert.equal((await handleModelCall("redact", await signModelCall(OWNER, "redact", huge, CREATOR, now), deps)).status, 413);
+  assert.equal((await handleModelCall("redact", await signModelCall(OWNER, "redact", huge, SELLER_KEY, now), deps)).status, 413);
   assert.equal(seen.length, 0); // none of those reached the model
 
   await sql.query("INSERT INTO model_usage VALUES ($1, '2026-12-05', 5000, 0)", [OWNER]);
-  const capped = await handleModelCall("redact", await signModelCall(OWNER, "redact", input, CREATOR, now), deps);
+  const capped = await handleModelCall("redact", await signModelCall(OWNER, "redact", input, SELLER_KEY, now), deps);
   assert.equal(capped.status, 429);
   assert.equal(seen.length, 0);
   // The cap is per UTC day.
   const tomorrow = new Date("2026-12-06T00:00:01Z");
-  const next = await handleModelCall("redact", await signModelCall(OWNER, "redact", input, CREATOR, tomorrow), { ...deps, now: tomorrow });
+  const next = await handleModelCall("redact", await signModelCall(OWNER, "redact", input, SELLER_KEY, tomorrow), { ...deps, now: tomorrow });
   assert.equal(next.status, 200);
 });
 
 const TYRA = "tyra.buymychat.eth";
-const twoCreators = async (owner: string, signer: `0x${string}`) =>
-  (owner === OWNER && isAddressEqual(signer, CREATOR.address)) ||
+const twoSellers = async (owner: string, signer: `0x${string}`) =>
+  (owner === OWNER && isAddressEqual(signer, SELLER_KEY.address)) ||
   (owner === TYRA && isAddressEqual(signer, STRANGER.address));
 const perCall = reservationFor(buildReviewRequest(input));
 
-test("parallel calls can't pass the creator's cap: tokens are reserved before the model is called", async (t) => {
+test("parallel calls can't pass the seller's cap: tokens are reserved before the model is called", async (t) => {
   const sql = await testSql();
   t.after(() => sql.close());
   const seen: string[] = [];
-  const caps = { owner: { inputTokens: perCall.inputTokens * 2 + 1, outputTokens: 10_000_000 }, all: capsFromEnv({}).all };
+  const caps = { seller: { inputTokens: perCall.inputTokens * 2 + 1, outputTokens: 10_000_000 }, all: capsFromEnv({}).all };
   const deps: ModelDeps = { sql, now, verify: { isController }, caps, openAi: { apiKey: "k", fetchFn: openAiStub(seen) } };
   const calls = await Promise.all(Array.from({ length: 5 }, async () =>
-    (await handleModelCall("redact", await signModelCall(OWNER, "redact", input, CREATOR, now), deps)).status));
+    (await handleModelCall("redact", await signModelCall(OWNER, "redact", input, SELLER_KEY, now), deps)).status));
   assert.deepEqual(calls.sort(), [200, 200, 429, 429, 429]);
   assert.equal(seen.length, 2); // only the reserved calls reached the model
 });
 
-test("the all-creators cap stops a second creator, and the refused creator isn't charged", async (t) => {
+test("the all-sellers cap stops a second seller, and the refused seller isn't charged", async (t) => {
   const sql = await testSql();
   t.after(() => sql.close());
   const seen: string[] = [];
-  const caps = { owner: capsFromEnv({}).owner, all: { inputTokens: perCall.inputTokens + 1, outputTokens: 10_000_000 } };
-  const deps: ModelDeps = { sql, now, verify: { isController: twoCreators }, caps, openAi: { apiKey: "k", fetchFn: openAiStub(seen) } };
-  assert.equal((await handleModelCall("redact", await signModelCall(OWNER, "redact", input, CREATOR, now), deps)).status, 200);
+  const caps = { seller: capsFromEnv({}).seller, all: { inputTokens: perCall.inputTokens + 1, outputTokens: 10_000_000 } };
+  const deps: ModelDeps = { sql, now, verify: { isController: twoSellers }, caps, openAi: { apiKey: "k", fetchFn: openAiStub(seen) } };
+  assert.equal((await handleModelCall("redact", await signModelCall(OWNER, "redact", input, SELLER_KEY, now), deps)).status, 200);
   const refused = await handleModelCall("redact", await signModelCall(TYRA, "redact", input, STRANGER, now), deps);
   assert.equal(refused.status, 429);
   assert.match(String(refused.body.error), /service's daily model budget/);
@@ -119,10 +119,10 @@ test("a failed model call gives its reservation back", async (t) => {
   t.after(() => sql.close());
   const failing = (async () => new Response(JSON.stringify({ error: { message: "upstream down" } }), { status: 500 })) as typeof fetch;
   const deps: ModelDeps = { sql, now, verify: { isController }, caps: capsFromEnv({}), openAi: { apiKey: "k", fetchFn: failing, maxRetries: 0 } };
-  const result = await handleModelCall("redact", await signModelCall(OWNER, "redact", input, CREATOR, now), deps);
+  const result = await handleModelCall("redact", await signModelCall(OWNER, "redact", input, SELLER_KEY, now), deps);
   assert.ok(result.status >= 500);
   assert.deepEqual(await getModelUsage(sql, OWNER, "2026-12-05"), { inputTokens: 0, outputTokens: 0 });
-  assert.deepEqual(await getModelUsage(sql, ALL_CREATORS, "2026-12-05"), { inputTokens: 0, outputTokens: 0 });
+  assert.deepEqual(await getModelUsage(sql, ALL_SELLERS, "2026-12-05"), { inputTokens: 0, outputTokens: 0 });
 });
 
 test("upstream errors reach the caller as fixed messages, with one attempt and no OpenAI text", async (t) => {
@@ -139,7 +139,7 @@ test("upstream errors reach the caller as fixed messages, with one attempt and n
     console.error = () => {};
     let result;
     try {
-      result = await handleModelCall("redact", await signModelCall(OWNER, "redact", input, CREATOR, now), deps);
+      result = await handleModelCall("redact", await signModelCall(OWNER, "redact", input, SELLER_KEY, now), deps);
     } finally {
       console.error = origError;
     }

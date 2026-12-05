@@ -24,7 +24,7 @@ test("canonicalJson ignores key order, so the server's hash matches the laptop's
   assert.equal(contentHash({ a: 1, b: 2 }), contentHash({ b: 2, a: 1 }));
 });
 
-test("a signed publish recovers to the creator's address and covers the whole body", async () => {
+test("a signed publish recovers to the seller's address and covers the whole body", async () => {
   const signed = await signPublish(body, privateKeyToAccount(KEY), new Date("2026-12-05T10:00:00Z"));
   assert.equal(signed.signedAt, 1_796_464_800);
   assert.equal(signed.contentHash, contentHash(publishContent(signed)));

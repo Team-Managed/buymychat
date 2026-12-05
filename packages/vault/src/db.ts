@@ -14,7 +14,7 @@ import type {
 } from "./types.ts";
 
 export const DEFAULT_GRAPH_DB_REL = path.join("data", "graph.sqlite");
-export const GRAPH_SCHEMA_VERSION = 1;
+export const GRAPH_SCHEMA_VERSION = 2;
 
 export type UpsertNodeInput = {
   id: string;
@@ -48,7 +48,7 @@ export type SearchNodesOptions = {
 
 const VALID_NODE_TYPES = new Set<NodeType>([
   "feature",
-  "session",
+  "chat",
   "decision",
   "dead_end",
   "fix",
@@ -56,40 +56,63 @@ const VALID_NODE_TYPES = new Set<NodeType>([
   "file",
   "library",
   "commit",
-  "pack",
 ]);
 
 const VALID_NODE_STATUSES = new Set<NodeStatus>(["proposed", "approved", "rejected"]);
 
-const SCHEMA_SQL_V1 = `
-CREATE TABLE IF NOT EXISTS nodes (
+const nodesTable = (name: string) => `CREATE TABLE IF NOT EXISTS ${name} (
   id TEXT PRIMARY KEY,
-  type TEXT NOT NULL CHECK (type IN ('feature','session','decision','dead_end','fix','problem','file','library','commit','pack')),
+  type TEXT NOT NULL CHECK (type IN ('feature','chat','decision','dead_end','fix','problem','file','library','commit')),
   title TEXT NOT NULL,
   body TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed','approved','rejected')),
   synthetic INTEGER NOT NULL DEFAULT 0,
   data TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_nodes_type_status ON nodes(type, status);
+);`;
 
-CREATE TABLE IF NOT EXISTS edges (
+const edgesTable = (name: string) => `CREATE TABLE IF NOT EXISTS ${name} (
   src TEXT NOT NULL REFERENCES nodes(id),
   dst TEXT NOT NULL REFERENCES nodes(id),
-  type TEXT NOT NULL CHECK (type IN ('BUILT_IN','CONTINUES','DECIDED_FOR','FAILED_IN','SOLVES','TOUCHES','DEPENDS_ON','SHIPPED_AS','DERIVED_FROM')),
+  type TEXT NOT NULL CHECK (type IN ('BUILT_IN','CONTINUES','DECIDED_FOR','FAILED_IN','SOLVES','TOUCHES','DEPENDS_ON','SHIPPED_AS')),
   PRIMARY KEY (src, dst, type)
-);
+);`;
+
+// v1 to v2 (BMC-49): node type session becomes chat, provenance.session_hash becomes chat_hash, and the fork
+// leftovers (node type pack, edge DERIVED_FROM) go. SQLite changes a CHECK only by rebuilding the table, and the
+// rebuild keeps each node's rowid, which the full-text index points at.
+const MIGRATE_V1_TO_V2 = `
+${nodesTable("nodes_v2")}
+INSERT INTO nodes_v2 (rowid, id, type, title, body, status, synthetic, data, created_at)
+  SELECT rowid, id, CASE type WHEN 'session' THEN 'chat' ELSE type END, title, body, status, synthetic, data, created_at
+  FROM nodes WHERE type <> 'pack';
+DELETE FROM edges WHERE type = 'DERIVED_FROM' OR src NOT IN (SELECT id FROM nodes_v2) OR dst NOT IN (SELECT id FROM nodes_v2);
+DELETE FROM provenance WHERE node_id NOT IN (SELECT id FROM nodes_v2);
+DROP TABLE nodes;
+ALTER TABLE nodes_v2 RENAME TO nodes;
+${edgesTable("edges_v2")}
+INSERT INTO edges_v2 (src, dst, type) SELECT src, dst, type FROM edges;
+DROP TABLE edges;
+ALTER TABLE edges_v2 RENAME TO edges;
+DROP INDEX IF EXISTS idx_provenance_session_hash;
+ALTER TABLE provenance RENAME COLUMN session_hash TO chat_hash;
+`;
+
+const SCHEMA_SQL = `
+${nodesTable("nodes")}
+CREATE INDEX IF NOT EXISTS idx_nodes_type_status ON nodes(type, status);
+
+${edgesTable("edges")}
 CREATE INDEX IF NOT EXISTS idx_edges_dst_type ON edges(dst, type);
 
 CREATE TABLE IF NOT EXISTS provenance (
   node_id TEXT NOT NULL REFERENCES nodes(id),
-  session_hash TEXT NOT NULL,
+  chat_hash TEXT NOT NULL,
   message_id TEXT NOT NULL,
   quote TEXT,
   PRIMARY KEY (node_id, message_id)
 );
-CREATE INDEX IF NOT EXISTS idx_provenance_session_hash ON provenance(session_hash);
+CREATE INDEX IF NOT EXISTS idx_provenance_chat_hash ON provenance(chat_hash);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS nodes_fts USING fts5(title, body, content='nodes');
 
@@ -151,7 +174,7 @@ function parseNodeRow(row: Record<string, SQLOutputValue>): GraphNode {
 function parseProvenanceRow(row: Record<string, SQLOutputValue>): ProvenanceRow {
   return {
     nodeId: asString(row.node_id),
-    sessionHash: asString(row.session_hash),
+    chatHash: asString(row.chat_hash),
     messageId: asString(row.message_id),
     quote: asNullableString(row.quote),
   };
@@ -174,12 +197,22 @@ export function migrateGraphDb(db: DatabaseSync): void {
     return;
   }
 
-  withTransaction(db, () => {
-    if (currentVersion < 1) {
-      db.exec(SCHEMA_SQL_V1);
-    }
-    db.exec(`PRAGMA user_version = ${GRAPH_SCHEMA_VERSION};`);
-  });
+  // Dropping a table that others reference trips foreign keys, and SQLite switches them only outside a transaction.
+  db.exec("PRAGMA foreign_keys = OFF;");
+  try {
+    withTransaction(db, () => {
+      if (currentVersion === 1) {
+        db.exec(MIGRATE_V1_TO_V2);
+      }
+      db.exec(SCHEMA_SQL); // creates a new file, and puts back the indexes and triggers a rebuild dropped
+      if (currentVersion === 1) {
+        rebuildFtsIndex(db);
+      }
+      db.exec(`PRAGMA user_version = ${GRAPH_SCHEMA_VERSION};`);
+    });
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON;");
+  }
 }
 
 export function openGraphDb(dbPath?: string, repoRoot: string = process.cwd()): DatabaseSync {
@@ -308,8 +341,8 @@ export function upsertNode(db: DatabaseSync, input: UpsertNodeInput): GraphNode 
     };
   }
 
-  // Once the creator approves or rejects a node, ingest never changes it: the machine proposes, the
-  // creator decides. Status changes only through setNodeStatus().
+  // Once the seller approves or rejects a node, import never changes it: the machine proposes, the
+  // seller decides. Status changes only through setNodeStatus().
   if (existing.status !== "proposed") {
     return existing;
   }
@@ -378,11 +411,11 @@ export function upsertProvenance(db: DatabaseSync, row: ProvenanceRow): void {
   // toWellFormed: a cut that splits an emoji in two leaves half a character, which Postgres JSON rejects.
   const quote = row.quote ? row.quote.trim().slice(0, 240).toWellFormed() : null;
   db.prepare(
-    `INSERT INTO provenance (node_id, session_hash, message_id, quote)
+    `INSERT INTO provenance (node_id, chat_hash, message_id, quote)
      VALUES (?, ?, ?, ?)
      ON CONFLICT(node_id, message_id) DO UPDATE SET
        quote = COALESCE(NULLIF(excluded.quote, ''), provenance.quote)`,
-  ).run(row.nodeId, row.sessionHash, row.messageId, quote);
+  ).run(row.nodeId, row.chatHash, row.messageId, quote);
 }
 
 export function listNodes(db: DatabaseSync, filter: ListNodesFilter = {}): GraphNode[] {
@@ -442,10 +475,10 @@ export function listEdges(db: DatabaseSync, filter: ListEdgesFilter = {}): Graph
 export function getProvenanceForNode(db: DatabaseSync, nodeId: string): ProvenanceRow[] {
   const rows = db
     .prepare(
-      `SELECT node_id, session_hash, message_id, quote
+      `SELECT node_id, chat_hash, message_id, quote
        FROM provenance
        WHERE node_id = ?
-       ORDER BY session_hash ASC, message_id ASC`,
+       ORDER BY chat_hash ASC, message_id ASC`,
     )
     .all(nodeId);
   return rows.map(parseProvenanceRow);
@@ -461,10 +494,10 @@ export function getProvenanceByNodeIds(
   const placeholders = nodeIds.map(() => "?").join(", ");
   const rows = db
     .prepare(
-      `SELECT node_id, session_hash, message_id, quote
+      `SELECT node_id, chat_hash, message_id, quote
        FROM provenance
        WHERE node_id IN (${placeholders})
-       ORDER BY session_hash ASC, message_id ASC`,
+       ORDER BY chat_hash ASC, message_id ASC`,
     )
     .all(...nodeIds);
 
@@ -495,30 +528,30 @@ export function rebuildFtsIndex(db: DatabaseSync): void {
 
 function getFeatureScopeNodeIds(db: DatabaseSync, featureId: string): Set<string> {
   const scoped = new Set<string>([featureId]);
-  const sessionIds = new Set<string>();
+  const chatNodeIds = new Set<string>();
 
-  const sessionEdges = db
+  const chatEdges = db
     .prepare(
       `SELECT src, dst, type FROM edges
        WHERE src = ? OR dst = ?`,
     )
     .all(featureId, featureId);
 
-  for (const edge of sessionEdges) {
+  for (const edge of chatEdges) {
     const src = asString(edge.src);
     const dst = asString(edge.dst);
     scoped.add(src);
     scoped.add(dst);
     if (asString(edge.type) === "BUILT_IN") {
-      sessionIds.add(src);
-      sessionIds.add(dst);
+      chatNodeIds.add(src);
+      chatNodeIds.add(dst);
     }
   }
 
-  for (const sessionId of sessionIds) {
+  for (const chatNodeId of chatNodeIds) {
     const connected = db
       .prepare("SELECT src, dst FROM edges WHERE src = ? OR dst = ?")
-      .all(sessionId, sessionId);
+      .all(chatNodeId, chatNodeId);
     for (const edge of connected) {
       scoped.add(asString(edge.src));
       scoped.add(asString(edge.dst));
@@ -640,10 +673,10 @@ export function getFeatureSubgraph(
 
   const provenanceRows = db
     .prepare(
-      `SELECT node_id, session_hash, message_id, quote
+      `SELECT node_id, chat_hash, message_id, quote
        FROM provenance
        WHERE node_id IN (${edgePlaceholders})
-       ORDER BY session_hash ASC, message_id ASC`,
+       ORDER BY chat_hash ASC, message_id ASC`,
     )
     .all(...allowedList)
     .map(parseProvenanceRow);

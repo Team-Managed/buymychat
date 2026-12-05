@@ -1,11 +1,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { deriveSessionIdFromPath, hashSessionId } from "./parse.ts";
+import { chatHash, claudeCodeSessionId } from "./parse.ts";
 
-export type DiscoveredSession = {
+export type DiscoveredChat = {
   sessionId: string;
-  sessionHash: string;
+  chatHash: string;
   projectId: string;
   title?: string;
   summary?: string;
@@ -18,7 +18,7 @@ export type DiscoveredSession = {
 
 export type DiscoveryResult = {
   source: "claude-code" | "conversation-service" | "allowlist" | "explicit";
-  sessions: DiscoveredSession[];
+  chats: DiscoveredChat[];
   skipped: Array<{ id: string; reason: string }>;
 };
 
@@ -37,7 +37,8 @@ export type DiscoverOptions = {
 type AllowlistFile = {
   projectId: string;
   updatedAt: string;
-  sessions: DiscoveredSession[];
+  // The allowlist file keeps its on-disk key.
+  sessions: DiscoveredChat[];
 };
 
 type RawConversation = {
@@ -57,23 +58,23 @@ type RawConversation = {
   };
 };
 
-/** Claude Code files sessions under ~/.claude/projects/<repo path, every non-alphanumeric character as "-">. */
+/** Claude Code files chats under ~/.claude/projects/<repo path, every non-alphanumeric character as "-">. */
 export function claudeCodeProjectDir(repoRoot: string = process.cwd()): string {
   const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
   return path.join(configDir, "projects", path.resolve(repoRoot).replace(/[^A-Za-z0-9]/g, "-"));
 }
 
 /**
- * Lists this repo's Claude Code sessions. Claude Code keeps one folder per repo, so that folder is the
+ * Lists this repo's Claude Code chats. Claude Code keeps one folder per repo, so that folder is the
  * project boundary: explicit ids or files outside it are skipped, never read.
  */
-export function discoverClaudeCodeSessions(
+export function discoverClaudeCodeChats(
   options: { repoRoot?: string; projectDir?: string; conversationIds?: string[]; files?: string[] } = {},
 ): DiscoveryResult {
   const projectDir = path.resolve(options.projectDir ?? claudeCodeProjectDir(options.repoRoot));
   if (!fs.existsSync(projectDir)) {
     throw new Error(
-      `No Claude Code sessions for this repo at ${projectDir}. Start Claude Code from the repo root.`,
+      `No Claude Code chats for this repo at ${projectDir}. Start Claude Code from the repo root.`,
     );
   }
   const requested = [
@@ -89,24 +90,31 @@ export function discoverClaudeCodeSessions(
         .sort()
         .map((name) => path.join(projectDir, name));
 
-  const sessions: DiscoveredSession[] = [];
+  const chats: DiscoveredChat[] = [];
   const skipped: Array<{ id: string; reason: string }> = [];
   for (const file of files) {
-    const sessionId = path.basename(file, ".jsonl");
+    const name = path.basename(file, ".jsonl");
     if (path.dirname(file) !== projectDir || !file.endsWith(".jsonl")) {
-      skipped.push({ id: sessionId, reason: "Not a session file in this repo's Claude Code folder" });
+      skipped.push({ id: name, reason: "Not a chat file in this repo's Claude Code folder" });
     } else if (!fs.existsSync(file)) {
-      skipped.push({ id: sessionId, reason: "Transcript file not found" });
+      skipped.push({ id: name, reason: "Chat file not found" });
     } else {
-      sessions.push({
+      let sessionId: string;
+      try {
+        sessionId = claudeCodeSessionId(fs.readFileSync(file, "utf8").split(/\r?\n/));
+      } catch (error) {
+        skipped.push({ id: name, reason: error instanceof Error ? error.message : "No session id inside the file" });
+        continue;
+      }
+      chats.push({
         sessionId,
-        sessionHash: hashSessionId(sessionId),
+        chatHash: chatHash("claude-code", sessionId),
         projectId: path.basename(projectDir),
         transcriptPath: file,
       });
     }
   }
-  return { source: explicit ? "explicit" : "claude-code", sessions, skipped };
+  return { source: explicit ? "explicit" : "claude-code", chats, skipped };
 }
 
 export function defaultAppDataDir(): string {
@@ -144,7 +152,7 @@ export function readAllowlist(allowlistPath: string): AllowlistFile | null {
     typeof (parsed as { projectId?: unknown }).projectId !== "string" ||
     !Array.isArray((parsed as { sessions?: unknown }).sessions)
   ) {
-    throw new Error(`Invalid session allowlist at ${allowlistPath}`);
+    throw new Error(`Invalid chat allowlist at ${allowlistPath}`);
   }
   return parsed as AllowlistFile;
 }
@@ -152,7 +160,7 @@ export function readAllowlist(allowlistPath: string): AllowlistFile | null {
 export function writeAllowlist(
   allowlistPath: string,
   projectId: string,
-  sessions: DiscoveredSession[],
+  sessions: DiscoveredChat[],
 ): void {
   fs.mkdirSync(path.dirname(allowlistPath), { recursive: true });
   const payload: AllowlistFile = {
@@ -167,7 +175,7 @@ function mapRawConversation(
   conv: RawConversation,
   projectId: string,
   transcriptPath: string,
-): DiscoveredSession | null {
+): DiscoveredChat | null {
   if (typeof conv.id !== "string" || conv.id.length === 0) {
     return null;
   }
@@ -177,7 +185,7 @@ function mapRawConversation(
       : projectId;
   return {
     sessionId: conv.id,
-    sessionHash: hashSessionId(conv.id),
+    chatHash: chatHash("local-agent", conv.id),
     projectId: resolvedProjectId,
     ...(typeof conv.annotations?.title === "string" && conv.annotations.title.length > 0
       ? { title: conv.annotations.title }
@@ -199,7 +207,7 @@ function mapRawConversation(
   };
 }
 
-export async function discoverProjectSessions(
+export async function discoverAntigravityChats(
   options: DiscoverOptions = {},
 ): Promise<DiscoveryResult> {
   const repoRoot = path.resolve(options.repoRoot ?? process.cwd());
@@ -224,19 +232,23 @@ export async function discoverProjectSessions(
         `Allowlist projectId (${cached.projectId}) does not match requested projectId (${projectId}).`,
       );
     }
-    const cachedById = new Map<string, DiscoveredSession>();
+    const cachedById = new Map<string, DiscoveredChat>();
     for (const s of cached?.sessions ?? []) {
       cachedById.set(s.sessionId, s);
     }
-    const notListed = `Not in this project's session allowlist (${allowlistPath}); run discovery with ConversationService first`;
+    const notListed = `Not in this project's chat allowlist (${allowlistPath}); run discovery with ConversationService first`;
 
-    const sessions: DiscoveredSession[] = [];
+    const chats: DiscoveredChat[] = [];
     const skipped: Array<{ id: string; reason: string }> = [];
     const requested = [
       ...explicitIds.map((id) => ({ id, file: resolveTranscriptFile(id, appDataDir) })),
       ...explicitFiles.map((filePath) => {
         const file = path.resolve(filePath);
-        return { id: deriveSessionIdFromPath(file), file: fs.existsSync(file) ? file : null };
+        // The path only finds the allowlist entry; the chat's id is the ConversationService id stored there.
+        const id =
+          /\/brain\/([^/]+)\/\.system_generated\/logs\/[^/]+$/.exec(file.replaceAll("\\", "/"))?.[1] ??
+          path.basename(file, path.extname(file));
+        return { id, file: fs.existsSync(file) ? file : null };
       }),
     ];
 
@@ -245,13 +257,14 @@ export async function discoverProjectSessions(
       if (!prev) {
         skipped.push({ id, reason: notListed });
       } else if (!file) {
-        skipped.push({ id, reason: "Transcript log file not found" });
+        skipped.push({ id, reason: "Chat log file not found" });
       } else {
-        sessions.push({ ...prev, transcriptPath: file });
+        // Recomputed, so an allowlist written before BMC-49 gets the new chat id.
+        chats.push({ ...prev, chatHash: chatHash("local-agent", prev.sessionId), transcriptPath: file });
       }
     }
 
-    return { source: "explicit", sessions, skipped };
+    return { source: "explicit", chats, skipped };
   }
 
   if (lsAddress && csrfToken) {
@@ -262,7 +275,7 @@ export async function discoverProjectSessions(
     }
 
     const fetchImpl = options.fetchFn ?? fetch;
-    const sessions: DiscoveredSession[] = [];
+    const chats: DiscoveredChat[] = [];
     const skipped: Array<{ id: string; reason: string }> = [];
     let pageToken: string | undefined;
 
@@ -302,12 +315,12 @@ export async function discoverProjectSessions(
         }
         const transcriptPath = resolveTranscriptFile(convId, appDataDir);
         if (!transcriptPath) {
-          skipped.push({ id: convId, reason: "Transcript log file not found" });
+          skipped.push({ id: convId, reason: "Chat log file not found" });
           continue;
         }
         const mapped = mapRawConversation(raw, projectId, transcriptPath);
         if (mapped) {
-          sessions.push(mapped);
+          chats.push(mapped);
         }
       }
 
@@ -317,8 +330,8 @@ export async function discoverProjectSessions(
           : undefined;
     } while (pageToken);
 
-    writeAllowlist(allowlistPath, projectId, sessions);
-    return { source: "conversation-service", sessions, skipped };
+    writeAllowlist(allowlistPath, projectId, chats);
+    return { source: "conversation-service", chats, skipped };
   }
 
   const cached = readAllowlist(allowlistPath);
@@ -333,18 +346,18 @@ export async function discoverProjectSessions(
     );
   }
 
-  const sessions: DiscoveredSession[] = [];
+  const chats: DiscoveredChat[] = [];
   const skipped: Array<{ id: string; reason: string }> = [];
   for (const s of cached.sessions) {
     const resolved = fs.existsSync(s.transcriptPath)
       ? s.transcriptPath
       : resolveTranscriptFile(s.sessionId, appDataDir);
     if (!resolved) {
-      skipped.push({ id: s.sessionId, reason: "Transcript log file not found" });
+      skipped.push({ id: s.sessionId, reason: "Chat log file not found" });
       continue;
     }
-    sessions.push({ ...s, transcriptPath: resolved });
+    chats.push({ ...s, chatHash: chatHash("local-agent", s.sessionId), transcriptPath: resolved });
   }
 
-  return { source: "allowlist", sessions, skipped };
+  return { source: "allowlist", chats, skipped };
 }

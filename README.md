@@ -16,7 +16,7 @@ BuyMyChat is an open market: any seller can sell chats from work they own. This 
 | --- | --- |
 | Ask | One answer to a question, cited to graph nodes |
 | Pack | One listing's approved nodes, their links and short quotes, as JSON and as a Markdown skill |
-| Chats | The redacted full chats behind a listing, as JSONL for training coding agents. Each one is strictly redacted, reviewed in full and approved by the seller, and the listing comes with a free datasheet. Sold under the [licence](docs/licence/buymychat-dataset-v1.md) (`buymychat-dataset-v1` today; BMC-49 renames it `buymychat-chats-v1`) |
+| Chats | The redacted full chats behind a listing, as JSONL for training coding agents. Each one is strictly redacted, reviewed in full and approved by the seller, and the listing comes with a free datasheet. Sold under the [licence](docs/licence/buymychat-chats-v1.md) (`buymychat-chats-v1`) |
 
 Each listing sells up to these three products, priced in USD in its ENS records: `eth.buymychat.ask_price`, `pack_price` and `chats_price`. A missing price means that product isn't for sale. (Today the Ask price is still `eth.buymychat.price`; BMC-49 and BMC-60 switch it.) A purchase belongs to the buyer's wallet, so any device of that wallet can download a Pack or Chats again for free, at the seller's newest version (BMC-76).
 

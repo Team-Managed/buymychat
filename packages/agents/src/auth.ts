@@ -13,7 +13,7 @@ import {
   type SignedPublish,
 } from "@buymychat/vault";
 
-// One verifier for every signed creator request: POST /api/publish and the hosted model calls (BMC-47).
+// One verifier for every signed seller request: POST /api/publish and the hosted model calls (BMC-47).
 
 export class HttpError extends Error {
   readonly status: number;
@@ -23,10 +23,10 @@ export class HttpError extends Error {
   }
 }
 
-/** Does this signer control the creator's ENS name? */
-export type ControllerCheck = (owner: string, signer: Address) => Promise<boolean>;
-/** May this creator publish into a project they don't own? */
-export type MembershipCheck = (project: string, owner: string) => Promise<boolean>;
+/** Does this signer control this ENS name (a seller's, or a device owner's)? */
+export type ControllerCheck = (name: string, signer: Address) => Promise<boolean>;
+/** May this seller publish into a project they don't own? */
+export type MembershipCheck = (project: string, seller: string) => Promise<boolean>;
 
 export const PROJECT_MEMBERS_KEY = "eth.buymychat.members";
 
@@ -43,23 +43,23 @@ export function sepoliaClient(rpcUrl = process.env.SEPOLIA_RPC_URL): EnsReader {
 // shortcut: a changed address record takes up to a minute to apply here.
 export function ensAddressCheck(client: EnsReader = sepoliaClient(), ttlMs = 60_000): ControllerCheck {
   const cache = new Map<string, { address: Address | null; until: number }>();
-  return async (owner, signer) => {
-    const hit = cache.get(owner);
+  return async (name, signer) => {
+    const hit = cache.get(name);
     let address = hit && hit.until > Date.now() ? hit.address : undefined;
     if (address === undefined) {
-      address = await client.getEnsAddress({ name: normalize(owner) });
+      address = await client.getEnsAddress({ name: normalize(name) });
       if (cache.size >= 1_000) cache.clear(); // bounded memory per server instance
-      cache.set(owner, { address, until: Date.now() + ttlMs });
+      cache.set(name, { address, until: Date.now() + ttlMs });
     }
     return Boolean(address) && isAddressEqual(address!, signer);
   };
 }
 
-/** The project's owner lists the other creators who may publish into it, comma-separated, in ENS. */
+/** The project's owner lists the sellers who may publish into it, comma-separated, in ENS. */
 export function ensMembersCheck(client: EnsReader = sepoliaClient()): MembershipCheck {
-  return async (project, owner) => {
+  return async (project, seller) => {
     const members = await client.getEnsText({ name: normalize(project), key: PROJECT_MEMBERS_KEY });
-    return (members ?? "").split(",").some((name) => name.trim() !== "" && name.trim().toLowerCase() === owner);
+    return (members ?? "").split(",").some((name) => name.trim() !== "" && name.trim().toLowerCase() === seller);
   };
 }
 
@@ -77,7 +77,7 @@ async function checkSigner(
   primaryType: keyof typeof SIGNED_TYPES,
   message: Record<string, unknown>,
   signature: Hex,
-  owner: string,
+  seller: string,
   signedAt: number,
   options: VerifyOptions,
 ): Promise<void> {
@@ -97,13 +97,13 @@ async function checkSigner(
   } catch {
     throw new HttpError(403, "The signature is not valid.");
   }
-  if (!(await options.isController(owner, signer))) {
-    throw new HttpError(403, `The signing key does not control ${owner}.`);
+  if (!(await options.isController(seller, signer))) {
+    throw new HttpError(403, `The signing key does not control ${seller}.`);
   }
 }
 
 // Names must arrive in normalized ENS form: the store and the daily cap key on the exact string,
-// so "Kunal.eth" and "kunal.eth" must not count as two creators.
+// so "Kunal.eth" and "kunal.eth" must not count as two sellers.
 const isEnsName = (v: unknown): v is string => typeof v === "string" && isNormalizedEnsName(v);
 
 const SIGNED_FIELDS = {
@@ -163,7 +163,7 @@ export async function verifyPublish(request: unknown, options: VerifyOptions): P
     signed.signedAt,
     options,
   );
-  // A creator's own projects sit under their name; anyone else's project must list them as a member.
+  // A seller's own projects sit under their name; anyone else's project must list them as a member.
   const ownProject = signed.project === signed.owner || isListingOf(signed.project, signed.owner);
   if (!ownProject && !(await options.isMember?.(signed.project, signed.owner))) {
     throw new HttpError(403, `${signed.owner} is not a member of the project ${signed.project}.`);

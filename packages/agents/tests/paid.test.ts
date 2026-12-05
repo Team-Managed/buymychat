@@ -7,18 +7,18 @@ import { ExactHederaScheme } from "@x402/hedera/exact/server";
 import { askListing } from "../src/knowledge.ts";
 import { handlePaid, quote, usdToTinybars, type ListingRecords, type PaidDeps } from "../src/paid.ts";
 import { listSales } from "../src/sales.ts";
-import { replaceFeature } from "../src/store.ts";
+import { replaceListing } from "../src/store.ts";
 import { testSql } from "./helpers.ts";
 
 const at = "2026-12-05T10:00:00.000Z";
 const LISTING = "x402.kunal.buymychat.eth";
 const RATE = { cents: 134_940, hbars: 30_000 }; // Hedera's rate on Dec 5: about $0.045 per HBAR
-const RECORDS: ListingRecords = { price: "0.01", packPrice: "0.25", payTo: "0.0.11712677", synthetic: "false", parent: null };
+const RECORDS: ListingRecords = { askPrice: "0.01", price: "0.99", packPrice: "0.25", chatsPrice: null, payTo: "0.0.11712677", synthetic: "false" };
 
 async function published() {
   const sql = await testSql();
-  await replaceFeature(sql, {
-    owner: "kunal.buymychat.eth",
+  await replaceListing(sql, {
+    seller: "kunal.buymychat.eth",
     featureId: "f-x402",
     project: "buymychat.kunal.buymychat.eth",
     listing: LISTING,
@@ -29,7 +29,7 @@ async function published() {
       { id: "d1", type: "decision", title: "Settle in HBAR", body: "PAID BODY: USDC needs token association", data: {}, createdAt: at },
     ],
     edges: [{ src: "d1", dst: "f-x402", type: "DECIDED_FOR" }],
-    provenance: [{ nodeId: "d1", sessionHash: "843d6add9a1164e1", messageId: "m1", quote: "PAID QUOTE" }],
+    provenance: [{ nodeId: "d1", chatHash: "843d6add9a1164e1", messageId: "m1", quote: "PAID QUOTE" }],
   });
   return sql;
 }
@@ -99,11 +99,15 @@ test("free checks run before anyone is asked to pay", async (t) => {
   assert.equal((await quote("missing.kunal.buymychat.eth", "pack", null, deps)).status, 404);
   assert.equal((await quote(LISTING, "pack", null, { ...deps, records: async () => ({ ...RECORDS, payTo: null }) })).status, 503);
   assert.equal((await quote(LISTING, "pack", null, { ...deps, records: async () => ({ ...RECORDS, packPrice: "free" }) })).status, 503);
+  // ask_price wins over the old price record, which stands in only while ask_price is missing (BMC-60 switches it).
+  const legacy = await quote(LISTING, "ask", { question: "Why?" }, { ...deps, records: async () => ({ ...RECORDS, askPrice: null }) });
+  assert.equal(legacy.body.priceUsd, "0.99");
+  assert.equal((await quote(LISTING, "ask", { question: "Why?" }, { ...deps, records: async () => ({ ...RECORDS, askPrice: null, price: null }) })).status, 503);
   assert.equal((await quote(LISTING, "pack", null, { ...deps, rate: async () => Promise.reject(new Error("mirror down")) })).status, 503);
 
   const ok = await quote(LISTING.toUpperCase(), "ask", { question: " Why HBAR? " }, { ...deps, records: async () => ({ ...RECORDS, synthetic: "true" }) });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
-  assert.deepEqual(ok.body, { listing: LISTING, product: "ask", payTo: "0.0.11712677", amount: "22232104", priceUsd: "0.01", synthetic: true, parent: null, question: "Why HBAR?" });
+  assert.deepEqual(ok.body, { listing: LISTING, product: "ask", payTo: "0.0.11712677", amount: "22232104", priceUsd: "0.01", synthetic: true, question: "Why HBAR?" });
 });
 
 test("no payment gets a 402 with the ENS price and payTo, and never a node body", async (t) => {
@@ -210,7 +214,7 @@ test("the pack carries bodies, quotes with their session, and Markdown, for a se
   assert.equal(response.status, 200, JSON.stringify(pack));
   assert.equal(pack.synthetic, true); // the ENS flag counts, not only the store's
   assert.equal(pack.nodes.length, 2);
-  assert.deepEqual(pack.excerpts, [{ nodeId: "d1", sessionHash: "843d6add9a1164e1", text: "PAID QUOTE" }]);
+  assert.deepEqual(pack.excerpts, [{ nodeId: "d1", chatHash: "843d6add9a1164e1", text: "PAID QUOTE" }]);
   assert.deepEqual(pack.edges, [{ src: "d1", dst: "f-x402", type: "DECIDED_FOR" }]);
   assert.match(pack.markdown, /^# \[Synthetic\] x402 on Hedera/);
   assert.match(pack.markdown, /\*\*Settle in HBAR\*\* \[node:d1\] PAID BODY/);
