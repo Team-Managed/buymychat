@@ -6,13 +6,13 @@ import { signModelCall, signPublish, type PublishBody } from "@buymychat/vault";
 import { ensAddressCheck, ensMembersCheck, HttpError, verifyModelCall, verifyPublish, type ControllerCheck, type EnsReader } from "../src/auth.ts";
 
 // Throwaway test keys (Hardhat accounts 0 and 1). Never fund them.
-const CREATOR = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
-const STRANGER = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
+const CREATOR = privateKeyToAccount("0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80");
+const STRANGER = privateKeyToAccount("0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d");
 const now = new Date("2026-12-05T10:00:00Z");
 
 // Stands in for ENS: only the creator's address controls kunal.buymychat.eth.
 const isController: ControllerCheck = async (owner, signer) =>
-  owner === "kunal.buymychat.eth" && isAddressEqual(signer, privateKeyToAccount(CREATOR).address);
+  owner === "kunal.buymychat.eth" && isAddressEqual(signer, CREATOR.address);
 
 const body: PublishBody = {
   owner: "kunal.buymychat.eth",
@@ -71,9 +71,9 @@ test("verifyModelCall needs a creator signature over the exact input", async () 
 test("the ENS checks: the address record must match the signer, and members are read from a messy comma list", async () => {
   const fake = (address: string | null, members: string | null) =>
     ({ getEnsAddress: async () => address, getEnsText: async () => members }) as unknown as EnsReader;
-  const creator = privateKeyToAccount(CREATOR).address;
+  const creator = CREATOR.address;
   assert.equal(await ensAddressCheck(fake(creator.toLowerCase(), null))("kunal.buymychat.eth", creator), true);
-  assert.equal(await ensAddressCheck(fake(creator, null))("kunal.buymychat.eth", privateKeyToAccount(STRANGER).address), false);
+  assert.equal(await ensAddressCheck(fake(creator, null))("kunal.buymychat.eth", STRANGER.address), false);
   assert.equal(await ensAddressCheck(fake(null, null))("kunal.buymychat.eth", creator), false);
 
   // Lookups are remembered for a minute, so a run of signed calls costs one RPC call.
