@@ -4,15 +4,15 @@ import { useEffect, useMemo, useState } from "react";
 import { privateKeyToAccount } from "viem/accounts";
 import {
   createBrowserModelCaller,
-  extractSession,
-  hashSessionId,
-  parseTranscriptWithMeta,
+  chatHash,
+  extractChat,
+  parseChatTextWithMeta,
   redactCore,
-  redactSession,
+  redactChat,
   scanForLeaks,
-  type ParsedSession,
-  type RedactedSession,
-  type SessionExtractionResult,
+  type ChatExtractionResult,
+  type ParsedChat,
+  type RedactedChat,
   type Turn,
 } from "@buymychat/vault/core";
 import {
@@ -23,7 +23,7 @@ import {
 import styles from "./browser-check.module.css";
 
 type Source = "claude-code" | "local-agent";
-type DraftRecord = SessionExtractionResult & {
+type DraftRecord = ChatExtractionResult & {
   id: string;
   createdAt: string;
   synthetic: boolean;
@@ -115,8 +115,8 @@ export default function BrowserCheck() {
   const [keepTerms, setKeepTerms] = useState("");
   const [owner, setOwner] = useState("");
   const [device, setDevice] = useState<BrowserDevice | null>(null);
-  const [parsed, setParsed] = useState<ParsedSession | null>(null);
-  const [redacted, setRedacted] = useState<RedactedSession | null>(null);
+  const [parsed, setParsed] = useState<ParsedChat | null>(null);
+  const [redacted, setRedacted] = useState<RedactedChat | null>(null);
   const [redactionCount, setRedactionCount] = useState(0);
   const [leakCount, setLeakCount] = useState<number | null>(null);
   const [drafts, setDrafts] = useState<DraftRecord[]>([]);
@@ -180,19 +180,16 @@ export default function BrowserCheck() {
     try {
       const markedSynthetic = synthetic || sourceName.toLowerCase().includes("synthetic") || hasSyntheticMarker(raw);
       if (markedSynthetic) setSynthetic(true);
-      const sessionId = sourceName.replace(/\.jsonl$/i, "").slice(0, 120) || crypto.randomUUID();
-      const result = parseTranscriptWithMeta(raw, {
-        source,
-        sessionId,
-        synthetic: markedSynthetic,
-      });
+      // The chat id comes from inside the file, never from its name.
+      const result = parseChatTextWithMeta(raw, { source, synthetic: markedSynthetic });
+      if (!result.sessionId) throw new Error("This file has no session id inside it.");
       if (result.turns.length === 0) {
         throw new Error("No transcript turns were recognized. Check the selected source format.");
       }
-      const next: ParsedSession = {
+      const next: ParsedChat = {
         meta: {
-          sessionId,
-          sessionHash: hashSessionId(sessionId),
+          sessionId: result.sessionId,
+          chatHash: chatHash(source, result.sessionId),
           source,
           transcriptPath: sourceName,
           synthetic: markedSynthetic,
@@ -218,9 +215,9 @@ export default function BrowserCheck() {
     }
     try {
       const result = redactCore(parsed.turns, { manualRedactions });
-      const next: RedactedSession = {
+      const next: RedactedChat = {
         meta: {
-          sessionHash: parsed.meta.sessionHash,
+          chatHash: parsed.meta.chatHash,
           source: parsed.meta.source,
           synthetic: parsed.meta.synthetic,
         },
@@ -265,13 +262,13 @@ export default function BrowserCheck() {
     setBusy("review");
     try {
       const activeDevice = await ensureDevice();
-      const reviewed = await redactSession(parsed, {
+      const reviewed = await redactChat(parsed, {
         manualRedactions,
         keepTerms: termsToKeep,
         modelCall: modelCaller(activeDevice),
       });
       const leaks = scanForLeaks(reviewed.turns);
-      const next: RedactedSession = { meta: reviewed.meta, turns: reviewed.turns };
+      const next: RedactedChat = { meta: reviewed.meta, turns: reviewed.turns };
       setRedacted(next);
       setRedactionCount(reviewed.spans.length);
       setLeakCount(leaks.length);
@@ -303,7 +300,7 @@ export default function BrowserCheck() {
     setBusy("extract");
     try {
       const activeDevice = await ensureDevice();
-      const result = await extractSession(redacted, { modelCall: modelCaller(activeDevice) });
+      const result = await extractChat(redacted, { modelCall: modelCaller(activeDevice) });
       const draft: DraftRecord = {
         ...result,
         id: crypto.randomUUID(),
@@ -347,7 +344,7 @@ export default function BrowserCheck() {
     const url = URL.createObjectURL(new Blob([text], { type: "application/x-ndjson" }));
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = redacted.meta.sessionHash + "-redacted.jsonl";
+    anchor.download = redacted.meta.chatHash + "-redacted.jsonl";
     anchor.click();
     URL.revokeObjectURL(url);
   }
@@ -442,7 +439,7 @@ export default function BrowserCheck() {
             {parsed ? (
               <div className={styles.resultStrip}>
                 <span className={styles.statusDot} />
-                <span><b>{parsed.turns.length} turns parsed</b><small>session {parsed.meta.sessionHash} · {parsed.meta.source}</small></span>
+                <span><b>{parsed.turns.length} turns parsed</b><small>chat {parsed.meta.chatHash} · {parsed.meta.source}</small></span>
                 {parsed.meta.synthetic ? <span className={styles.synthetic}>SYNTHETIC</span> : null}
               </div>
             ) : null}
@@ -513,7 +510,7 @@ export default function BrowserCheck() {
                 ) : <p className={styles.emptyHint}>The model returned no additional graph nodes for this session.</p>}
                 <details className={styles.jsonDetails}>
                   <summary>Inspect extraction objects</summary>
-                  <pre>{JSON.stringify({ sessionNode: activeDraft.sessionNode, nodes: activeDraft.nodes, edges: activeDraft.edges, provenance: activeDraft.provenance, usage: activeDraft.usage }, null, 2)}</pre>
+                  <pre>{JSON.stringify({ chatNode: activeDraft.chatNode, nodes: activeDraft.nodes, edges: activeDraft.edges, provenance: activeDraft.provenance, usage: activeDraft.usage }, null, 2)}</pre>
                 </details>
               </div>
             ) : null}
@@ -562,7 +559,7 @@ export default function BrowserCheck() {
                   <button type="button" className={activeDraft?.id === draft.id ? styles.savedActive : styles.savedDraft} key={draft.id} onClick={() => setActiveDraft(draft)}>
                     <span className={styles.savedTop}><b>{draft.sourceName}</b>{draft.synthetic ? <span className={styles.synthetic}>SYNTHETIC</span> : null}</span>
                     <small>{new Date(draft.createdAt).toLocaleString()} · {draft.nodes.length} nodes</small>
-                    <code>{String(draft.sessionNode.data?.sessionHash ?? "")}</code>
+                    <code>{String(draft.chatNode.data?.chatHash ?? "")}</code>
                   </button>
                 ))}
               </div>

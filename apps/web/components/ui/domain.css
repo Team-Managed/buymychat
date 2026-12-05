@@ -14,6 +14,6 @@
 .ui-node-chip--file { --node-color:var(--node-file); }
 .ui-node-chip--library { --node-color:var(--node-library); }
 .ui-node-chip--commit { --node-color:var(--node-commit); }
-.ui-node-chip--feature,.ui-node-chip--session,.ui-node-chip--problem,.ui-node-chip--pack { --node-color:var(--accent); }
+.ui-node-chip--feature,.ui-node-chip--chat,.ui-node-chip--problem { --node-color:var(--accent); }
 
 .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; clip-path:inset(50%); }
