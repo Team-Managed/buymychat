@@ -145,17 +145,11 @@ export default function PublishStep({ draft, chats, seller, device, onSettings, 
       const published = { listing, contentHash: reply.contentHash ?? signed.contentHash, at: new Date().toISOString(), recordsReady: false };
       onPublished(published);
 
-      if (READY.chatUpload) {
-        const quoted = new Set(body.provenance.map((row) => row.sessionHash));
-        for (const chat of chats.filter((c) => c.fullChat && quoted.has(c.chatHash))) {
-          await uploadChat(device, { seller, listing, chatHash: chat.chatHash, sha256: chat.fullChat!.sha256, jsonl: chat.fullChat!.jsonl });
-        }
-      }
-
+      const chatProblem = await uploadChats();
       try {
         await writeRecords(account);
         onPublished({ ...published, recordsReady: true });
-        onNotice({ kind: "success", text: `${listing} is live.` });
+        onNotice(chatProblem ? { kind: "error", text: `${listing} is live, but ${chatProblem}` } : { kind: "success", text: `${listing} is live.` });
       } catch (error) {
         onNotice({ kind: "error", text: `Published, but the ENS records aren't written yet: ${error instanceof Error ? error.message : "the transaction failed"}. Retry below.` });
       }
@@ -164,6 +158,22 @@ export default function PublishStep({ draft, chats, seller, device, onSettings, 
     } finally {
       setBusy("");
     }
+  }
+
+  /** Each approved full chat its nodes quote goes up in its own signed request (§7.14). Returns a problem, or "". */
+  async function uploadChats(): Promise<string> {
+    if (!READY.chatUpload) return "";
+    const quoted = new Set(body.provenance.map((row) => row.sessionHash));
+    const failed: string[] = [];
+    for (const chat of chats.filter((c) => c.fullChat && quoted.has(c.chatHash))) {
+      onNotice({ kind: "info", text: `Uploading the full chat “${chat.title}”…` });
+      try {
+        await uploadChat(device, { seller, listing, chatHash: chat.chatHash, sha256: chat.fullChat!.sha256, jsonl: chat.fullChat!.jsonl });
+      } catch (error) {
+        failed.push(`“${chat.title}”: ${error instanceof Error ? error.message : "upload failed"}`);
+      }
+    }
+    return failed.length ? `these full chats weren't uploaded: ${failed.join("; ")}. Publish again to retry.` : "";
   }
 
   async function retryRecords() {
