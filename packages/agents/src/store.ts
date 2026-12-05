@@ -1,4 +1,5 @@
 import "server-only";
+import { CHATS_LICENCE, type ChatsRecord } from "@buymychat/vault";
 import type { Sql } from "./db.ts";
 
 // The published copy of each listing (BMC-47, Agent context 7.3).
@@ -193,6 +194,105 @@ export async function getNodes(
     data: r.data as Record<string, unknown>,
     quotes: (typeof r.quotes === "string" ? JSON.parse(r.quotes) : r.quotes) as Array<{ chatHash: string; messageId: string; quote: string | null }>,
   }));
+}
+
+/** What the free preview tells about a listing's Chats (Agent context 7.14). Counts only, never records. */
+export type ChatsDatasheet = {
+  count: number;
+  turns: number;
+  toolCalls: number;
+  inputTokens: number;
+  outputTokens: number;
+  redactions: number;
+  licence: string;
+  sources: Record<string, number>;
+  /** True when any of the chats is synthetic, so buyers see it before they pay (AGENTS.md rule 1). */
+  synthetic: boolean;
+};
+
+/** One stored chat's numbers. `bytes` is its records as the paid reply carries them, for the 4 MB cap. */
+export type ChatStats = Omit<ChatsDatasheet, "count" | "licence" | "sources" | "synthetic"> & { source: string; bytes: number };
+
+// A listing's Chats: the chats linked to it that its current nodes still quote (rule 6), so a republish that drops
+// a chat's nodes stops selling that chat too.
+const ON_SALE_CHATS = `FROM listing_chats lc
+  JOIN listings l ON l.listing = lc.listing AND l.seller = lc.seller
+  JOIN chats c ON c.seller = lc.seller AND c.chat_hash = lc.chat_hash
+  WHERE lc.listing = $1
+    AND EXISTS (SELECT 1 FROM provenance p WHERE p.seller = l.seller AND p.label = l.label AND p.chat_hash = lc.chat_hash)`;
+
+const asJson = <T>(value: unknown): T => (typeof value === "string" ? JSON.parse(value) : value) as T;
+
+/** Do any of this listing's nodes quote the chat? Only those chats can be sold with it. */
+export async function listingQuotesChat(sql: Sql, listing: string, chatHash: string): Promise<boolean> {
+  const rows = await sql.query(
+    `SELECT 1 FROM listings l JOIN provenance p ON p.seller = l.seller AND p.label = l.label
+     WHERE l.listing = $1 AND p.chat_hash = $2 LIMIT 1`,
+    [listing, chatHash],
+  );
+  return rows.length > 0;
+}
+
+/**
+ * The stored Chats bytes, without this chat, of the listing and of every other listing this chat is linked to: the
+ * chat is stored once, so a new version changes them all. `largest` is the fullest of them.
+ */
+export async function chatsBytesWithout(sql: Sql, seller: string, listing: string, chatHash: string): Promise<{ listing: number; largest: number }> {
+  const rows = await sql.query(
+    `SELECT lc.listing, COALESCE(sum((c.stats->>'bytes')::bigint) FILTER (WHERE lc.chat_hash <> $3), 0)::bigint AS bytes
+     FROM listing_chats lc JOIN chats c ON c.seller = lc.seller AND c.chat_hash = lc.chat_hash
+     WHERE lc.seller = $1 AND lc.listing IN (SELECT listing FROM listing_chats WHERE seller = $1 AND chat_hash = $3 UNION SELECT $2)
+     GROUP BY lc.listing`,
+    [seller, listing, chatHash],
+  );
+  const bytes = rows.map((row) => Number(row.bytes));
+  return { listing: Number(rows.find((row) => row.listing === listing)?.bytes ?? 0), largest: Math.max(0, ...bytes) };
+}
+
+/** Stores one approved chat once per seller, as its latest version, and links it to the listing. */
+export async function storeChat(
+  sql: Sql,
+  chat: { seller: string; listing: string; chatHash: string; records: ChatsRecord[]; sha256: string; stats: ChatStats; synthetic: boolean },
+  publishedAt = new Date(),
+): Promise<void> {
+  await sql.transaction([
+    [
+      `INSERT INTO chats (seller, chat_hash, synthetic, record, sha256, stats, published_at) VALUES ($1, $2, $3, $4::jsonb, $5, $6::jsonb, $7)
+       ON CONFLICT (seller, chat_hash) DO UPDATE SET synthetic = excluded.synthetic, record = excluded.record, sha256 = excluded.sha256,
+         stats = excluded.stats, published_at = excluded.published_at`,
+      [chat.seller, chat.chatHash, chat.synthetic, JSON.stringify(chat.records), chat.sha256, JSON.stringify(chat.stats), publishedAt.toISOString()],
+    ],
+    ["INSERT INTO listing_chats (listing, seller, chat_hash) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [chat.listing, chat.seller, chat.chatHash]],
+  ]);
+}
+
+/** Free: the listing's Chats datasheet, or null when it has no chat on sale. */
+export async function getChatsDatasheet(sql: Sql, listing: string): Promise<ChatsDatasheet | null> {
+  const rows = await sql.query(`SELECT c.stats, c.synthetic ${ON_SALE_CHATS}`, [listing]);
+  if (rows.length === 0) return null;
+  const sheet: ChatsDatasheet = {
+    count: rows.length,
+    turns: 0,
+    toolCalls: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    redactions: 0,
+    licence: CHATS_LICENCE,
+    sources: {},
+    synthetic: rows.some((row) => row.synthetic === true),
+  };
+  for (const row of rows) {
+    const stats = asJson<ChatStats>(row.stats);
+    for (const key of ["turns", "toolCalls", "inputTokens", "outputTokens", "redactions"] as const) sheet[key] += stats[key];
+    sheet.sources[stats.source] = (sheet.sources[stats.source] ?? 0) + 1;
+  }
+  return sheet;
+}
+
+/** Paid only: the records of every chat on sale with the listing. Call this only after an x402 payment is verified. */
+export async function getChatsRecords(sql: Sql, listing: string): Promise<ChatsRecord[]> {
+  const rows = await sql.query(`SELECT c.record ${ON_SALE_CHATS} ORDER BY c.published_at, lc.chat_hash`, [listing]);
+  return rows.flatMap((row) => asJson<ChatsRecord[]>(row.record));
 }
 
 // model_usage.owner is the seller's ENS name; the column keeps its name (Agent context §9 lists the renamed tables).

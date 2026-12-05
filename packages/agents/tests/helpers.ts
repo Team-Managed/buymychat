@@ -18,3 +18,19 @@ export async function testSql(until?: string): Promise<Sql & { close(): Promise<
   else for (const file of ["008_name_claims.sql", "006b_drop_old_names.sql", "011b_drop_feature_id.sql"]) await migrate(sql, file);
   return sql;
 }
+
+/** One chats-v1 record, as an export writes it (Agent context 7.14). */
+export const chatRecord = (id: string, content = "Why HBAR?") => ({
+  id,
+  format: "buymychat-chats-v1",
+  source: "claude-code",
+  synthetic: false,
+  sidechain: false,
+  licence: "buymychat-chats-v1",
+  messages: [
+    { role: "user", content },
+    { role: "assistant", content: "Fees are fixed in USD." },
+  ],
+  stats: { turns: 2, toolCalls: 0, droppedThirdParty: 0, truncated: 0, chars: 40, inputTokens: 5, outputTokens: 3 },
+  redaction: { spans: 1, unreviewedTurns: 0 },
+});

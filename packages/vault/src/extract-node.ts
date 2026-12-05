@@ -101,6 +101,9 @@ export async function importChatToDb(
   };
 }
 
+/** Raised when the leak scanner still finds something after redaction, so the chat's import stops there. */
+export class ImportRefused extends Error {}
+
 export type ImportChatResult = ChatImportResult & {
   /** The chat's redacted metadata (title, summary, hashed ids). */
   meta: RedactedChatMeta;
@@ -141,7 +144,8 @@ export async function importChat(
     const redacted = await redactChat({ meta: chat.meta, turns: chunk.turns }, options);
     const leaks = scanForLeaks(redacted.turns);
     if (leaks.length > 0) {
-      throw new Error(`Aborting import for chat ${redacted.meta.chatHash}: ${leaks.length} leak(s) detected after redaction.`);
+      // What was found and where, never the text itself. Chunks before this one stay saved.
+      throw new ImportRefused(`Aborting import for chat ${redacted.meta.chatHash}: ${leaks.length} leak(s) detected after redaction: ${leaks.slice(0, 5).join("; ")}.`);
     }
     const part = await importChatToDb(db, redacted, options);
     result.meta = redacted.meta;
