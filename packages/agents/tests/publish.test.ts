@@ -1,0 +1,49 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { isAddressEqual } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { signPublish, type PublishBody } from "@buymychat/vault";
+import { handlePublish } from "../src/publish.ts";
+import { getPreview } from "../src/store.ts";
+import { testSql } from "./helpers.ts";
+
+// Throwaway test keys (Hardhat accounts 0 and 1). Never fund them.
+const CREATOR = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
+const STRANGER = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
+const isController = async (owner: string, signer: `0x${string}`) =>
+  owner === "kunal.buymychat.eth" && isAddressEqual(signer, privateKeyToAccount(CREATOR).address);
+
+const body: PublishBody = {
+  owner: "kunal.buymychat.eth",
+  featureId: "feat",
+  project: "buymychat.kunal.buymychat.eth",
+  listing: "x402.kunal.buymychat.eth",
+  synthetic: false,
+  nodes: [
+    { id: "feat", type: "feature", title: "x402 on Hedera", body: "", data: {}, createdAt: "2026-12-05T10:00:00Z" },
+    { id: "dec", type: "decision", title: "Settle in HBAR", body: "why", data: {}, createdAt: "2026-12-05T10:00:00Z" },
+  ],
+  edges: [{ src: "dec", dst: "feat", type: "DECIDED_FOR" }],
+  provenance: [{ nodeId: "dec", sessionHash: "843d6add9a1164e1", messageId: "m1", quote: "settle in HBAR" }],
+};
+
+test("POST /api/publish stores a signed feature, and refuses strangers and dangling edges", async (t) => {
+  const sql = await testSql();
+  t.after(() => sql.close());
+  const deps = { sql, verify: { isController } };
+
+  const ok = await handlePublish(await signPublish(body, CREATOR), deps);
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.deepEqual((await getPreview(sql, "x402.kunal.buymychat.eth"))?.nodes.map((n) => n.title), ["Settle in HBAR", "x402 on Hedera"]);
+
+  assert.equal((await handlePublish(await signPublish(body, STRANGER), deps)).status, 403);
+  const dangling = await signPublish({ ...body, edges: [{ src: "dec", dst: "gone", type: "SOLVES" }] }, CREATOR);
+  assert.equal((await handlePublish(dangling, deps)).status, 400);
+  const longQuote = await signPublish({ ...body, provenance: [{ ...body.provenance[0]!, quote: "q".repeat(241) }] }, CREATOR);
+  assert.equal((await handlePublish(longQuote, deps)).status, 400);
+  assert.equal((await handlePublish("not json", deps)).status, 400);
+
+  // A second feature can't take a listing name that's already published.
+  const clash = await handlePublish(await signPublish({ ...body, featureId: "other", nodes: body.nodes.slice(0, 1), edges: [], provenance: [] }, CREATOR), deps);
+  assert.equal(clash.status, 409);
+});
