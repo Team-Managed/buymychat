@@ -216,4 +216,19 @@ server.registerTool(
   ({ listing, chat }) => reply(() => seller.withdraw(listing, chat)),
 );
 
+server.registerTool(
+  "my_listings",
+  { description: "The seller's published listings, each with its project, node count and the products it sells (ask, pack, chats) with their USD prices from ENS. Free." },
+  () => reply(() => seller.myListings()),
+);
+
+server.registerTool(
+  "sales",
+  {
+    description: "The seller's sales, newest first (up to 50), each with its product and a HashScan link to the payment. Free.",
+    inputSchema: { listing: label.optional() },
+  },
+  ({ listing }) => reply(() => seller.sales(listing)),
+);
+
 await server.connect(new StdioServerTransport());

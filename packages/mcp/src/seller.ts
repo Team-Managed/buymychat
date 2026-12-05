@@ -393,5 +393,42 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
     }
   }
 
-  return { importChats, reviewList, reviewSet, publish, price, projectCreate, projectMembers, withdraw };
+  async function getJson<T>(url: string): Promise<T> {
+    const response = await deps.fetchFn(url, { signal: AbortSignal.timeout(30_000) });
+    if (!response.ok) throw new Error(`${url} answered HTTP ${response.status}.`);
+    return (await response.json()) as T;
+  }
+
+  /** The seller's published listings (BMC-61), each with the products it sells at their ENS prices. */
+  async function myListings() {
+    const { name } = seller();
+    const { listings } = await getJson<{ listings: Array<Record<string, unknown>> }>(`${await buyer.api()}/api/listings?seller=${encodeURIComponent(name)}`);
+    return {
+      seller: name,
+      listings: await Promise.all(
+        listings.map(async (row) => ({
+          listing: row.listing,
+          title: `${row.synthetic === true ? "[Synthetic] " : ""}${String(row.title ?? "")}`,
+          ...(row.project ? { project: row.project } : {}),
+          nodes: row.nodeCount,
+          pricesUsd: await buyer.prices(String(row.listing)),
+          publishedAt: row.publishedAt,
+        })),
+      ),
+    };
+  }
+
+  /** The seller's settled sales (BMC-61), newest first, each with its HashScan link. Counts and links only: no revenue. */
+  async function sales(label?: string) {
+    const { name } = seller();
+    const params = new URLSearchParams({ seller: name, ...(label ? { listing: `${listingLabel(label)}.${name}` } : {}) });
+    const body = await getJson<{ sales: Array<Record<string, unknown>> }>(`${await buyer.api()}/api/sales?${params}`);
+    return {
+      seller: name,
+      count: body.sales.length,
+      sales: body.sales.map((sale) => ({ listing: sale.listing, product: sale.kind, at: sale.createdAt, hashscan: sale.hashscan })),
+    };
+  }
+
+  return { importChats, reviewList, reviewSet, publish, price, projectCreate, projectMembers, withdraw, myListings, sales };
 }
