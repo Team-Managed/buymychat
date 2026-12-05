@@ -1,13 +1,12 @@
 import { callModelRoute } from "./model-route.ts";
 import type { JsonSchemaRequest, JsonSchemaReply, OpenAiClientOptions } from "./openai.ts";
 import type { callModel } from "./openai.ts";
-import type { ModelTask } from "./sign.ts";
-import type { LocalAccount } from "viem/accounts";
+import type { ModelTask, TypedDataSigner } from "./sign.ts";
 
 export type BrowserModelOptions = OpenAiClientOptions & {
   apiUrl: string;
   owner: string;
-  account: LocalAccount;
+  account: TypedDataSigner;
 };
 
 /** Same hosted signed route used by the CLI, backed by the browser's local viem account. */
