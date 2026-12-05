@@ -336,3 +336,8 @@
 .overwriteWarning ul { margin: 8px 0 14px; padding-left: 20px; color: var(--foreground); font-size: 13px; line-height: 1.7; }
 .overwriteWarning small { color: var(--subtle); }
 .routeTag { display: inline-flex; align-items: center; gap: 6px; }
+.licence { margin: 10px 0; }
+.licence summary { color: var(--mint); cursor: pointer; font-size: 13px; }
+.licence pre { max-height: 220px; margin: 8px 0 0; overflow: auto; padding: 10px 12px; border: 1px solid var(--lab-line); border-radius: var(--radius-sm); background: var(--background); color: var(--muted); font: 12px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.builtFile { margin: 10px 0 !important; color: var(--foreground) !important; }
+.builtFile code, .fullChatOn code { color: var(--mint-pale); font: 12px ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }

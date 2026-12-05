@@ -214,19 +214,25 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
     setNotice({ kind: "success", text: `Moved “${node.title}” to ${to.title}.` });
   }
 
-  /** Builds the full-chat export (every turn model-checked, leak scan clean) and keeps its hash as the approval. */
-  async function approveFullChat(chat: DraftChat, consent: string) {
+  /** Builds the full-chat export (every turn model-checked, leak scan clean) for the seller to look at before approving. */
+  async function buildFullChat(chat: DraftChat): Promise<{ jsonl: string; sha256: string } | null> {
     setBusy(`full:${chat.chatHash}`);
     try {
       const manualRedactions = chat.edits.added.map((text) => ({ pattern: text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), reason: "Removed by the seller" }));
       const { jsonl } = await exportChats(chat.parsed, { modelCall: modelCall(), manualRedactions });
-      await persist([], [{ ...chat, fullChat: { sha256: sha256Text(jsonl), jsonl, consent, approvedAt: new Date().toISOString() } }]);
-      setNotice({ kind: "success", text: `The full chat is approved. It goes up after the publish, in its own signed request.` });
+      return { jsonl, sha256: sha256Text(jsonl) };
     } catch (error) {
-      setNotice({ kind: "error", text: errorText(error, "The full chat couldn't be approved.") });
+      setNotice({ kind: "error", text: errorText(error, "The full chat couldn't be built.") });
+      return null;
     } finally {
       setBusy("");
     }
+  }
+
+  /** The approval is the hash of that exact file: the server refuses it if it changed (§7.14 rule 5). */
+  function approveFullChat(chat: DraftChat, built: { jsonl: string; sha256: string }, consent: string) {
+    void persist([], [{ ...chat, fullChat: { ...built, consent, approvedAt: new Date().toISOString() } }]);
+    setNotice({ kind: "success", text: "The full chat is approved. It goes up after the publish, in its own signed request." });
   }
 
   function editRedaction(chatHash: string, edits: RedactionEdits) {
@@ -300,7 +306,8 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
           onPatchNode={(nodeId, patch) => patchNode(active, nodeId, patch)}
           onApproveAll={() => approveAll(active)}
           onMove={(nodeId, to) => moveNode(active, nodeId, to)}
-          onApproveFullChat={(chat, consent) => void approveFullChat(chat, consent)}
+          onBuildFullChat={buildFullChat}
+          onApproveFullChat={approveFullChat}
           onDropFullChat={(chat) => void persist([], [{ ...chat, fullChat: undefined }])}
         />
       ) : null}
