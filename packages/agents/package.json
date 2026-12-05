@@ -24,6 +24,8 @@
     "@buymychat/vault": "workspace:*",
     "@buymychat/wallet": "workspace:*",
     "@neondatabase/serverless": "^1.2.2",
+    "@x402/core": "~2.33.0",
+    "@x402/hedera": "~2.33.0",
     "server-only": "^0.0.1",
     "viem": "^2.58.10"
   },
