@@ -28,7 +28,7 @@ Tokens live in app/globals.css as CSS custom properties. The default canvas is p
 | --shadow-sm, --shadow-md | shared scale | Surface depth |
 | --font-body, --font-display-family | font stacks | Type |
 
-Tailwind v4 exposes the theme through the @theme inline block in app/globals.css. Keep color contrast at WCAG AA, preserve visible focus rings, and respect reduced-motion preferences.
+CSS custom properties in app/globals.css are the source of truth for the design tokens. Keep color contrast at WCAG AA, preserve visible focus rings, and respect reduced-motion preferences.
 
 ## Brand assets
 
