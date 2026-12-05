@@ -79,6 +79,16 @@
 .notice_info { color: var(--muted); }
 
 .header { display: flex; align-items: end; justify-content: space-between; gap: 28px; padding-bottom: 28px; border-bottom: 1px solid var(--seller-border); }
+.header h1 { margin: 0; font: 500 clamp(40px, 6vw, 68px)/.98 var(--font-body); letter-spacing: -.06em; }
+.header h1 em { color: var(--mint); font-style: normal; }
+.sectionNav { display: flex; gap: 6px; padding-bottom: 6px; }
+.sectionNav a { padding: 8px 12px; border: 1px solid var(--seller-border); border-radius: var(--radius-pill); color: var(--muted); font-size: 13px; text-decoration: none; transition: border-color .16s, color .16s; }
+.sectionNav a:hover { border-color: var(--mint); color: var(--mint-pale); }
+.part { padding: 40px 0 8px; scroll-margin-top: 80px; }
+.partHead { display: flex; align-items: baseline; gap: 14px; margin-bottom: 18px; }
+.partHead .eyebrow { margin: 0; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.partHead h2 { margin: 0; font: 500 32px/1.1 var(--font-body); letter-spacing: -.04em; }
+.receipt { display: inline-flex; align-items: center; gap: 6px; }
 .header .lede { margin-top: 15px; font-size: 14px; overflow-wrap: anywhere; }
 .headerActions { display: flex; flex-wrap: wrap; gap: 9px; padding-bottom: 4px; }
 .metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 22px 0; }
