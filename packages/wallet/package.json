@@ -1,0 +1,26 @@
+{
+  "name": "@buymychat/wallet",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Device keys, device login and pocket wallets for the CLI and the buyer MCP (BMC-53, BMC-54)",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./approval": {
+      "types": "./dist/approval.d.ts",
+      "default": "./dist/approval.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "viem": "^2.58.10"
+  }
+}

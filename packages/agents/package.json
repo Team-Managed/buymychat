@@ -14,14 +14,15 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "pretypecheck": "pnpm --filter @buymychat/vault build",
+    "pretypecheck": "pnpm --filter \"@buymychat/agents^...\" build",
     "typecheck": "tsc --noEmit",
-    "pretest": "pnpm --filter @buymychat/vault build",
+    "pretest": "pnpm --filter \"@buymychat/agents^...\" build",
     "test": "node --conditions=react-server --test tests/*.test.ts",
     "db:migrate": "node --conditions=react-server src/migrate.ts"
   },
   "dependencies": {
     "@buymychat/vault": "workspace:*",
+    "@buymychat/wallet": "workspace:*",
     "@neondatabase/serverless": "^1.2.2",
     "server-only": "^0.0.1",
     "viem": "^2.58.10"

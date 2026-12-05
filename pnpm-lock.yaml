@@ -51,6 +51,9 @@ importers:
       '@buymychat/vault':
         specifier: workspace:*
         version: link:../vault
+      '@buymychat/wallet':
+        specifier: workspace:*
+        version: link:../wallet
       '@neondatabase/serverless':
         specifier: ^1.2.2
         version: 1.2.2
@@ -68,6 +71,12 @@ importers:
   packages/mcp: {}
 
   packages/vault:
+    dependencies:
+      viem:
+        specifier: ^2.58.10
+        version: 2.58.10(typescript@7.0.2)
+
+  packages/wallet:
     dependencies:
       viem:
         specifier: ^2.58.10
