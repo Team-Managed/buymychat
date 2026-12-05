@@ -1,35 +1,40 @@
-// GitHub repo cards for listings and projects (Agent context §7.12, "Rich links and logos"). One function, used by
-// GET /api/github and by server-rendered pages: a fixed host, a strict owner/repo check, a 1-hour cache and a 3 s timeout.
+// The one server-side GitHub read (Agent context 7.12, "Rich links and logos"): a fixed host, strict owner/repo
+// validation, cached for an hour, a 3 s timeout, and null on any failure so callers fall back to a plain link.
 
-export type RepoCard = { repo: string; url: string; description: string | null; stars: number; language: string | null; pushedAt: string | null };
+export type GithubRef = { owner: string; repo: string; url: string };
+export type RepoCard = GithubRef & { description: string | null; stars: number; language: string | null; pushedAt: string | null };
 
-const REPO = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100})$/;
+const GITHUB = /^(?:https:\/\/(?:www\.)?github\.com\/)?([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/;
 
-/** "owner/repo" from "owner/repo" or a github.com URL, or null. The record stores https://github.com/<owner>/<repo>. */
-export function parseGithubRepo(input: string): string | null {
-  const value = input.trim().replace(/^https:\/\/(?:www\.)?github\.com\//i, "").replace(/\.git$/i, "").replace(/\/+$/, "");
-  const match = REPO.exec(value);
-  return match && match[2] !== "." && match[2] !== ".." ? `${match[1]}/${match[2]}` : null;
+/** `https://github.com/<owner>/<repo>` or `owner/repo` (the com.github record, 7.8), or null. */
+export function parseGithub(raw: string | null | undefined): GithubRef | null {
+  const match = GITHUB.exec(raw?.trim() ?? "");
+  if (!match) return null;
+  const [, owner, repo] = match as unknown as [string, string, string];
+  if (repo === "." || repo === "..") return null;
+  return { owner, repo, url: `https://github.com/${owner}/${repo}` };
 }
 
+/** A repo's description, stars, language and last push from api.github.com, or null. */
 export async function getRepoCard(ownerRepo: string): Promise<RepoCard | null> {
-  const repo = parseGithubRepo(ownerRepo);
-  if (!repo) return null;
+  const ref = parseGithub(ownerRepo);
+  if (!ref) return null;
   try {
-    const response = await fetch(`https://api.github.com/repos/${repo}`, {
+    const response = await fetch(`https://api.github.com/repos/${ref.owner}/${ref.repo}`, {
       headers: { Accept: "application/vnd.github+json", "User-Agent": "buymychat" },
       next: { revalidate: 3600 },
-      signal: AbortSignal.timeout(3000),
-    } as RequestInit);
+      signal: AbortSignal.timeout(3_000),
+    });
     if (!response.ok) return null;
-    const body = await response.json() as { full_name?: string; html_url?: string; description?: string | null; stargazers_count?: number; language?: string | null; pushed_at?: string | null };
+    const body = (await response.json()) as Record<string, unknown>;
+    const textOrNull = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
+    const stars = Number(body.stargazers_count);
     return {
-      repo: body.full_name ?? repo,
-      url: `https://github.com/${body.full_name ?? repo}`,
-      description: body.description ?? null,
-      stars: body.stargazers_count ?? 0,
-      language: body.language ?? null,
-      pushedAt: body.pushed_at ?? null,
+      ...ref,
+      description: textOrNull(body.description),
+      stars: Number.isFinite(stars) ? stars : 0,
+      language: textOrNull(body.language),
+      pushedAt: textOrNull(body.pushed_at),
     };
   } catch {
     return null;

@@ -1,10 +1,11 @@
 import "server-only";
+import { isAddress } from "viem";
 import type { Sql } from "./db.ts";
-import { HttpError } from "./auth.ts";
+import { HttpError, type MembershipCheck } from "./auth.ts";
 import { PUBLISH_LIMITS, respond, type HandlerResult } from "./publish.ts";
 import { readLedger } from "./ledger.ts";
 import { listSales } from "./sales.ts";
-import { getPreview, listListings, rankListings } from "./store.ts";
+import { getChatsDatasheet, getPreview, listListings, rankListings } from "./store.ts";
 
 // The free routes (Agent context 7.4, 7.13). They return titles only, never node bodies or quotes.
 
@@ -35,10 +36,21 @@ export function handleListings(sql: Sql, filters: { project?: string; seller?: s
 
 export function handlePreview(sql: Sql, name: string): Promise<HandlerResult> {
   return respond("preview", async () => {
-    const preview = await getPreview(sql, name.toLowerCase());
+    // With a free Chats datasheet when the listing has chats on sale (Agent context 7.14): counts, never records.
+    const [preview, chats] = await Promise.all([getPreview(sql, name.toLowerCase()), getChatsDatasheet(sql, name.toLowerCase())]);
     if (!preview) throw new HttpError(404, `${name} is not published`);
-    return preview;
+    return chats ? { ...preview, chats } : preview;
   });
+}
+
+/**
+ * The project a page shows for a listing (Agent context 6): the one our store checked at publish, and only while the
+ * seller is still in the project's eth.buymychat.members. Never the listing's own eth.buymychat.project record, which
+ * the seller writes freely. Shared by /l/<name> and /listings (BMC-22). An ENS failure hides the tag rather than guess.
+ */
+export async function liveProject(project: string, seller: string, isMember: MembershipCheck): Promise<string | null> {
+  if (!project) return null;
+  return (await isMember(project, seller).catch(() => false)) ? project : null;
 }
 
 export function handleProject(sql: Sql, project: string): Promise<HandlerResult> {
@@ -51,16 +63,19 @@ export function handleProject(sql: Sql, project: string): Promise<HandlerResult>
 }
 
 /**
- * GET /api/sales: settled sales, newest first, narrowed by ?listing=, ?seller= (a seller's sales) or ?payer= (a buyer's
- * purchases). Every field is already public on Hedera, so it stays free.
+ * GET /api/sales: settled sales, newest first, narrowed by ?listing=, ?seller= (a seller's sales), ?buyer= (a wallet's
+ * purchases, from all its devices) or ?payer= (one pocket's payments). Every field is already public on Hedera, so it
+ * stays free.
  */
-export function handleSales(sql: Sql, filters: { listing?: string; seller?: string; payer?: string; before?: string } = {}): Promise<HandlerResult> {
+export function handleSales(sql: Sql, filters: { listing?: string; seller?: string; payer?: string; buyer?: string; before?: string } = {}): Promise<HandlerResult> {
   return respond("sales", async () => {
     if (filters.before && !/^\d{1,18}$/.test(filters.before)) throw new HttpError(400, "before must be a sale id from the previous page's next");
+    if (filters.buyer && !isAddress(filters.buyer.trim(), { strict: false })) throw new HttpError(400, "buyer must be a wallet address (0x...)");
     const scope = {
       ...(filters.listing ? { listing: filters.listing.toLowerCase() } : {}),
       ...(filters.seller ? { seller: filters.seller.toLowerCase() } : {}),
       ...(filters.payer ? { payer: filters.payer.trim() } : {}),
+      ...(filters.buyer ? { buyer: filters.buyer.trim().toLowerCase() } : {}),
       ...(filters.before ? { before: filters.before } : {}),
     };
     return listSales(sql, scope);

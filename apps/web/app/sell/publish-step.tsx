@@ -9,7 +9,7 @@ import { checkOverwrite, signPublish, type PublishedNode } from "@buymychat/vaul
 import type { BrowserDevice } from "@buymychat/wallet/browser";
 import { PartnerLogo } from "@/components/PartnerLogo";
 import { getEthereumProvider } from "@/lib/browser-wallet";
-import { parseGithubRepo } from "@/lib/github";
+import { parseGithub } from "@/lib/github";
 import { publicApiBase, publicApiUrl } from "@/lib/public-api";
 import { READY, publishProject, uploadChat } from "@/lib/sell-deps";
 import type { DraftChat, ListingDraft, PublishSettings } from "@/lib/sell-drafts";
@@ -80,7 +80,8 @@ export default function PublishStep({ draft, chats, seller, device, onSettings, 
   const [overwrite, setOverwrite] = useState<PublishedNode[] | null>(null);
   const settings = draft.settings;
   const listing = `${draft.label}.${seller}`;
-  const github = settings.github ? parseGithubRepo(settings.github) : null;
+  const githubRef = parseGithub(settings.github);
+  const github = githubRef ? `${githubRef.owner}/${githubRef.repo}` : null;
 
   useEffect(() => {
     let active = true;

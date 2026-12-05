@@ -6,5 +6,19 @@ export async function readAskPrice(client: Pick<PublicClient, "getEnsText">, nam
     client.getEnsText({ name, key: "eth.buymychat.ask_price" }),
     client.getEnsText({ name, key: "eth.buymychat.price" }),
   ]);
-  return askPrice?.trim() || price?.trim() || null;
+  return askPriceFrom({ "eth.buymychat.ask_price": askPrice, "eth.buymychat.price": price });
+}
+
+/** The same rule over records a page already read, so it doesn't read ENS twice (BMC-39). */
+export function askPriceFrom(texts: Record<string, string | null | undefined>): string | null {
+  return texts["eth.buymychat.ask_price"]?.trim() || texts["eth.buymychat.price"]?.trim() || null;
+}
+
+/**
+ * A price record as a USD number, or null when that product isn't for sale. Only plain decimals count, the same rule
+ * the paid route uses to charge (usdToTinybars in packages/agents/src/paid.ts), so a page never shows a price it refuses.
+ */
+export function usdPrice(raw: string | null | undefined): number | null {
+  const value = raw?.trim() ?? "";
+  return /^\d{1,9}(\.\d{1,8})?$/.test(value) && Number(value) > 0 ? Number(value) : null;
 }

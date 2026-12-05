@@ -46,7 +46,7 @@ export function RepoCard({ repo }: { repo: string }) {
     <a className={styles.repoCard} href={url} {...EXTERNAL}>
       <PartnerLogo name="github" size={22} decorative />
       <span>
-        <b>{card?.repo ?? repo}</b>
+        <b>{card ? `${card.owner}/${card.repo}` : repo}</b>
         <small>{card?.description ?? (failed ? "github.com" : "Reading GitHub…")}</small>
         {card ? (
           <small className={styles.repoMeta}>

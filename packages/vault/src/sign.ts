@@ -5,7 +5,7 @@ import type { PublishBody } from "./publish.ts";
 // Requests from a seller's laptop to our API are signed with EIP-712 by the computer's device key, which the
 // owner approved with vault login (BMC-54). The server recovers the signer and checks that it, or the owner who
 // approved it, controls the owner's ENS name.
-// Publish and model calls use different struct types, so a signature for one can't be replayed as the other.
+// Publish, chat uploads and model calls use different struct types, so a signature for one can't be replayed as another.
 
 export const SIGNATURE_MAX_AGE_SECONDS = 300;
 
@@ -18,10 +18,24 @@ export const SIGNED_TYPES = {
     { name: "contentHash", type: "bytes32" },
     { name: "signedAt", type: "uint256" },
   ],
+  // One approved chat for a listing's Chats (BMC-49, Agent context 7.14). New, so it says seller from the start.
+  PublishChat: [
+    { name: "seller", type: "string" },
+    { name: "listing", type: "string" },
+    { name: "chatHash", type: "string" },
+    { name: "contentHash", type: "bytes32" },
+    { name: "signedAt", type: "uint256" },
+  ],
   ModelCall: [
     { name: "owner", type: "string" },
     { name: "task", type: "string" },
     { name: "contentHash", type: "bytes32" },
+    { name: "signedAt", type: "uint256" },
+  ],
+  // A buyer's device asks for a Pack or Chats its wallet already bought (BMC-76). No contentHash: a GET has no body.
+  Download: [
+    { name: "listing", type: "string" },
+    { name: "product", type: "string" },
     { name: "signedAt", type: "uint256" },
   ],
 } as const;
@@ -32,6 +46,9 @@ export type TypedDataSigner = Pick<LocalAccount, "signTypedData">;
 export type Signed = { contentHash: Hex; signedAt: number; signature: Hex };
 export type SignedPublish = PublishBody & Signed;
 export type SignedModelCall = { owner: string; task: ModelTask; input: unknown } & Signed;
+/** `jsonl` is the approved export file's exact text, and `sha256` the hash its approval recorded. */
+export type PublishChatBody = { seller: string; listing: string; chatHash: string; sha256: string; jsonl: string };
+export type SignedPublishChat = PublishChatBody & Signed;
 
 /** JSON with object keys sorted at every level, so both sides hash the same bytes. */
 export function canonicalJson(value: unknown): string {
@@ -55,6 +72,11 @@ export function publishContent(request: PublishBody & Partial<Signed>): PublishB
   return body;
 }
 
+/** The chat upload without its signature fields, as it was hashed. */
+export function publishChatContent({ seller, listing, chatHash, sha256, jsonl }: PublishChatBody): PublishChatBody {
+  return { seller, listing, chatHash, sha256, jsonl };
+}
+
 function nowSeconds(now: Date): number {
   return Math.floor(now.getTime() / 1000);
 }
@@ -69,6 +91,19 @@ export async function signPublish(body: PublishBody, account: TypedDataSigner, n
     message: { owner: body.owner, featureId: body.featureId, contentHash: hash, signedAt: BigInt(signedAt) },
   });
   return { ...body, contentHash: hash, signedAt, signature };
+}
+
+export async function signPublishChat(body: PublishChatBody, account: TypedDataSigner, now = new Date()): Promise<SignedPublishChat> {
+  const content = publishChatContent(body);
+  const hash = contentHash(content);
+  const signedAt = nowSeconds(now);
+  const signature = await account.signTypedData({
+    domain: SIGNING_DOMAIN,
+    types: SIGNED_TYPES,
+    primaryType: "PublishChat",
+    message: { seller: content.seller, listing: content.listing, chatHash: content.chatHash, contentHash: hash, signedAt: BigInt(signedAt) },
+  });
+  return { ...content, contentHash: hash, signedAt, signature };
 }
 
 export async function signModelCall(
@@ -87,4 +122,30 @@ export async function signModelCall(
     message: { owner, task, contentHash: hash, signedAt: BigInt(signedAt) },
   });
   return { owner, task, input, contentHash: hash, signedAt, signature };
+}
+
+export type DownloadProduct = "pack" | "chats";
+
+/** The headers that carry a download signature: `signedAt` in seconds, and the device's EIP-712 signature. */
+export const DOWNLOAD_HEADERS = { signedAt: "BUYMYCHAT-SIGNED-AT", signature: "BUYMYCHAT-SIGNATURE" } as const;
+
+/**
+ * Headers for `GET /api/l/<listing>/pack` or `/chats` that ask for a product the device's wallet already bought, free
+ * and at its current version (BMC-76). The server recovers the device from the signature. Without a purchase, or from
+ * a disconnected device or after 5 minutes, the route answers with its normal 402.
+ */
+export async function signDownload(
+  listing: string,
+  product: DownloadProduct,
+  account: TypedDataSigner,
+  now = new Date(),
+): Promise<Record<string, string>> {
+  const signedAt = nowSeconds(now);
+  const signature = await account.signTypedData({
+    domain: SIGNING_DOMAIN,
+    types: SIGNED_TYPES,
+    primaryType: "Download",
+    message: { listing: listing.toLowerCase(), product, signedAt: BigInt(signedAt) },
+  });
+  return { [DOWNLOAD_HEADERS.signedAt]: String(signedAt), [DOWNLOAD_HEADERS.signature]: signature };
 }
