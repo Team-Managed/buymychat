@@ -1,9 +1,9 @@
-import { Hbar, PrivateKey, TransferTransaction } from "@hiero-ledger/sdk";
+import { AccountId, Client, Hbar, PrivateKey, TransferTransaction } from "@hiero-ledger/sdk";
 import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
 import { createClientHederaSigner } from "@x402/hedera";
 import { ExactHederaScheme } from "@x402/hedera/exact/client";
 import type { DeviceFile } from "./device.ts";
-import { accountOf, deviceClient, type MirrorOptions } from "./pocket.ts";
+import { accountOf, type MirrorOptions } from "./mirror.ts";
 
 // The device pays x402 from its pocket (BMC-53): a Hedera cryptoTransfer signed by the device key alone. Blocky402,
 // the facilitator, submits it and pays the network fee, so a payment costs the device only its price.
@@ -41,6 +41,13 @@ export async function createPayment(
   const signer = createClientHederaSigner(device.pocket, PrivateKey.fromStringECDSA(device.privateKey.slice(2)), { network: X402_NETWORK });
   const created = await new ExactHederaScheme(signer).createPaymentPayload(2, requirements);
   return { x402Version: 2, resource, accepted: requirements, payload: created.payload };
+}
+
+/** A Hedera client that pays and signs as the pocket, with the device key alone. Close it when done. */
+// Lives here, not in pocket.ts, so the browser entry (browser.ts re-exports this file) pulls in no Node module.
+export function deviceClient(device: DeviceFile): Client {
+  if (!device.pocket) throw new Error("This device has no pocket yet. Run vault login.");
+  return Client.forTestnet().setOperator(AccountId.fromString(device.pocket), PrivateKey.fromStringECDSA(device.privateKey.slice(2)));
 }
 
 /** Pays `tinybars` back from the device's account to `to`, for a sale that took payment but delivered nothing. */

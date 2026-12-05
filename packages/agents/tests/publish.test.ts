@@ -8,10 +8,10 @@ import { getPreview, replaceFeature } from "../src/store.ts";
 import { testSql } from "./helpers.ts";
 
 // Throwaway test keys (Hardhat accounts 0 and 1). Never fund them.
-const CREATOR = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
-const STRANGER = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
+const CREATOR = privateKeyToAccount("0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80");
+const STRANGER = privateKeyToAccount("0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d");
 const isController = async (owner: string, signer: `0x${string}`) =>
-  owner === "kunal.buymychat.eth" && isAddressEqual(signer, privateKeyToAccount(CREATOR).address);
+  owner === "kunal.buymychat.eth" && isAddressEqual(signer, CREATOR.address);
 
 const body: PublishBody = {
   owner: "kunal.buymychat.eth",

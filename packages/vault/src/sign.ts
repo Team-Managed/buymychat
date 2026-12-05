@@ -1,5 +1,5 @@
 import { keccak256, toBytes, type Hex } from "viem";
-import { privateKeyToAccount } from "viem/accounts";
+import type { LocalAccount } from "viem/accounts";
 import type { PublishBody } from "./publish.ts";
 
 // Requests from a creator's laptop to our API are signed with EIP-712 by the computer's device key, which the
@@ -58,10 +58,10 @@ function nowSeconds(now: Date): number {
   return Math.floor(now.getTime() / 1000);
 }
 
-export async function signPublish(body: PublishBody, privateKey: Hex, now = new Date()): Promise<SignedPublish> {
+export async function signPublish(body: PublishBody, account: LocalAccount, now = new Date()): Promise<SignedPublish> {
   const hash = contentHash(body);
   const signedAt = nowSeconds(now);
-  const signature = await privateKeyToAccount(privateKey).signTypedData({
+  const signature = await account.signTypedData({
     domain: SIGNING_DOMAIN,
     types: SIGNED_TYPES,
     primaryType: "Publish",
@@ -74,12 +74,12 @@ export async function signModelCall(
   owner: string,
   task: ModelTask,
   input: unknown,
-  privateKey: Hex,
+  account: LocalAccount,
   now = new Date(),
 ): Promise<SignedModelCall> {
   const hash = contentHash(input);
   const signedAt = nowSeconds(now);
-  const signature = await privateKeyToAccount(privateKey).signTypedData({
+  const signature = await account.signTypedData({
     domain: SIGNING_DOMAIN,
     types: SIGNED_TYPES,
     primaryType: "ModelCall",

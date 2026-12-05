@@ -1,7 +1,8 @@
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from "node:sqlite";
+import { deterministicNodeId, normalizeTitle } from "./graph.ts";
+export { deterministicNodeId, normalizeTitle } from "./graph.ts";
 import type {
   EdgeType,
   GraphEdge,
@@ -212,21 +213,6 @@ export function withTransaction<T>(db: DatabaseSync, fn: () => T): T {
     }
     throw err;
   }
-}
-
-export function normalizeTitle(title: string): string {
-  return title
-    .trim()
-    .toLowerCase()
-    .replace(/[`'"]/g, "")
-    .replace(/\s+/g, " ");
-}
-
-export function deterministicNodeId(type: NodeType, title: string, scopeId: string): string {
-  return createHash("sha256")
-    .update(`${type}\0${normalizeTitle(title)}\0${scopeId}`)
-    .digest("hex")
-    .slice(0, 12);
 }
 
 function mergeBodies(existing: string, incoming: string): string {

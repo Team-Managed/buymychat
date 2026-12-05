@@ -1,14 +1,16 @@
-import type { Hex } from "viem";
 import { normalize } from "viem/ens";
+import { privateKeyToAccount, type LocalAccount } from "viem/accounts";
 import { deviceDir, readDevice } from "@buymychat/wallet/device";
 
 // How a creator's laptop reaches our hosted API (BMC-47, BMC-54): BUYMYCHAT_API_URL, signed by this computer's
 // device key (~/.config/buymychat/cli.json), which the owner approved in MetaMask with vault login. No wallet key,
 // database credential or model key is needed on the laptop.
 
-export type CreatorCredentials = { apiUrl: string; owner: string; privateKey: Hex };
+export type CreatorCredentials = { apiUrl: string; owner: string; account: LocalAccount };
 
 export type ApiOptions = { fetchFn?: typeof fetch; env?: NodeJS.ProcessEnv };
+
+export { ApiError, postToApi } from "./api-client.ts";
 
 export function creatorCredentials(env: NodeJS.ProcessEnv = process.env): CreatorCredentials {
   const apiUrl = env.BUYMYCHAT_API_URL?.replace(/\/+$/, "");
@@ -30,27 +32,5 @@ export function creatorCredentials(env: NodeJS.ProcessEnv = process.env): Creato
   } catch {
     throw new Error(`CREATOR_ENS_NAME "${name}" is not a valid ENS name`);
   }
-  return { apiUrl, owner, privateKey: device.privateKey };
-}
-
-export class ApiError extends Error {
-  readonly status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
-
-/** POSTs JSON to the API and returns the JSON reply, or throws ApiError with the server's message. */
-export async function postToApi<T>(apiUrl: string, route: string, body: unknown, fetchFn: typeof fetch = fetch): Promise<T> {
-  const response = await fetchFn(`${apiUrl}${route}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const reply = (await response.json().catch(() => ({}))) as T & { error?: string };
-  if (!response.ok) {
-    throw new ApiError(response.status, `${route} returned HTTP ${response.status}: ${reply.error ?? "no details"}`);
-  }
-  return reply;
+  return { apiUrl, owner, account: privateKeyToAccount(device.privateKey) };
 }

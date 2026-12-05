@@ -48,14 +48,14 @@ const status = (code: number) => (error: unknown) => error instanceof HttpError 
 test("a device the name's owner approved can publish; an unregistered one can't", async () => {
   const sql = await testSql();
   const isController = withDevices(ens, () => sql);
-  const signed = await signPublish(body, DEVICE_KEY);
+  const signed = await signPublish(body, DEVICE);
   await assert.rejects(verifyPublish(signed, { isController }), status(403));
 
   const stored = await register(sql, await approve());
   assert.equal(stored.owner, OWNER.address);
   assert.equal((await verifyPublish(signed, { isController })).featureId, "feat");
   // The owner's own key still works.
-  assert.equal((await verifyPublish(await signPublish(body, OWNER_KEY), { isController })).featureId, "feat");
+  assert.equal((await verifyPublish(await signPublish(body, OWNER), { isController })).featureId, "feat");
   await sql.close();
 });
 
@@ -65,7 +65,7 @@ test("a device approved by someone who doesn't control the name gets 403", async
   await assert.rejects(register(sql, await approve(STRANGER, STRANGER.address)), status(403));
   // Registered for a name the stranger does control, the device still can't sign for kunal.buymychat.eth.
   await register(sql, await approve(STRANGER, STRANGER.address, inDays(30), "mallory.eth"));
-  await assert.rejects(verifyPublish(await signPublish(body, DEVICE_KEY), { isController: withDevices(ens, () => sql) }), status(403));
+  await assert.rejects(verifyPublish(await signPublish(body, DEVICE), { isController: withDevices(ens, () => sql) }), status(403));
   await sql.close();
 });
 
@@ -74,7 +74,7 @@ test("nobody can take over a registered device by signing a newer approval for i
   await register(sql, await approve());
   await assert.rejects(register(sql, await approve(STRANGER, STRANGER.address, inDays(365), "mallory.eth")), status(409));
   assert.equal(await approvedOwner(sql, DEVICE.address), OWNER.address);
-  assert.equal((await verifyPublish(await signPublish(body, DEVICE_KEY), { isController: withDevices(ens, () => sql) })).featureId, "feat");
+  assert.equal((await verifyPublish(await signPublish(body, DEVICE), { isController: withDevices(ens, () => sql) })).featureId, "feat");
   await sql.close();
 });
 
@@ -122,7 +122,7 @@ test("a removed device gets 403 and can't come back; nobody else can remove it",
   assert.equal(await approvedOwner(sql, DEVICE.address), OWNER.address);
 
   assert.equal((await handleRevokeDevice(await revocation(DEVICE), { sql })).status, 200); // vault logout
-  await assert.rejects(verifyPublish(await signPublish(body, DEVICE_KEY), { isController }), status(403));
+  await assert.rejects(verifyPublish(await signPublish(body, DEVICE), { isController }), status(403));
   await assert.rejects(register(sql, await approve(OWNER, OWNER.address, inDays(60))), status(410)); // tells the CLI to make a new key
   assert.equal((await revokeDevice(sql, await revocation(OWNER))).device, DEVICE.address); // the owner may remove it too
   await sql.close();

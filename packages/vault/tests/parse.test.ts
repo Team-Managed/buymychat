@@ -8,9 +8,11 @@ import {
   parseClaudeCodeLines,
   parseSession,
   parseSessionWithMeta,
+  parseTranscript,
   parseTranscriptLines,
 } from "../src/parse.ts";
 import { redact, scanForLeaks } from "../src/redact.ts";
+import { deterministicNodeId } from "../src/db.ts";
 
 // A fake Claude Code session in the real record format. All values are made up.
 const CC_REPO = "/Users/fakeuser/buymychat";
@@ -67,6 +69,12 @@ test("parseClaudeCodeLines keeps user, assistant and tool turns, links parents, 
   }
 });
 
+test("parseTranscript parses Claude Code JSONL text without a file path", () => {
+  const turns = parseTranscript(claudeCodeFixture.join("\n"), { sessionId: "cc-sess" });
+  const fromLines = parseClaudeCodeLines(claudeCodeFixture, { sessionId: "cc-sess" }).turns;
+  assert.deepEqual(turns, fromLines);
+});
+
 test("Claude Code turns come out of redact with no email, home path or key", () => {
   const { turns } = parseClaudeCodeLines(claudeCodeFixture, { sessionId: "cc-sess", repoRoot: CC_REPO });
   const redacted = redact(turns, { repoRoot: CC_REPO }).turns;
@@ -102,6 +110,8 @@ test("parseSessionWithMeta reads a Claude Code session with its subagent chats a
 });
 
 test("hashSessionId produces a stable 16-char sha256 prefix", () => {
+  assert.equal(hashSessionId("abc"), "ba7816bf8f01cfea");
+  assert.equal(deterministicNodeId("session", "title", "scope"), "95d3e0144aeb");
   const hash = hashSessionId("11111111-2222-4333-8444-555555555555");
   assert.equal(hash.length, 16);
   assert.match(hash, /^[0-9a-f]{16}$/);
@@ -145,6 +155,19 @@ test("parseTranscriptLines extracts USER_REQUEST and strips metadata/settings wr
   assert.equal(turns[0]?.gitBranch, "tyra/bmc-10");
   assert.equal(turns[0]?.cwdRel, ".");
   assert.equal(turns[0]?.synthetic, false);
+});
+
+test("parseTranscript selects the local-agent parser from source", () => {
+  const text = JSON.stringify({
+    step_index: 0,
+    source: "USER_EXPLICIT",
+    type: "USER_INPUT",
+    content: "<USER_REQUEST>Text-only parse</USER_REQUEST>",
+  });
+  const turns = parseTranscript(text, { source: "local-agent", sessionId: "text-session" });
+  assert.equal(turns.length, 1);
+  assert.equal(turns[0]?.text, "Text-only parse");
+  assert.equal(turns[0]?.sessionHash, hashSessionId("text-session"));
 });
 
 test("parseTranscriptLines drops thinking, maps tool_calls and GENERIC outputs, and skips system/running/malformed lines", () => {

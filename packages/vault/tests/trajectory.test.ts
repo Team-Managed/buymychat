@@ -13,6 +13,7 @@ import {
   TrajectoryRefused,
   writeTrajectoryExport,
 } from "../src/trajectory.ts";
+import { exportTrajectoryCore, sha256Text } from "../src/trajectory-core.ts";
 import { runCli } from "../src/cli.ts";
 import { claudeCodeProjectDir } from "../src/discover.ts";
 import type { ParsedSession, Turn } from "../src/types.ts";
@@ -132,6 +133,22 @@ test("exportTrajectory builds one record per chain, in OpenAI chat format, with 
   assert.equal(jsonl.trim().split("\n").length, 2);
   assert.equal(jsonl.includes("Somebody else's web page"), false);
   assert.equal(jsonl.includes("raw-id"), false);
+});
+
+test("browser trajectory core exports in memory with an injected model reviewer", async () => {
+  const exported = await exportTrajectoryCore(session(), {
+    modelCall: async () => ({
+      finishReason: "stop",
+      content: JSON.stringify({ findings: [], tokens: [] }),
+      refusal: undefined,
+      inputTokens: 0,
+      outputTokens: 0,
+    }),
+  });
+
+  assert.equal(exported.records.length, 2);
+  assert.equal(exported.jsonl.includes("Somebody else's web page"), false);
+  assert.equal(sha256Text("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 });
 
 test("exportTrajectory refuses instead of falling back when the model can't review every turn", async () => {

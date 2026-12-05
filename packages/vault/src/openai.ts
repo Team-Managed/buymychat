@@ -1,6 +1,7 @@
-import { ApiError, creatorCredentials, postToApi, type CreatorCredentials } from "./api.ts";
+import { creatorCredentials, type CreatorCredentials } from "./api.ts";
 import { EXTRACTION_MODEL, OPENAI_CHAT_URL } from "./constants.ts";
-import { signModelCall, type ModelTask } from "./sign.ts";
+import { type ModelTask } from "./sign.ts";
+import { callModelRoute } from "./model-route.ts";
 
 // The one model client in the vault (Agent context 7.11): redaction review and extraction both use it.
 // On a creator's laptop, model calls go through our hosted API (callModel below), so no OpenAI key ships to users.
@@ -144,14 +145,10 @@ export async function callModel<I>(
   } catch {
     throw new Error(NO_MODEL_ACCESS);
   }
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const signed = await signModelCall(creator.owner, task, input, creator.privateKey);
-      return await postToApi<JsonSchemaReply>(creator.apiUrl, `/api/model/${task}`, signed, options.fetchFn);
-    } catch (error) {
-      // A 4xx (bad signature, over the daily cap) won't change on retry; a 5xx might.
-      if (!(error instanceof ApiError) || error.status < 500 || attempt >= (options.maxRetries ?? 3)) throw error;
-      await new Promise((resolve) => setTimeout(resolve, (options.retryBaseDelayMs ?? 1000) * 2 ** attempt));
-    }
-  }
+  return callModelRoute(task, input, {
+    ...options,
+    apiUrl: creator.apiUrl,
+    owner: creator.owner,
+    account: creator.account,
+  });
 }

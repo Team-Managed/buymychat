@@ -1,34 +1,19 @@
 import { AccountAllowanceApproveTransaction, AccountDeleteTransaction, AccountId, Client, Hbar, HbarUnit, PrivateKey, TransferTransaction } from "@hiero-ledger/sdk";
 import type { Address } from "viem";
 import { saveDevice, type DeviceFile, type DeviceOptions } from "./device.ts";
+import { accountOf, HASHSCAN_URL, mirrorGet as mirror, MIRROR_URL, TINYBARS_PER_HBAR, type FetchFn, type MirrorOptions } from "./mirror.ts";
+export { accountOf, HASHSCAN_URL, MIRROR_URL } from "./mirror.ts";
+export type { FetchFn, MirrorOptions } from "./mirror.ts";
+import { deviceClient } from "./x402.ts";
+export { deviceClient } from "./x402.ts";
 
 // A device's pocket is a small Hedera account at the device key's EVM address (BMC-53, Agent context §7.15).
 // The owner creates it by sending HBAR from MetaMask, and Hedera makes the account on that first transfer.
 // shortcut: Hedera testnet only, like the rest of the hackathon build; add mainnet once BMC-33 decides it.
-export const MIRROR_URL = "https://testnet.mirrornode.hedera.com/api/v1";
-export const HASHSCAN_URL = "https://hashscan.io/testnet";
-
 /** Large enough that the owner can always pull the whole pocket back, however much they add later. */
 const RECOVERY_ALLOWANCE_HBAR = 1_000_000;
-const TINYBARS_PER_HBAR = 1e8;
-
-export type FetchFn = typeof fetch;
-export type MirrorOptions = { fetchFn?: FetchFn };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function mirror<T>(path: string, fetchFn: FetchFn = fetch): Promise<T | null> {
-  const response = await fetchFn(`${MIRROR_URL}${path}`);
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`The mirror node returned HTTP ${response.status} for ${path}`);
-  return (await response.json()) as T;
-}
-
-/** A live Hedera account by ID or EVM address, or null if there is none (or it was deleted). */
-export async function accountOf(idOrAddress: string, { fetchFn }: MirrorOptions = {}) {
-  const account = await mirror<{ account: string; balance: { balance: number }; deleted?: boolean }>(`/accounts/${idOrAddress}`, fetchFn);
-  return account && !account.deleted ? { id: account.account, balanceHbar: account.balance.balance / TINYBARS_PER_HBAR } : null;
-}
 
 /** What `owner` still lets `spender` move, in HBAR. */
 export async function allowanceHbar(owner: string, spender: string, { fetchFn }: MirrorOptions = {}): Promise<number> {
@@ -70,12 +55,6 @@ export async function waitForAccount(idOrAddress: string, { fetchFn, tries = 20,
     await sleep(delayMs);
   }
   throw new Error(`There is no Hedera account at ${idOrAddress} yet. Fund it from MetaMask first.`);
-}
-
-/** A Hedera client that pays and signs as the pocket, with the device key alone. Close it when done. */
-export function deviceClient(device: DeviceFile): Client {
-  if (!device.pocket) throw new Error("This device has no pocket yet. Run vault login.");
-  return Client.forTestnet().setOperator(AccountId.fromString(device.pocket), PrivateKey.fromStringECDSA(device.privateKey.slice(2)));
 }
 
 export type SetupOptions = DeviceOptions & MirrorOptions & { tries?: number; delayMs?: number; settleMs?: number };

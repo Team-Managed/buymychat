@@ -10,18 +10,17 @@ import {
   type DiscoveredSession,
 } from "./discover.ts";
 import { creatorCredentials, postToApi } from "./api.ts";
-import { ingestSessionToDb } from "./extract.ts";
+import { ingestSessionToDb } from "./extract-node.ts";
 import { parseSessionWithMeta } from "./parse.ts";
 import { buildPublishBody, defaultProjectName } from "./publish.ts";
 import { approveAll, listFeatureReviews, proposedNodes, rejectNodes, ReviewRefused, setReviewStatus, type ReviewItem } from "./review.ts";
 import { signPublish } from "./sign.ts";
 import {
-  loadKeepList,
-  loadManualRedactions,
   redactSession,
   scanForLeaks,
   type RedactedSessionMeta,
 } from "./redact.ts";
+import { loadKeepList, loadManualRedactions } from "./redact-node.ts";
 import {
   approveTrajectory,
   DEFAULT_APPROVALS_FILE,
@@ -385,7 +384,7 @@ export async function runCli(argv: string[], runtime: CliRuntimeOptions = {}): P
     } finally {
       db.close();
     }
-    const signed = await signPublish(body, creator.privateKey);
+    const signed = await signPublish(body, creator.account);
     const reply = await postToApi<Record<string, unknown>>(creator.apiUrl, "/api/publish", signed, runtime.fetchFn);
     console.log(JSON.stringify({ command: "publish", ...reply }, null, 2));
     return 0;

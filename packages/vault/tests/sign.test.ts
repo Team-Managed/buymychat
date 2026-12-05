@@ -25,7 +25,7 @@ test("canonicalJson ignores key order, so the server's hash matches the laptop's
 });
 
 test("a signed publish recovers to the creator's address and covers the whole body", async () => {
-  const signed = await signPublish(body, KEY, new Date("2026-12-05T10:00:00Z"));
+  const signed = await signPublish(body, privateKeyToAccount(KEY), new Date("2026-12-05T10:00:00Z"));
   assert.equal(signed.signedAt, 1_796_464_800);
   assert.equal(signed.contentHash, contentHash(publishContent(signed)));
   const signer = await recoverTypedDataAddress({
@@ -41,7 +41,7 @@ test("a signed publish recovers to the creator's address and covers the whole bo
 });
 
 test("a model-call signature can't be read as a publish signature", async () => {
-  const call = await signModelCall("kunal.buymychat.eth", "redact", { batch: [] }, KEY);
+  const call = await signModelCall("kunal.buymychat.eth", "redact", { batch: [] }, privateKeyToAccount(KEY));
   const asPublish = await recoverTypedDataAddress({
     domain: SIGNING_DOMAIN,
     types: SIGNED_TYPES,
