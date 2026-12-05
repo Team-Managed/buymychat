@@ -13,6 +13,7 @@ import {
   type SignedModelCall,
   type SignedPublish,
   type SignedPublishChat,
+  type SignedWithdraw,
 } from "@buymychat/vault";
 import { RECORD_KEYS } from "@buymychat/wallet/ens-records";
 
@@ -243,5 +244,28 @@ export async function verifyModelCall(request: unknown, options: VerifyOptions):
     signed.signedAt,
     options,
   );
+  return signed;
+}
+
+/** POST /api/withdraw (BMC-80): signed by the seller's name's address, or a connected device of it. */
+export async function verifyWithdraw(request: unknown, options: VerifyOptions): Promise<SignedWithdraw> {
+  if (!request || typeof request !== "object") throw new HttpError(400, "Expected a JSON object");
+  const r = request as Record<string, unknown>;
+  requireFields(r, {
+    seller: isEnsName,
+    listing: isEnsName,
+    chat: (v) => v === undefined || (typeof v === "string" && v.length <= 200),
+    signedAt: Number.isSafeInteger,
+    signature: (v: unknown) => isHex(v),
+  });
+  const signed = { seller: r.seller, listing: r.listing, chat: r.chat ?? "", signedAt: r.signedAt, signature: r.signature } as SignedWithdraw;
+  if (!isListingOf(signed.listing, signed.seller)) {
+    throw new HttpError(400, `The listing ${signed.listing} must be a subname of ${signed.seller}`);
+  }
+  // The ticket's contract: a stale withdraw is 401, so clients know to sign again.
+  if (Math.floor((options.now ?? new Date()).getTime() / 1000) - signed.signedAt > SIGNATURE_MAX_AGE_SECONDS) {
+    throw new HttpError(401, "The signature is too old. Sign the request again.");
+  }
+  await checkSigner("Withdraw", { seller: signed.seller, listing: signed.listing, chat: signed.chat }, signed.signature, signed.seller, signed.signedAt, options);
   return signed;
 }

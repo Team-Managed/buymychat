@@ -1,5 +1,5 @@
 {
-  "name": "buymychat",
+  "name": "buymychat-monorepo",
   "private": true,
   "description": "Agents buy feature-scoped slices of AI build history, paid per query with x402 on Hedera, discovered through ENS.",
   "type": "module",
@@ -10,7 +10,9 @@
   "scripts": {
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test",
-    "specs:export": "node scripts/export-specs.ts"
+    "specs:export": "node scripts/export-specs.ts",
+    "buymychat": "pnpm --silent --filter \"@buymychat/vault...\" build && node packages/cli/src/main.ts",
+    "vault": "pnpm --silent --filter \"@buymychat/vault...\" build && node packages/cli/src/main.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

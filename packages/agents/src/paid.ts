@@ -16,6 +16,7 @@ import { normalize } from "viem/ens";
 import type { Sql } from "./db.ts";
 import { HttpError, sepoliaClient, type EnsReader } from "./auth.ts";
 import { approvedOwner } from "./devices.ts";
+import { notPublished } from "./free.ts";
 import { askListing, chatsListing, MAX_QUESTION_CHARS, packListing } from "./knowledge.ts";
 import { respond, type HandlerResult } from "./publish.ts";
 import { hasBought, recordSale, type SaleKind } from "./sales.ts";
@@ -175,7 +176,7 @@ export function quote(name: string, product: Product, body: unknown, deps: Omit<
       if (!deps.openAi?.apiKey) throw new HttpError(503, "Answers are switched off on this server.");
     }
     const listing = await findListing(deps.sql, name.toLowerCase());
-    if (!listing) throw new HttpError(404, `${name} is not published`);
+    if (!listing) throw await notPublished(deps.sql, name);
     if (product === "chats" && !(await getChatsDatasheet(deps.sql, listing.listing))) {
       throw new HttpError(404, `${listing.listing} doesn't sell Chats`);
     }
@@ -396,7 +397,7 @@ async function downloadAgain(request: Request, listing: string, product: Product
   }
   const result = await respond(`${product} again`, async () => {
     const found = await findListing(deps.sql, listing);
-    if (!found) throw new HttpError(404, `${listing} was withdrawn`);
+    if (!found) throw await notPublished(deps.sql, listing);
     // The ENS flag counts too, as in a sale; the store's flag stands alone if ENS is unreachable.
     const records = await deps.records(listing).catch(() => null);
     const synthetic = found.synthetic || records?.synthetic?.trim().toLowerCase() === "true";

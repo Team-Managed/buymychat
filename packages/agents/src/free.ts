@@ -5,7 +5,7 @@ import { HttpError, type MembershipCheck } from "./auth.ts";
 import { PUBLISH_LIMITS, respond, type HandlerResult } from "./publish.ts";
 import { readLedger } from "./ledger.ts";
 import { listSales } from "./sales.ts";
-import { getChatsDatasheet, getPreview, listListings, rankListings, type ListingSummary } from "./store.ts";
+import { getChatsDatasheet, getPreview, isWithdrawn, listListings, rankListings, type ListingSummary } from "./store.ts";
 
 // The free routes (Agent context 7.4, 7.13). They return titles only, never node bodies or quotes.
 
@@ -38,11 +38,16 @@ export function handleListings(
   });
 }
 
+/** The 404 for a name the store doesn't hold: "withdrawn" once its seller withdrew it (BMC-80), else "not published". */
+export async function notPublished(sql: Sql, name: string): Promise<HttpError> {
+  return new HttpError(404, (await isWithdrawn(sql, name.toLowerCase())) ? `${name} is withdrawn` : `${name} is not published`);
+}
+
 export function handlePreview(sql: Sql, name: string): Promise<HandlerResult> {
   return respond("preview", async () => {
     // With a free Chats datasheet when the listing has chats on sale (Agent context 7.14): counts, never records.
     const [preview, chats] = await Promise.all([getPreview(sql, name.toLowerCase()), getChatsDatasheet(sql, name.toLowerCase())]);
-    if (!preview) throw new HttpError(404, `${name} is not published`);
+    if (!preview) throw await notPublished(sql, name);
     return chats ? { ...preview, chats } : preview;
   });
 }
