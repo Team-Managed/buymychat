@@ -325,5 +325,46 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
     };
   }
 
-  return { importChats, reviewList, reviewSet, publish };
+  /** Changes a listing's prices or links on ENS: the MetaMask link, and nothing else (no payout: sales pay the seller's name). */
+  async function price(input: { listing: string } & Prices & Extras) {
+    const prices = checkPrices(input);
+    const extras = checkExtras(input);
+    if (Object.keys(prices).length + Object.keys(extras).length === 0) throw new Error("Give at least one price (askPrice, packPrice, chatsPrice), github or links.");
+    const listing = `${listingLabel(input.listing)}.${seller().name}`;
+    return recordsLink(`${listing}'s prices`, { ...prices, ...extras });
+  }
+
+  /** Member names, normalized; each must be a seller's <label>.buymychat.eth. */
+  function memberNames(names: string[] = []): string[] {
+    return names.map((given) => {
+      const member = normalize(given.trim());
+      if (!/^[^.]+\.buymychat\.eth$/.test(member)) throw new Error(`Members are sellers' <label>.buymychat.eth names, not "${given}".`);
+      return member;
+    });
+  }
+
+  /** Creates <label>.<seller> as a project, with the seller as its first member. Refuses a name that's already a listing. */
+  async function projectCreate(input: { label: string; members?: string[] } & Extras) {
+    const { name } = seller();
+    const project = `${listingLabel(input.label)}.${name}`;
+    const extras = checkExtras(input);
+    const list = [...new Set([name, ...memberNames(input.members)])];
+    if (await members(project)) throw new Error(`${project} is already a project. Change its members with project_members.`);
+    const listed = await deps.fetchFn(`${await buyer.api()}/api/l/${project}`, { signal: AbortSignal.timeout(30_000) });
+    if (listed.ok) throw new Error(`${project} is already a listing, so it can't also be a project. Pick another label.`);
+    return recordsLink(`the project ${project}`, { members: list, ...extras });
+  }
+
+  /** Rewrites a project's members list. Any owner of the project signs it in MetaMask. */
+  async function projectMembers(input: { project: string; add?: string[]; remove?: string[] }) {
+    const project = normalize(input.project.trim());
+    const current = await members(project);
+    if (!current) throw new Error(`${project} isn't a project: it has no ${MEMBERS_KEY} record in ENS.`);
+    const remove = new Set(memberNames(input.remove));
+    const next = [...new Set([...current, ...memberNames(input.add)])].filter((member) => !remove.has(member));
+    if (next.length === 0) throw new Error("A project needs at least one member.");
+    return recordsLink(`${project}'s members (${current.join(", ")} → ${next.join(", ")})`, { members: next });
+  }
+
+  return { importChats, reviewList, reviewSet, publish, price, projectCreate, projectMembers };
 }

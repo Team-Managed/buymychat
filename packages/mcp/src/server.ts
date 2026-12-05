@@ -178,4 +178,33 @@ server.registerTool(
   (input) => reply(() => seller.publish(input)),
 );
 
+server.registerTool(
+  "price",
+  {
+    description: "Change a published listing's prices (and its GitHub repo or links) on ENS. Returns the MetaMask link where the seller signs the change. A missing price means that product isn't for sale. There's no payout setting: every sale pays the seller's own name.",
+    inputSchema: { listing: label, ...prices, ...extras },
+  },
+  (input) => reply(() => seller.price(input)),
+);
+
+const member = z.string().describe("A seller's <label>.buymychat.eth name");
+
+server.registerTool(
+  "project_create",
+  {
+    description: "Create a project <label>.<your name>: an ENS name that groups listings from its members. The seller becomes its first member. Show the user the member list and get their yes first. Returns the MetaMask link that writes it. Refuses a name that's already a listing.",
+    inputSchema: { label: z.string().describe("The project's label, like my-app"), members: z.array(member).max(20).optional().describe("Other sellers who may publish into it"), ...extras },
+  },
+  (input) => reply(() => seller.projectCreate(input)),
+);
+
+server.registerTool(
+  "project_members",
+  {
+    description: "Add or remove members of a project. Show the user the new member list and get their yes first. Returns the MetaMask link where an owner of the project signs the change.",
+    inputSchema: { project: z.string().describe("The project's ENS name"), add: z.array(member).max(20).optional(), remove: z.array(member).max(20).optional() },
+  },
+  (input) => reply(() => seller.projectMembers(input)),
+);
+
 await server.connect(new StdioServerTransport());
