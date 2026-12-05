@@ -23,7 +23,8 @@ export function paidDeps(): PaidDeps {
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, PAYMENT-SIGNATURE",
+  // BUYMYCHAT-SIGNED-AT and BUYMYCHAT-SIGNATURE: a connected device downloads a purchase again (BMC-76).
+  "Access-Control-Allow-Headers": "Content-Type, PAYMENT-SIGNATURE, BUYMYCHAT-SIGNED-AT, BUYMYCHAT-SIGNATURE",
   "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE",
 };
 

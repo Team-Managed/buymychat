@@ -35,6 +35,12 @@ export async function recordSale(sql: Sql, sale: NewSale): Promise<void> {
   );
 }
 
+/** Whether this wallet already bought this product of this listing, from any of its devices (BMC-76). */
+export async function hasBought(sql: Sql, wallet: string, listing: string, kind: SaleKind): Promise<boolean> {
+  const rows = await sql.query("SELECT 1 FROM sales WHERE buyer_wallet = $1 AND listing = $2 AND kind = $3 LIMIT 1", [wallet.toLowerCase(), listing, kind]);
+  return rows.length > 0;
+}
+
 /** How many sales have settled, for the landing page's live count (BMC-68). */
 export async function countSales(sql: Sql): Promise<number> {
   const [row] = await sql.query("SELECT count(*)::int AS n FROM sales");
