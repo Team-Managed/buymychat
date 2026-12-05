@@ -45,10 +45,13 @@ const MIGRATIONS = [
   "006_rename.sql",
   "006b_drop_old_names.sql",
 ];
+// Applied only when named: they break the code deployed before them, so they wait for the new deploy, even when a
+// later file is applied first.
+const ONLY_WHEN_NAMED = new Set(["006b_drop_old_names.sql"]);
 
 /**
  * Applies each schema file once, in one transaction, and records it in schema_migrations. `until` names the last
- * file to apply, so 006 can go out before the deploy and 006b after it. 001 to 005 are idempotent, so a database
+ * file to apply, so 006 can go out before the deploy and 006b after it (only when named). 001 to 005 are idempotent, so a database
  * migrated before the record existed replays them harmlessly.
  */
 export async function migrate(sql: Sql, until?: string): Promise<string[]> {
@@ -57,7 +60,7 @@ export async function migrate(sql: Sql, until?: string): Promise<string[]> {
   const done = new Set((await sql.query("SELECT name FROM schema_migrations")).map((row) => String(row.name)));
   const applied: string[] = [];
   for (const name of MIGRATIONS) {
-    if (!done.has(name)) {
+    if (!done.has(name) && (!ONLY_WHEN_NAMED.has(name) || name === until)) {
       const text = fs.readFileSync(new URL(`../sql/${name}`, import.meta.url), "utf8");
       // Neon's HTTP driver takes one statement per query.
       const statements = text.split(/;\s*\n/).filter((statement) => statement.replace(/--.*$/gm, "").trim());

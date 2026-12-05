@@ -69,7 +69,10 @@ test("006 keeps the code deployed before it working until 006b drops the old nam
   await sql.query(`INSERT INTO nodes (seller, feature_id, id, type, title, synthetic, created_at) VALUES ($1, 'f1', 'n3', 'fix', 'c', false, now())`, [SELLER]);
   assert.deepEqual(await sql.query("SELECT owner FROM nodes WHERE id = 'n3'"), [{ owner: SELLER }]);
 
-  assert.deepEqual(await migrate(sql), ["006b_drop_old_names.sql"]);
+  // 006b waits until it's named, even when everything else is applied.
+  assert.deepEqual(await migrate(sql), []);
+  assert.equal((await sql.query("SELECT count(*)::int AS n FROM features"))[0]!.n, 1);
+  assert.deepEqual(await migrate(sql, "006b_drop_old_names.sql"), ["006b_drop_old_names.sql"]);
   await assert.rejects(sql.query("SELECT owner FROM nodes"), /column "owner" does not exist/);
   await assert.rejects(sql.query("SELECT * FROM features"), /does not exist/);
   assert.equal((await sql.query("SELECT count(*)::int AS n FROM nodes"))[0]!.n, 2);

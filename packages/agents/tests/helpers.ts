@@ -14,5 +14,6 @@ export async function testSql(until?: string): Promise<Sql & { close(): Promise<
     close: () => pg.close(),
   };
   await migrate(sql, until);
+  if (!until) await migrate(sql, "006b_drop_old_names.sql"); // the final schema
   return sql;
 }
