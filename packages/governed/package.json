@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "description": "ParticleCS Bloxchain governed account that holds an ENS name's records on Sepolia (BMC-55)",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
   "dependencies": {
     "@bloxchain/contracts": "2.0.0",
     "@bloxchain/sdk": "2.0.2",
