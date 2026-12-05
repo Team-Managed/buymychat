@@ -39,7 +39,8 @@ export type Prices = { ask: number | null; pack: number | null; chats: number | 
 
 export type ListingPage =
   | { state: "missing" }
-  | { state: "unpublished" | "withdrawn"; name: string }
+  | { state: "unpublished"; name: string }
+  | { state: "withdrawn"; name: string }
   | {
       state: "published";
       name: string;
@@ -69,7 +70,8 @@ function usd(raw: string | null | undefined): number | null {
 export async function loadListing(nameParam: string): Promise<ListingPage> {
   const name = safeDecode(nameParam).trim().toLowerCase();
   const [preview, ens] = await Promise.all([
-    handlePreview(getSql(), name),
+    // Neon's HTTP driver drops a request now and then ("fetch failed"), so a 500 gets one more try.
+    handlePreview(getSql(), name).then((result) => (result.status === 500 ? handlePreview(getSql(), name) : result)),
     readRawRecords(name, RECORD_KEYS).catch(() => null),
   ]);
 

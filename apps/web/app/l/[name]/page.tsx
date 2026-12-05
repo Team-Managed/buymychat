@@ -10,6 +10,7 @@ import { loadListing, RECORD_KEYS } from "./listing-data";
 import ListingGraph from "./listing-graph";
 import ListingBuy from "./listing-buy";
 import ListingSnippets from "./listing-snippets";
+import ListingState from "./listing-state";
 import { groupByType } from "./graph-data";
 
 // A newly published listing shows up within 30 seconds (Agent context 7.4).
@@ -22,7 +23,13 @@ function maxSpendUsdFromEnvironment() {
 
 export default async function ListingPurchasePage({ params }: { params: Promise<{ name: string }> }) {
   const listing = await loadListing((await params).name);
-  if (listing.state !== "published") notFound();
+  if (listing.state === "missing") notFound();
+  if (listing.state === "unpublished") {
+    return <ListingState name={listing.name} title="Not published yet" description="This name is on ENS, but its seller hasn't published the listing yet, so there's nothing to see or buy. Check back soon." />;
+  }
+  if (listing.state === "withdrawn") {
+    return <ListingState name={listing.name} title="Withdrawn" description="The seller withdrew this listing. It can't be bought or downloaded any more. Its past sales stay on HashScan." />;
+  }
   const { title, seller, sellerAddress, project, synthetic, prices, graph } = listing;
   return (
     <main className={`home-page ${styles.page}`}>
