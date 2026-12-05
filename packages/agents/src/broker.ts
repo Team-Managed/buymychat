@@ -11,7 +11,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { HttpError } from "./auth.ts";
 import type { Sql } from "./db.ts";
 import { ANSWER_MODEL, ANSWER_SCHEMA, MAX_QUESTION_CHARS } from "./knowledge.ts";
-import { hbar, recordEntries, submitPending, type LedgerEntry } from "./ledger.ts";
+import { hbar, recordEntries, REFUND_NOTE, submitPending, type LedgerEntry } from "./ledger.ts";
 import { LISTING_KEYS, offerFor, sell, usdToTinybars, type Offer, type Paid, type PaidDeps } from "./paid.ts";
 import { respond } from "./publish.ts";
 import { rankListings } from "./store.ts";
@@ -275,7 +275,7 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
   if (sale.paid) {
     const buyer = sale.paid.payer ?? "";
     entries.push({ v: 1, kind: "earn", amount: hbar(price), token: "HBAR", counterparty: buyer, txId: sale.paid.transaction, listing: BROKER_ENS, note: "", ts });
-    if (sale.refund) entries.push({ v: 1, kind: "spend", amount: hbar(price), token: "HBAR", counterparty: buyer, txId: sale.refund, listing: BROKER_ENS, note: "refund: no listing could sell an answer", ts });
+    if (sale.refund) entries.push({ v: 1, kind: "spend", amount: hbar(price), token: "HBAR", counterparty: buyer, txId: sale.refund, listing: BROKER_ENS, note: REFUND_NOTE, ts });
   }
   // The buyer has the reply either way; a lost entry is still on HashScan.
   await recordEntries(deps.sql, entries).catch((error) => console.error("broker ledger write failed:", error instanceof Error ? error.message : "unknown error"));

@@ -1,4 +1,4 @@
-import { hbar, readLedgerTopic } from "./ledger.ts";
+import { hbar, readLedgerTopic, REFUND_NOTE } from "./ledger.ts";
 
 // The broker's profit and loss, read back from its HCS ledger topic (BMC-20), with a HashScan link for every entry.
 // pnpm --filter @buymychat/agents ledger, with HCS_LEDGER_TOPIC_ID and TEAM_ACCOUNT_IDS in the repo's .env.
@@ -17,7 +17,7 @@ for (const e of entries) {
   totals[e.kind] += tinybars;
   if (e.kind === "earn" && !team.has(e.counterparty)) totals.outside += tinybars;
   // A refund pays an outside buyer back (Agent context §7.5), so that payment was never revenue.
-  if (e.kind === "spend" && e.note.startsWith("refund:") && !team.has(e.counterparty)) totals.outside -= tinybars;
+  if (e.kind === "spend" && e.note === REFUND_NOTE && !team.has(e.counterparty)) totals.outside -= tinybars;
   const who = team.has(e.counterparty) ? `${e.counterparty} (team)` : e.counterparty;
   const link = e.txId ? `${HASHSCAN}/transaction/${e.txId}` : "off-chain";
   console.log(`#${e.seq}  ${e.ts}  ${e.kind.padEnd(13)} ${hbar(tinybars).padStart(14)} HBAR  ${who}  ${e.listing}  ${link}${e.note ? `  (${e.note})` : ""}`);

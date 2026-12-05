@@ -19,6 +19,9 @@ export type LedgerEntry = {
   ts: string;
 };
 
+/** The note on the spend that books a refund (Agent context 7.5). The P&L spots refunds by it. */
+export const REFUND_NOTE = "refund: no listing could sell an answer";
+
 /** Tinybars as an exact HBAR decimal string, negative for a loss. */
 export function hbar(tinybars: bigint | string): string {
   const t = BigInt(tinybars);
