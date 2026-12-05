@@ -34,7 +34,6 @@ export const LISTING_KEYS = {
   chatsPrice: "eth.buymychat.chats_price",
   payTo: "eth.buymychat.hedera_account",
   synthetic: "eth.buymychat.synthetic",
-  parent: "eth.buymychat.parent",
 } as const;
 
 export type ListingRecords = Record<keyof typeof LISTING_KEYS, string | null>;
@@ -102,7 +101,6 @@ export type Offer = {
   amount: string;
   priceUsd: string;
   synthetic: boolean;
-  parent: string | null;
   question?: string;
 };
 
@@ -160,7 +158,6 @@ export async function offerFor(name: string, product: Product, deps: Pick<PaidDe
     amount: amount.toString(),
     priceUsd,
     synthetic: records.synthetic?.trim().toLowerCase() === "true",
-    parent: records.parent,
   };
 }
 
@@ -245,7 +242,7 @@ export async function sell(
       maxTimeoutSeconds: 120,
       ...(options.upfront ? { extra: { paymentFlow: "upfront" } } : {}),
     },
-    description: `${offer.product === "ask" ? "One answer" : "The feature pack"} from ${offer.listing} ($${offer.priceUsd})`,
+    description: `${offer.product === "ask" ? "One answer" : "The Pack"} from ${offer.listing} ($${offer.priceUsd})`,
     mimeType: "application/json",
   });
   try {

@@ -130,7 +130,6 @@ test("parseListingRecords and parseAgentRecords extract typed fields and validat
       "eth.buymychat.pack_price": "2.50",
       "eth.buymychat.tags": "hedera, x402, blocky402",
       "eth.buymychat.synthetic": "true",
-      "eth.buymychat.parent": "base.alice.buymychat.eth",
     },
   });
 
@@ -143,7 +142,6 @@ test("parseListingRecords and parseAgentRecords extract typed fields and validat
   assert.equal(listing.chatsPriceUsd, null);
   assert.deepEqual(listing.tags, ["hedera", "x402", "blocky402"]);
   assert.equal(listing.synthetic, true);
-  assert.equal(listing.parent, "base.alice.buymychat.eth");
   const renamed = parseListingRecords("x402.kunal.buymychat.eth", {
     resolver: null,
     address: null,
@@ -259,7 +257,7 @@ test("buildListingRecordsPreview, listingInputFromFeatureNode, and batch calls b
       body: "What broke and how we fixed it on Hedera testnet.",
       status: "approved",
       synthetic: false,
-      data: { parent: "base.alice.buymychat.eth" },
+      data: {},
     },
     {
       agentEns: "kunal.buymychat.eth",
@@ -280,7 +278,6 @@ test("buildListingRecordsPreview, listingInputFromFeatureNode, and batch calls b
   assert.equal(preview.texts[ENS_TEXT_KEYS.url], "https://agent.trycloudflare.com");
   assert.equal(preview.texts[ENS_TEXT_KEYS.tags], "hedera,x402");
   assert.equal(preview.texts[ENS_TEXT_KEYS.synthetic], "false");
-  assert.equal(preview.texts[ENS_TEXT_KEYS.parent], "base.alice.buymychat.eth");
   assert.equal(preview.texts[ENS_TEXT_KEYS.hederaAccount], "0.0.11712677");
   assert.ok(preview.datas["payment-preference"]);
   assert.ok(preview.datas[formatEnsip28AccountKey(296, 0)]);

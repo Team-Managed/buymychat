@@ -13,7 +13,7 @@ import { testSql } from "./helpers.ts";
 const at = "2026-12-05T10:00:00.000Z";
 const LISTING = "x402.kunal.buymychat.eth";
 const RATE = { cents: 134_940, hbars: 30_000 }; // Hedera's rate on Dec 5: about $0.045 per HBAR
-const RECORDS: ListingRecords = { askPrice: "0.01", price: "0.99", packPrice: "0.25", chatsPrice: null, payTo: "0.0.11712677", synthetic: "false", parent: null };
+const RECORDS: ListingRecords = { askPrice: "0.01", price: "0.99", packPrice: "0.25", chatsPrice: null, payTo: "0.0.11712677", synthetic: "false" };
 
 async function published() {
   const sql = await testSql();
@@ -107,7 +107,7 @@ test("free checks run before anyone is asked to pay", async (t) => {
 
   const ok = await quote(LISTING.toUpperCase(), "ask", { question: " Why HBAR? " }, { ...deps, records: async () => ({ ...RECORDS, synthetic: "true" }) });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
-  assert.deepEqual(ok.body, { listing: LISTING, product: "ask", payTo: "0.0.11712677", amount: "22232104", priceUsd: "0.01", synthetic: true, parent: null, question: "Why HBAR?" });
+  assert.deepEqual(ok.body, { listing: LISTING, product: "ask", payTo: "0.0.11712677", amount: "22232104", priceUsd: "0.01", synthetic: true, question: "Why HBAR?" });
 });
 
 test("no payment gets a 402 with the ENS price and payTo, and never a node body", async (t) => {

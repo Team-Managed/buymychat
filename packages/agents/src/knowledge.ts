@@ -109,7 +109,7 @@ const PACK_SECTIONS: Array<[heading: string, types: string[]]> = [
 export async function packListing(
   sql: Sql,
   listing: string,
-  options: { synthetic: boolean; parent: string | null },
+  options: { synthetic: boolean },
 ): Promise<Record<string, unknown>> {
   const [preview, nodes] = await Promise.all([getPreview(sql, listing), getNodes(sql, listing)]);
   if (!preview) throw new HttpError(404, `${listing} is not published`);
@@ -120,7 +120,7 @@ export async function packListing(
 
   const lines = [`# ${labelSynthetic(feature.title, options.synthetic)}`, ""];
   if (options.synthetic) lines.push("> **[SYNTHETIC]** Built from synthetic demo chats.", "");
-  lines.push(`Source: \`${listing}\`${options.parent ? `, forked from \`${options.parent}\`` : ""}`, "");
+  lines.push(`Source: \`${listing}\``, "");
   if (feature.body.trim()) lines.push(feature.body.trim(), "");
   for (const [heading, types] of PACK_SECTIONS) {
     const items = nodes.filter((n) => types.includes(n.type));
@@ -139,7 +139,6 @@ export async function packListing(
     edges: preview.edges,
     excerpts,
     markdown: `${lines.join("\n").trimEnd()}\n`,
-    parent: options.parent,
     synthetic: options.synthetic,
   };
 }

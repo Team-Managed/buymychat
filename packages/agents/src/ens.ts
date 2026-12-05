@@ -113,7 +113,6 @@ export const ENS_TEXT_KEYS = {
   chatsPrice: "eth.buymychat.chats_price",
   tags: "eth.buymychat.tags",
   synthetic: "eth.buymychat.synthetic",
-  parent: "eth.buymychat.parent",
   project: "eth.buymychat.project",
   members: "eth.buymychat.members",
   hederaAccount: "eth.buymychat.hedera_account",
@@ -133,7 +132,6 @@ export const STANDARD_READ_KEYS: readonly string[] = [
   ENS_TEXT_KEYS.chatsPrice,
   ENS_TEXT_KEYS.tags,
   ENS_TEXT_KEYS.synthetic,
-  ENS_TEXT_KEYS.parent,
   ENS_TEXT_KEYS.project,
   ENS_TEXT_KEYS.members,
   ENS_TEXT_KEYS.hederaAccount,
@@ -217,7 +215,6 @@ export type EnsListingRecord = {
   chatsPriceUsd: string | null;
   tags: string[];
   synthetic: boolean;
-  parent: string | null;
   agentContext: string | null;
   mcpEndpoint: string | null;
   hederaAccountId: string | null;
@@ -532,7 +529,6 @@ export function parseListingRecords(name: string, snapshot: EnsRecordSnapshot): 
     chatsPriceUsd: chatsPriceRaw,
     tags: parseCommaList(t[ENS_TEXT_KEYS.tags]),
     synthetic: parseSyntheticFlag(t[ENS_TEXT_KEYS.synthetic]),
-    parent: cleanText(t[ENS_TEXT_KEYS.parent]),
     agentContext: cleanText(t[ENS_TEXT_KEYS.agentContext]),
     mcpEndpoint: cleanText(t[ENS_TEXT_KEYS.mcpEndpoint]),
     hederaAccountId: cleanText(t[ENS_TEXT_KEYS.hederaAccount]),
@@ -1316,7 +1312,6 @@ export type PublishListingOverrides = {
   mcpEndpoint?: string;
   a2aEndpoint?: string;
   tags?: readonly string[];
-  parent?: string | null;
   hederaAccountId?: string;
   hederaAssetId?: string;
   evmAddress?: Address;
@@ -1339,7 +1334,6 @@ export type PublishListingInput = {
   a2aEndpoint?: string | null;
   tags?: readonly string[];
   synthetic?: boolean;
-  parent?: string | null;
   hederaAccountId?: string | null;
   hederaAssetId?: string | null;
   evmAddress?: Address | null;
@@ -1524,11 +1518,6 @@ export function listingInputFromFeatureNode(
       ? cleanText(overrides.packPriceUsd)
       : dataStringField(feature.data, "packPriceUsd");
 
-  const parent =
-    overrides.parent !== undefined
-      ? cleanText(overrides.parent)
-      : dataStringField(feature.data, "parent");
-
   const hederaAccountId =
     overrides.hederaAccountId !== undefined
       ? cleanText(overrides.hederaAccountId)
@@ -1566,7 +1555,6 @@ export function listingInputFromFeatureNode(
         : dataStringField(feature.data, "a2aEndpoint"),
     tags: overrides.tags ?? dataTagsField(feature.data),
     synthetic: overrides.synthetic ?? Boolean(feature.synthetic),
-    parent,
     hederaAccountId,
     hederaAssetId,
     evmAddress: overrides.evmAddress ?? null,
@@ -1614,11 +1602,6 @@ export function buildListingRecordsPreview(input: PublishListingInput): ListingR
   const tags = normalizeTags(input.tags);
   if (tags.length > 0) {
     texts[ENS_TEXT_KEYS.tags] = tags.join(",");
-  }
-
-  const parent = cleanText(input.parent);
-  if (parent !== null) {
-    texts[ENS_TEXT_KEYS.parent] = parent;
   }
 
   const agentContext = cleanText(input.agentContext);
