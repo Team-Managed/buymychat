@@ -28,13 +28,15 @@
 .setupStatus strong { font: 500 21px/1.1 var(--font-body); }
 .setupStatus small { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .setupBody { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 330px); gap: 34px; align-items: start; padding-top: 26px; }
-.identitySteps { border-top: 1px solid var(--seller-border); border-bottom: 1px solid var(--seller-border); }
-.identityRow { display: grid; grid-template-columns: 38px minmax(170px, .8fr) minmax(240px, 1.2fr); gap: 14px; align-items: start; padding: 22px 0; border-bottom: 1px solid var(--seller-border); }
+.setupGrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); gap: 28px; align-items: start; }
+.identitySteps { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--seller-border); border-bottom: 1px solid var(--seller-border); }
+.identityRow { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 14px; align-items: start; padding: 22px 0; border-bottom: 1px solid var(--seller-border); }
 .identityRow:last-child { border-bottom: 0; }
 .rowIndex, .rowIndexDone { display: inline-grid; width: 28px; height: 28px; place-items: center; border: 1px solid var(--seller-border); color: var(--subtle); font: 11px ui-monospace, SFMono-Regular, Consolas, monospace; }
 .rowIndexDone { border-color: color-mix(in srgb, var(--mint) 55%, transparent); color: var(--mint); }
-.rowCopy h2 { margin: 1px 0 7px; font: 500 21px/1.15 var(--font-body); letter-spacing: -.025em; }
-.rowCopy p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.rowCopy h3 { display: flex; align-items: center; gap: 8px; margin: 1px 0 7px; font: 500 19px/1.15 var(--font-body); letter-spacing: -.025em; }
+.rowCopy h3 small { color: var(--subtle); font-size: 13px; font-weight: 400; }
+.rowCopy p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
 .rowControls { display: grid; justify-items: start; gap: 8px; min-width: 0; }
 .nameControls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; width: 100%; align-items: center; }
 .nameControls .input { margin: 0; }
@@ -160,3 +162,8 @@
 @media (prefers-reduced-motion: reduce) {
   .buttonPrimary, .buttonSecondary, .buttonQuiet { transition: none; }
 }
+
+.readyStrip { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 16px; padding: 16px 18px; border: 1px solid color-mix(in srgb, var(--mint) 38%, transparent); border-radius: var(--radius-md); background: color-mix(in srgb, var(--mint) 6%, var(--surface)); }
+.readyStrip strong { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; }
+.readyStrip small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 5px; color: var(--muted); font-size: 13px; }
+.readyMark { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 50%; background: var(--mint); color: var(--accent-contrast); font-weight: 700; }

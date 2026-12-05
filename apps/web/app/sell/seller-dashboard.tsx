@@ -6,6 +6,7 @@ import { EmptyState } from "@/components/ui/utility";
 import WalletPanel, { WALLET_CHANGED } from "@/components/WalletPanel";
 import SellWorkbench from "./sell-workbench";
 import MyListings from "./my-listings";
+import SetupSteps from "./setup-steps";
 import styles from "./seller-dashboard.module.css";
 
 /** True when this browser is connected to a seller name: the wallet panel's onboarding is done (BMC-43). */
@@ -56,10 +57,8 @@ export default function SellerDashboard() {
 
       <section id="setup" className={styles.part} aria-labelledby="setup-title">
         <div className={styles.partHead}><p className={styles.eyebrow}>01</p><h2 id="setup-title">Set up</h2></div>
-        {!loaded ? <p className={styles.loading} role="status">Checking this browser…</p> : connected ? (
-          <p className={styles.pocketReady}>Ready as {seller}.</p>
-        ) : (
-          <button type="button" className={styles.buttonPrimary} onClick={() => setShowWallet(true)}>Set up your wallet <span aria-hidden="true">→</span></button>
+        {!loaded ? <p className={styles.loading} role="status">Checking this browser…</p> : (
+          <SetupSteps device={device} connected={connected} onOpenWallet={() => setShowWallet(true)} />
         )}
       </section>
 
