@@ -30,13 +30,16 @@ export type MembershipCheck = (project: string, owner: string) => Promise<boolea
 
 export const PROJECT_MEMBERS_KEY = "eth.buymychat.members";
 
-function sepoliaClient(rpcUrl = process.env.SEPOLIA_RPC_URL): PublicClient {
+/** The two ENS reads the checks need. */
+export type EnsReader = Pick<PublicClient, "getEnsAddress" | "getEnsText">;
+
+function sepoliaClient(rpcUrl = process.env.SEPOLIA_RPC_URL): EnsReader {
   return createPublicClient({ chain: sepolia, transport: http(rpcUrl) }) as PublicClient;
 }
 
 // shortcut: checks the name's ETH address record on Sepolia. Swap in BMC-16's verifySubtreePermissions
 // (Enhanced Access Control rights on the subtree) once PR #7 is merged.
-export function ensAddressCheck(client = sepoliaClient()): ControllerCheck {
+export function ensAddressCheck(client: EnsReader = sepoliaClient()): ControllerCheck {
   return async (owner, signer) => {
     const address = await client.getEnsAddress({ name: normalize(owner) });
     return Boolean(address) && isAddressEqual(address!, signer);
@@ -44,7 +47,7 @@ export function ensAddressCheck(client = sepoliaClient()): ControllerCheck {
 }
 
 /** The project's owner lists the other creators who may publish into it, comma-separated, in ENS. */
-export function ensMembersCheck(client = sepoliaClient()): MembershipCheck {
+export function ensMembersCheck(client: EnsReader = sepoliaClient()): MembershipCheck {
   return async (project, owner) => {
     const members = await client.getEnsText({ name: normalize(project), key: PROJECT_MEMBERS_KEY });
     return (members ?? "").split(",").some((name) => name.trim().toLowerCase() === owner);
