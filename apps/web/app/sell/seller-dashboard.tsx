@@ -64,7 +64,7 @@ export default function SellerDashboard() {
 
       <section id="sell" className={styles.part} aria-labelledby="sell-title">
         <div className={styles.partHead}><p className={styles.eyebrow}>02</p><h2 id="sell-title">Sell</h2></div>
-        {connected ? <SellWorkbench embedded /> : (
+        {connected ? <SellWorkbench seller={seller} device={device} /> : (
           <EmptyState title="Set up first" description="Selling needs your ENS name and this browser connected, so the model calls and the publish can be signed here." />
         )}
       </section>
