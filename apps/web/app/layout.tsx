@@ -3,6 +3,8 @@ import './globals.css';
 import '../components/ui/base.css';
 import '../components/ui/domain.css';
 import '../components/ui/utility.css';
+import '../components/site-chrome.css';
+import { SiteFooter, SiteNav } from '../components/SiteChrome';
 
 export const metadata: Metadata = {
   title: 'BuyMyChat',
@@ -11,5 +13,5 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en"><body>{children}</body></html>;
+  return <html lang="en"><body><SiteNav /><div className="siteContent">{children}</div><SiteFooter /></body></html>;
 }

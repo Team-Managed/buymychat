@@ -1,0 +1,84 @@
+.page {
+  --background: #000;
+  --surface: #090909;
+  --surface-raised: #111;
+  --foreground: #FDFCDC;
+  --muted: #c7c4ba;
+  --subtle: #999;
+  --border: #242424;
+  --border-strong: #414141;
+  --accent-contrast: #000;
+  width: 100%;
+  min-height: 100svh;
+  margin: 0;
+  padding: 64px max(24px, calc((100vw - 1240px) / 2)) 96px;
+  background: #000;
+  color: var(--foreground);
+}
+.header { display:flex; align-items:end; justify-content:space-between; gap:40px; padding:0 0 42px; border-bottom:1px solid var(--border); }
+.kicker { margin:0 0 12px; color:var(--accent); font:700 11px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace; letter-spacing:.12em; text-transform:uppercase; }
+.header h1 { margin:0; font-size:clamp(42px,7vw,76px); line-height:.98; letter-spacing:-.055em; }
+.header h1 em { color:var(--accent); font-family:var(--font-display-family,Georgia,serif); font-weight:500; }
+.lede { max-width:650px; margin:20px 0 0; color:var(--muted); font-size:17px; line-height:1.6; }
+.sellLink { display:grid; gap:7px; flex:0 0 auto; padding:16px 20px; border:1px solid var(--border); border-radius:var(--radius-md); color:var(--muted); font-size:13px; text-decoration:none; }
+.sellLink span { color:var(--foreground); font-weight:700; }
+.listingLayout { display:grid; grid-template-columns:minmax(0,1fr) 290px; gap:32px; align-items:start; padding-top:30px; }
+.listingSection { min-width:0; }
+.searchForm { margin:0 0 22px; }
+.searchForm label { display:block; margin-bottom:8px; color:var(--foreground); font-size:13px; font-weight:700; }
+.searchRow { display:flex; gap:8px; }
+.searchRow input { flex:1; min-width:0; height:46px; padding:0 14px; border:1px solid var(--border-strong); border-radius:var(--radius-sm); outline:none; background:var(--surface); color:var(--foreground); font:inherit; }
+.searchRow input:focus-visible { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent); }
+.searchRow button,.loadMore,.clearButton { min-height:44px; padding:0 16px; border:1px solid var(--border-strong); border-radius:var(--radius-sm); background:var(--surface-raised); color:var(--foreground); font:600 13px/1 var(--font-body,Arial,sans-serif); cursor:pointer; }
+.searchRow button[type=submit] { border-color:var(--accent); background:var(--accent); color:var(--background); }
+.searchRow button:disabled { opacity:.65; cursor:wait; }
+.searchRow .clearButton { background:transparent; color:var(--muted); }
+.searchForm p { margin:8px 0 0; color:var(--subtle); font-size:12px; }
+.grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.card { display:flex; min-width:0; flex-direction:column; gap:12px; padding:20px; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface); }
+.cardTop { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:25px; }
+.nodeCount { color:var(--muted); font-size:11px; }
+.card h2 { margin:0; font-size:21px; line-height:1.2; letter-spacing:-.025em; }
+.card h2 a { color:var(--foreground); text-decoration:none; }
+.card h2 a:hover { color:var(--accent); }
+.description { min-height:42px; margin:0; color:var(--muted); font-size:13px; line-height:1.55; }
+.cardMeta { display:grid; gap:5px; color:var(--subtle); font-size:11px; }
+.cardMeta b { color:var(--foreground); font-weight:600; overflow-wrap:anywhere; }
+.parent { margin:0; color:var(--muted); font-size:11px; }
+.parent a { color:var(--accent); }
+.tags { display:flex; flex-wrap:wrap; gap:5px; }
+.tags span { padding:4px 7px; border:1px solid var(--border); border-radius:var(--radius-pill); color:var(--muted); font-size:10px; }
+.prices { display:grid; grid-template-columns:1fr 1fr; gap:10px; padding-top:12px; border-top:1px solid var(--border); }
+.prices > span { display:flex; align-items:baseline; justify-content:space-between; gap:4px; color:var(--muted); font-size:11px; }
+.prices b { color:var(--subtle); font-size:10px; font-weight:500; }
+.viewLink { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:auto; padding:11px 13px; border:1px solid var(--border-strong); border-radius:var(--radius-sm); color:var(--foreground); font-size:12px; font-weight:700; text-decoration:none; }
+.viewLink:hover { border-color:var(--accent); color:var(--accent); }
+.loadMore { display:block; margin:20px auto 0; }
+.error { margin:14px 0; color:var(--danger); font-size:13px; }
+.ledger { position:sticky; top:24px; padding:20px; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface); }
+.ledgerHeading { display:flex; align-items:start; justify-content:space-between; gap:12px; padding-bottom:16px; border-bottom:1px solid var(--border); }
+.ledgerHeading .kicker { margin-bottom:6px; }
+.ledgerHeading h2 { margin:0; font-size:18px; }
+.ledgerHeading a { color:var(--accent); font-size:12px; font-weight:700; }
+.ledgerTotals { display:grid; gap:13px; padding:17px 0; }
+.ledgerTotals div { display:flex; align-items:baseline; justify-content:space-between; gap:10px; }
+.ledgerTotals span { color:var(--muted); font-size:12px; }
+.ledgerTotals b { font:600 12px ui-monospace,SFMono-Regular,Consolas,monospace; font-variant-numeric:tabular-nums; }
+.ledgerEntries { display:grid; gap:10px; margin:0; padding:14px 0 0; border-top:1px solid var(--border); list-style:none; }
+.ledgerEntries li { display:flex; align-items:center; justify-content:space-between; gap:10px; color:var(--muted); font-size:11px; }
+.ledgerEntries small,.ledgerNote,.ledgerError { color:var(--subtle); font-size:11px; line-height:1.5; }
+.ledgerNote,.ledgerError { margin:14px 0 0; }
+.ledgerError { color:var(--warning); }
+
+@media (max-width:900px) {
+  .listingLayout { grid-template-columns:1fr; }
+  .ledger { position:static; }
+}
+@media (max-width:640px) {
+  .page { padding:38px 14px 64px; }
+  .header { align-items:start; flex-direction:column; gap:22px; padding-bottom:28px; }
+  .sellLink { width:100%; }
+  .grid { grid-template-columns:1fr; }
+  .searchRow { flex-wrap:wrap; }
+  .searchRow input { flex-basis:100%; }
+}

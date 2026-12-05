@@ -1,11 +1,11 @@
 import { callModelRoute } from "./model-route.ts";
 import type { callModel, OpenAiClientOptions } from "./openai.ts";
-import type { LocalAccount } from "viem/accounts";
+import type { TypedDataSigner } from "./sign.ts";
 
 export type BrowserModelOptions = OpenAiClientOptions & {
   apiUrl: string;
   owner: string;
-  account: LocalAccount;
+  account: TypedDataSigner;
 };
 
 /** Adapts a browser signer to the model-caller signature redaction and extraction use: the same signed hosted route as the CLI. */
