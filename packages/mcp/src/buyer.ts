@@ -417,10 +417,22 @@ export function createBuyer(deps: Deps) {
         paid,
       };
     }
-    const json = response.headers.get("content-type")?.includes("json");
-    const saved = save("chats", name, json ? "json" : "jsonl", await response.text());
+    // { listing, licence, licenceText, count, records, synthetic }: one record per JSONL line (Agent context §7.14).
+    const chats = (await response.json()) as Row;
+    const records = Array.isArray(chats.records) ? chats.records : [];
+    const saved = save("chats", name, "jsonl", records.map((record) => JSON.stringify(record)).join("\n") + "\n");
+    const licence = save("chats", name, "licence.txt", `${String(chats.licence ?? "")}\n\n${String(chats.licenceText ?? "")}\n`);
     const datasheet = (await urlRecord(name).then((u) => getJson(u)).catch(() => ({}) as Row)).chats ?? null;
-    return { listing: name, saved, datasheet, note: "The full chats are saved to disk because they're too big for this conversation. Their licence ships with them.", paid };
+    return {
+      listing: name,
+      ...(chats.synthetic === true ? { synthetic: true } : {}),
+      saved,
+      licence,
+      records: records.length,
+      datasheet,
+      note: "The full chats are saved to disk because they're too big for this conversation. Read the licence before using them.",
+      paid,
+    };
   }
 
   /** Download again (BMC-76): free from any device of the buying wallet, once our API supports it. */
