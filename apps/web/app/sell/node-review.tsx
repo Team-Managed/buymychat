@@ -4,7 +4,6 @@ import { useState } from "react";
 import { CHATS_LICENCE, CHATS_LICENCE_TEXT, type NodeStatus } from "@buymychat/vault/core";
 import { NodeTypeChip, SyntheticBadge } from "@/components/ui/domain";
 import { PartnerLogo } from "@/components/PartnerLogo";
-import { READY } from "@/lib/sell-deps";
 import type { DraftChat, ListingDraft, ReviewNode } from "@/lib/sell-drafts";
 import styles from "./sell.module.css";
 
@@ -77,9 +76,6 @@ function FullChatOption({ chat, busy, onBuild, onApprove, onDrop }: {
   const [open, setOpen] = useState(false);
   const [built, setBuilt] = useState<BuiltChat | null>(null);
   const [consent, setConsent] = useState("");
-  if (!READY.chatUpload) {
-    return <span className={styles.comingSoon} title="Selling full chats lands with BMC-49 part 2.">Also sell the full chat · coming soon</span>;
-  }
   if (chat.fullChat) {
     return (
       <span className={styles.fullChatOn}>

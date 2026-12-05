@@ -77,7 +77,7 @@ export default function PublishStep({ draft, chats, seller, device, onSettings, 
     project: settings.project,
     askPrice: settings.askPrice,
     packPrice: settings.packPrice,
-    chatsPrice: READY.chatUpload ? settings.chatsPrice : "",
+    chatsPrice: settings.chatsPrice,
     tags: settings.tags,
     synthetic: draft.nodes.some((node) => node.synthetic),
     github: github ?? "",
@@ -143,7 +143,6 @@ export default function PublishStep({ draft, chats, seller, device, onSettings, 
 
   /** Each approved full chat its nodes quote goes up in its own signed request (§7.14). Returns a problem, or "". */
   async function uploadChats(): Promise<string> {
-    if (!READY.chatUpload) return "";
     const quoted = new Set(body.provenance.map((row) => row.sessionHash));
     const failed: string[] = [];
     for (const chat of chats.filter((c) => c.fullChat && quoted.has(c.chatHash))) {
@@ -189,9 +188,8 @@ export default function PublishStep({ draft, chats, seller, device, onSettings, 
               <i>$</i>
               <input
                 inputMode="decimal"
-                value={key === "chatsPrice" && !READY.chatUpload ? "" : settings[key]}
-                placeholder={key === "chatsPrice" && !READY.chatUpload ? "coming soon" : "not for sale"}
-                disabled={key === "chatsPrice" && !READY.chatUpload}
+                value={settings[key]}
+                placeholder="not for sale"
                 onChange={(event) => onSettings({ [key]: event.target.value.trim() })}
               />
               <i>USD</i>

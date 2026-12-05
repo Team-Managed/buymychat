@@ -3,13 +3,9 @@ import { privateKeyToAccount } from "viem/accounts";
 import type { BrowserDevice } from "@buymychat/wallet/browser";
 import { publicApiUrl } from "@/lib/public-api";
 
-// /sell's calls into work that other tickets are still landing, one function each, written against their contracts
-// (Agent context). Each stays behind its flag, and the page says "coming soon", until its ticket merges to main.
+// /sell's calls into other tickets' contracts (Agent context), one function each. Work that hasn't landed yet stays
+// behind its flag, and the page says "coming soon", until its ticket merges to main.
 export const READY = {
-  /** BMC-49 PR 2: POST /api/publish/chat (§7.14). Merged. */
-  chatUpload: true,
-  /** BMC-80: POST /api/withdraw. Merged. */
-  withdraw: true,
   /** BMC-60: projectRecordCalls, membersCalls and clearListingCalls in @buymychat/wallet/ens-records. */
   members: false,
 };

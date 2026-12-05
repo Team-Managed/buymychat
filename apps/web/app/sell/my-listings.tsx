@@ -14,7 +14,7 @@ import { publicApiUrl } from "@/lib/public-api";
 import { shortenAddress } from "@/lib/format-address";
 import { getEthereumProvider } from "@/lib/browser-wallet";
 import { parseGithub } from "@/lib/github";
-import { READY, withdraw } from "@/lib/sell-deps";
+import { withdraw } from "@/lib/sell-deps";
 import { loadDrafts, type DraftChat, type ListingDraft } from "@/lib/sell-drafts";
 import { checkListingRecords, writeListingEnsRecords, type ListingRecordInput } from "@/lib/sell-ens";
 import styles from "./seller-dashboard.module.css";
@@ -306,15 +306,15 @@ export default function MyListings({ seller, device }: { seller: string; device:
                     <td>{salesError ? "—" : salesByListing.get(listing.listing.toLowerCase()) ?? 0}</td>
                     <td className={styles.rowActions}>
                       <button type="button" className={styles.buttonQuiet} onClick={() => setEditing(editing === listing.listing ? "" : listing.listing)}>{editing === listing.listing ? "Close" : "Change price"}</button>
-                      <button type="button" className={styles.buttonQuiet} disabled={!READY.withdraw} title={READY.withdraw ? undefined : "Withdraw lands with BMC-80"} onClick={() => void withdrawListing(listing.listing)}>{READY.withdraw ? "Withdraw" : "Withdraw · soon"}</button>
+                      <button type="button" className={styles.buttonQuiet} onClick={() => void withdrawListing(listing.listing)}>Withdraw</button>
                     </td>
                   </tr>
                   {editing === listing.listing ? (
                     <tr className={styles.editorRow}><td colSpan={7}>
                       <ListingEditor listing={listing} seller={seller} onDone={(text, ok) => { setMessage({ text, ok }); if (ok) { setEditing(""); setRefreshKey((key) => key + 1); } }} />
-                      {READY.withdraw ? drafts.chats.filter((chat) => chat.fullChat && `${chat.listing}.${seller}` === listing.listing).map((chat) => (
+                      {drafts.chats.filter((chat) => chat.fullChat && `${chat.listing}.${seller}` === listing.listing).map((chat) => (
                         <p key={chat.chatHash} className={styles.priceNote}>Full chat “{chat.title}” <button type="button" className={styles.buttonQuiet} onClick={() => void withdrawListing(listing.listing, chat)}>Withdraw this chat</button></p>
-                      )) : null}
+                      ))}
                     </td></tr>
                   ) : null}
                   </Fragment>
