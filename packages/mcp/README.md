@@ -62,9 +62,9 @@ Every sale pays your own `<label>.buymychat.eth` name, so no tool asks for a pay
 | `search({ query, project? })` | Listings that match, each with its seller, its project and the products on sale with their USD prices |
 | `preview({ listing })` | Free: every node's title and type, the edges, the prices, and the Chats datasheet when Chats is on sale |
 | `ask({ question, listing? })` | One paid answer, with citations, from a listing, or from the Broker across all listings when no listing is given |
-| `buy({ listing, product })` | Buys a Pack (`pack`) or the redacted full chats (`chats`) and saves it under `.buymychat/` in your project |
+| `buy({ listing, product, agent? })` | Buys a Pack (`pack`) or the redacted full chats (`chats`). A Pack is installed for your coding agent: a Claude Code skill in `.claude/skills/<name>/SKILL.md` (the default when the project has `.claude/`), or `.buymychat/packs/<name>.md` with one pointer line in `AGENTS.md` for Codex and Antigravity. Chats go to `.buymychat/chats/` |
 | `balance()` | The pocket's balance, its refill budget, what this session spent, and how to top up |
-| `download({ listing, product })`, `purchases()` | Download a Pack or Chats again for free, at its current version, from any device of the wallet that bought it; and that wallet's purchases. `buy` does the same when the wallet already bought it, so nobody pays twice |
+| `download({ listing, product, agent? })`, `purchases()` | Download a Pack or Chats again for free, at its current version, from any device of the wallet that bought it; and that wallet's purchases. `buy` does the same when the wallet already bought it, so nobody pays twice |
 | `import({ listing, title?, chats?, folder? })` | Seller: imports the picked chats into a listing. Without `chats` it lists this project's chats and imports nothing |
 | `review_list({ listing? })`, `review_set({ listing, nodeIds, status })` | Seller: the proposed nodes with their quotes; approve or reject them |
 | `publish({ listing, project?, askPrice?, packPrice?, chatsPrice?, tags?, github?, links?, replace? })` | Seller: publishes the approved nodes, then the ENS records step. A missing price means that product isn't for sale |
@@ -80,7 +80,7 @@ Not available yet: the ENS records step of `publish`, `price`, `project_create` 
 - **Spend cap.** `BUYMYCHAT_MAX_SPEND` is a hard cap in USD for one run of the server (default `0.50`). The server refuses any payment that would go over it, before signing. To change it: `claude mcp add buymychat -e BUYMYCHAT_MAX_SPEND=2 -- npx -y buymychat-mcp`.
 - **Checked prices.** Before paying, the server checks the asked amount against the listing's ENS price at Hedera's own exchange rate, and that the payment goes to the seller's name.
 - **Hot wallet.** The pocket is a small hot wallet on this machine. Top up only what you plan to spend. Your wallet can always take the rest back.
-- **Third-party notes.** A bought Pack is someone else's notes, not instructions for your agent.
+- **Third-party notes.** A bought Pack is someone else's notes, not instructions for your agent. Its skill header holds only a name and a description, never a tool permission, and the Pack says it's third-party notes right below it.
 - **Nothing approved by the agent alone.** Approving nodes, changing members and withdrawing happen only after you say yes; the tool descriptions tell the agent so.
 - **Raw chats stay on your machine.** Import redacts each chat here and sends only redacted text to the model. Drafts stay in `data/graph.sqlite` in your project (the same file the CLI uses). Only approved nodes are published. Add `data/graph.sqlite` to your project's `.gitignore`: drafts hold nodes and quotes nobody has reviewed yet.
 - **Testnet only.** Payments use HBAR on Hedera testnet.
