@@ -13,6 +13,8 @@ import {
   TrajectoryRefused,
   writeTrajectoryExport,
 } from "../src/trajectory.ts";
+import { runCli } from "../src/cli.ts";
+import { claudeCodeProjectDir } from "../src/discover.ts";
 import type { ParsedSession, Turn } from "../src/types.ts";
 
 function turn(id: string, fields: Partial<Turn>): Turn {
@@ -158,4 +160,61 @@ test("the creator's sign-off is bound to the exact file: editing it voids the ap
     approved: false,
     reason: "the file changed after it was approved",
   });
+});
+
+test("vault trajectory export writes the JSONL and review copy, and approve signs it off with consent", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "vault-trajectory-cli-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const repoRoot = path.join(tmp, "repo");
+  fs.mkdirSync(repoRoot, { recursive: true });
+
+  const saved = { config: process.env.CLAUDE_CONFIG_DIR, key: process.env.OPENAI_API_KEY };
+  t.after(() => {
+    for (const [name, value] of [["CLAUDE_CONFIG_DIR", saved.config], ["OPENAI_API_KEY", saved.key]] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  process.env.CLAUDE_CONFIG_DIR = path.join(tmp, "claude");
+  process.env.OPENAI_API_KEY = "test-key";
+
+  const projectDir = claudeCodeProjectDir(repoRoot);
+  fs.mkdirSync(projectDir, { recursive: true });
+  const base = { sessionId: "cli-sess", cwd: repoRoot, gitBranch: "main" };
+  fs.writeFileSync(
+    path.join(projectDir, "cli-sess.jsonl"),
+    [
+      { ...base, type: "user", uuid: "u1", parentUuid: null, timestamp: "2026-12-05T10:00:00Z", message: { role: "user", content: "Add a test" } },
+      { ...base, type: "assistant", uuid: "a1", parentUuid: "u1", timestamp: "2026-12-05T10:00:01Z",
+        message: { id: "m1", role: "assistant", content: [{ type: "text", text: "Added it." }] } },
+      { type: "ai-title", aiTitle: "Add a test", sessionId: "cli-sess" },
+    ].map((record) => JSON.stringify(record)).join("\n") + "\n",
+  );
+
+  const logs: string[] = [];
+  const origLog = console.log;
+  console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+  let exportCode: number;
+  let approveCode: number;
+  let hash: string;
+  try {
+    exportCode = await runCli(["trajectory", "export", "--repo", repoRoot], { fetchFn: stubModel() });
+    const exported = JSON.parse(logs.join("\n")) as { exported: Array<{ sessionHash: string; review: string; jsonl: string }>; refused: number };
+    assert.equal(exported.refused, 0);
+    hash = exported.exported[0]!.sessionHash;
+    assert.ok(fs.existsSync(path.join(repoRoot, exported.exported[0]!.review)));
+    assert.ok(fs.existsSync(path.join(repoRoot, exported.exported[0]!.jsonl)));
+    logs.length = 0;
+    approveCode = await runCli(["trajectory", "approve", hash, "--consent", "Kunal,Tyra", "--repo", repoRoot]);
+  } finally {
+    console.log = origLog;
+  }
+  assert.equal(exportCode, 0);
+  assert.equal(approveCode, 0);
+  const approvals = JSON.parse(fs.readFileSync(path.join(repoRoot, "data", "trajectory-approvals.json"), "utf8"));
+  assert.deepEqual(approvals.find((a: { sessionHash: string }) => a.sessionHash === hash)?.consent, ["Kunal", "Tyra"]);
+  assert.equal(
+    checkTrajectoryApproval(hash, { dir: path.join(repoRoot, "data", "trajectories"), approvalsPath: path.join(repoRoot, "data", "trajectory-approvals.json") }).approved,
+    true,
+  );
 });
