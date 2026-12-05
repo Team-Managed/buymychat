@@ -239,16 +239,6 @@ export async function locateName(client: EnsChain, name: string): Promise<NameLo
   return { registry, label, owner, resolver, subregistry, expiry };
 }
 
-/** Does this name exist in ENS? */
-export async function nameExists(client: EnsChain, name: string): Promise<boolean> {
-  try {
-    return (await locateName(client, name)).owner !== zeroAddress;
-  } catch (error) {
-    if (error instanceof RecordError) return false;
-    throw error;
-  }
-}
-
 /**
  * The transactions that create <label>.<seller> under the seller's name when it's missing, give it the seller's
  * resolver when it has none, and set its records in one multicall. The seller's name needs its own subregistry
