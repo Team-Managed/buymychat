@@ -65,6 +65,11 @@ export async function saveBrowserDevice(device: BrowserDevice): Promise<void> {
   await withDeviceStore<IDBValidKey>("readwrite", (store) => store.put(stored, DEVICE_ID));
 }
 
+/** Removes the current browser key after the API says it was permanently revoked or belongs to another owner. */
+export async function clearBrowserDevice(): Promise<void> {
+  await withDeviceStore<undefined>("readwrite", (store) => store.delete(DEVICE_ID));
+}
+
 /** Creates a browser device on first use; its key remains in this browser's IndexedDB. */
 export async function loadOrCreateBrowserDevice(): Promise<BrowserDevice> {
   const existing = await readBrowserDevice();
