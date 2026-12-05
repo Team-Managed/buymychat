@@ -4,7 +4,7 @@ import { FeaturesIsometricBento } from "../components/FeaturesIsometricBento";
 import { FeaturesBranchDiagram } from "../components/FeaturesBranchDiagram";
 import { CopyCommand } from "../components/ui/copy-command";
 import { EmptyState, StatTile } from "../components/ui/utility";
-import { TxLink } from "../components/ui/domain";
+import { SyntheticBadge, TxLink } from "../components/ui/domain";
 import { EnsName } from "../components/ui/ens-name";
 import { countSales, getSql, handleListings, handleSales } from "@buymychat/agents";
 import "./home.css";
@@ -63,8 +63,8 @@ export default async function HomePage() {
             <h1>Human expertise from<br /><AgentLogosMarquee /> chats,<br /><em>ready for agents to use.</em></h1>
             <p className="hero-lede">Turn the decisions, dead ends, and fixes from your build chats into useful knowledge packs agents can discover and buy.</p>
             <div className="hero-actions">
-              <a className="button button-primary" href="/listings">Browse <span aria-hidden="true">→</span></a>
-              <a className="button button-secondary" href="/sell">Start selling <span aria-hidden="true">↗</span></a>
+              <a className="button button-primary" href="/listings">Listings <span aria-hidden="true">→</span></a>
+              <a className="button button-secondary" href="/sell">Sell <span aria-hidden="true">↗</span></a>
             </div>
             <p className="hero-privacy">Your raw chats never reach our servers. Only reviewed, redacted content is published.</p>
           </div>
@@ -126,6 +126,40 @@ export default async function HomePage() {
         <p className="wrap stats-note">Every sale settles with x402 on Hedera testnet. The counts include our own test buys.</p>
       </section>
 
+
+      <section className="section listings-section" aria-labelledby="names-title">
+        <div className="wrap">
+          <div className="section-heading">
+            <p className="eyebrow">Live on ENS</p>
+            <h2 id="names-title">Every listing is<br /><em>an ENS name.</em></h2>
+            <p className="section-copy">A listing&apos;s name is <code>&lt;label&gt;.&lt;seller&gt;</code>. Buyers and agents look it up on ENS, then buy its Ask, Pack or Chats.</p>
+          </div>
+          {live.listings?.length ? (
+            <div className="listing-grid">
+              {live.listings.slice(0, 4).map((listing, i) => (
+                <article className="listing-card" key={listing.listing}>
+                  <span className="listing-number">{String(i + 1).padStart(2, "0")} / LISTING</span>
+                  <h3>{listing.title ?? listing.listing}</h3>
+                  <EnsName name={listing.listing} href={`/l/${listing.listing}`} />
+                  <div className="listing-bottom">
+                    <span>{listing.nodeCount} nodes</span>
+                    {listing.synthetic ? <SyntheticBadge /> : null}
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <EmptyState
+              title={live.listings ? "No listings yet" : "Listings are unavailable right now"}
+              description={live.listings ? "The first published listing will show up here." : "Try again shortly."}
+              action={<a className="button button-secondary" href="/sell">Sell</a>}
+            />
+          )}
+          <div className="listings-more">
+            <a className="button button-secondary" href="/listings">Listings <span aria-hidden="true">→</span></a>
+          </div>
+        </div>
+      </section>
 
       <section className="access-section" aria-labelledby="access-title">
         <div className="wrap">
