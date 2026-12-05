@@ -15,6 +15,7 @@ import {
   type SignedPublishChat,
   type SignedWithdraw,
 } from "@buymychat/vault";
+import { RECORD_KEYS } from "@buymychat/wallet/ens-records";
 
 // One verifier for every signed seller request: POST /api/publish and the hosted model calls (BMC-47).
 
@@ -28,10 +29,12 @@ export class HttpError extends Error {
 
 /** Does this signer control this ENS name (a seller's, or a device owner's)? */
 export type ControllerCheck = (name: string, signer: Address) => Promise<boolean>;
-/** May this seller publish into a project they don't own? */
+/** Is this seller listed in the project's eth.buymychat.members? Owners of the project are no exception (§6). */
 export type MembershipCheck = (project: string, seller: string) => Promise<boolean>;
+/** Is this name a project (it has an eth.buymychat.members record)? A listing can't take a project's name. */
+export type ProjectCheck = (name: string) => Promise<boolean>;
 
-export const PROJECT_MEMBERS_KEY = "eth.buymychat.members";
+export const PROJECT_MEMBERS_KEY = RECORD_KEYS.members;
 
 /** The two ENS reads the checks need. */
 export type EnsReader = Pick<PublicClient, "getEnsAddress" | "getEnsText">;
@@ -58,15 +61,31 @@ export function ensAddressCheck(client: EnsReader = sepoliaClient(), ttlMs = 60_
   };
 }
 
-/** The project's owner lists the sellers who may publish into it, comma-separated, in ENS. */
-export function ensMembersCheck(client: EnsReader = sepoliaClient()): MembershipCheck {
-  return async (project, seller) => {
-    const members = await client.getEnsText({ name: normalize(project), key: PROJECT_MEMBERS_KEY });
-    return (members ?? "").split(",").some((name) => name.trim() !== "" && name.trim().toLowerCase() === seller);
+/** A project's members, from its eth.buymychat.members record, cached like the other ENS reads. Empty: not a project. */
+// shortcut: a changed members list takes up to a minute to apply here.
+export function ensMembers(client: EnsReader = sepoliaClient(), ttlMs = 60_000): (project: string) => Promise<string[]> {
+  const cache = new Map<string, { members: string[]; until: number }>();
+  return async (project) => {
+    const hit = cache.get(project);
+    if (hit && hit.until > Date.now()) return hit.members;
+    const raw = await client.getEnsText({ name: normalize(project), key: PROJECT_MEMBERS_KEY });
+    const members = (raw ?? "").split(",").map((name) => name.trim().toLowerCase()).filter(Boolean);
+    if (cache.size >= 1_000) cache.clear(); // bounded memory per server instance
+    cache.set(project, { members, until: Date.now() + ttlMs });
+    return members;
   };
 }
 
-export type VerifyOptions = { isController: ControllerCheck; isMember?: MembershipCheck; now?: Date };
+/** The project lists the sellers who may publish into it, comma-separated, in ENS. */
+export function ensMembersCheck(client?: EnsReader, members = ensMembers(client)): MembershipCheck {
+  return async (project, seller) => (await members(project)).includes(seller);
+}
+
+export function ensProjectCheck(client?: EnsReader, members = ensMembers(client)): ProjectCheck {
+  return async (name) => (await members(name)).length > 0;
+}
+
+export type VerifyOptions = { isController: ControllerCheck; isMember?: MembershipCheck; isProject?: ProjectCheck; now?: Date };
 
 const isString = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
@@ -142,7 +161,8 @@ export async function verifyPublish(request: unknown, options: VerifyOptions): P
   requireFields(r, {
     ...SIGNED_FIELDS,
     featureId: isString,
-    project: (v) => typeof v === "string" && isNormalizedEnsName(v),
+    // Optional (BMC-60): "" names no project.
+    project: (v) => v === "" || (typeof v === "string" && isNormalizedEnsName(v)),
     listing: isEnsName,
     synthetic: (v) => typeof v === "boolean",
     nodes: (v) => Array.isArray(v) && v.length > 0,
@@ -166,10 +186,13 @@ export async function verifyPublish(request: unknown, options: VerifyOptions): P
     signed.signedAt,
     options,
   );
-  // A seller's own projects sit under their name; anyone else's project must list them as a member.
-  const ownProject = signed.project === signed.owner || isListingOf(signed.project, signed.owner);
-  if (!ownProject && !(await options.isMember?.(signed.project, signed.owner))) {
-    throw new HttpError(403, `${signed.owner} is not a member of the project ${signed.project}.`);
+  // A named project must exist on ENS and list the seller as a member; owners of the project add themselves too (§6).
+  if (signed.project && !(await options.isMember?.(signed.project, signed.owner))) {
+    throw new HttpError(403, `${signed.owner} isn't listed in ${signed.project}'s eth.buymychat.members, or that project doesn't exist. Ask an owner to add you, or publish with no project.`);
+  }
+  // A listing can't take a project's name, so a name is never both (project creation checks the reverse).
+  if (await options.isProject?.(signed.listing)) {
+    throw new HttpError(409, `${signed.listing} is a project's name. Pick another label for the listing.`);
   }
   return signed;
 }

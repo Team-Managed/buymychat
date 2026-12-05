@@ -31,6 +31,7 @@ import {
   normalize,
   packetToBytes,
 } from "viem/ens";
+import { RECORD_KEYS } from "@buymychat/wallet/ens-records";
 
 export const DEFAULT_ENS_PARENT_NAME = "buymychat.eth";
 export const DEFAULT_SEPOLIA_RPC_URL = "https://ethereum-sepolia-rpc.publicnode.com";
@@ -101,22 +102,15 @@ export const SEPOLIA_ENS_CONTRACTS = {
   permissionedResolverImpl: "0x115eb53F0c60696633855F90b138178Fb40b2b2C" as Address,
 } as const;
 
+// The keys a listing or project writes live in ens-records.ts (BMC-60); this adds what the seed and readers use.
 export const ENS_TEXT_KEYS = {
-  description: "description",
-  url: "url",
+  ...RECORD_KEYS,
   agentContext: "agent-context",
   mcpEndpoint: "agent-endpoint[mcp]",
   a2aEndpoint: "agent-endpoint[a2a]",
   feature: "eth.buymychat.feature",
-  askPrice: "eth.buymychat.ask_price",
   /** The old name of ask_price: read as a fallback, never written (BMC-60 removes it from the live listing). */
   legacyPrice: "eth.buymychat.price",
-  packPrice: "eth.buymychat.pack_price",
-  chatsPrice: "eth.buymychat.chats_price",
-  tags: "eth.buymychat.tags",
-  synthetic: "eth.buymychat.synthetic",
-  project: "eth.buymychat.project",
-  members: "eth.buymychat.members",
   hederaAccount: "eth.buymychat.hedera_account",
   hederaAsset: "eth.buymychat.hedera_asset",
 } as const;
@@ -1603,7 +1597,7 @@ export function buildListingRecordsPreview(input: PublishListingInput): ListingR
   const texts: Record<string, string> = {
     [ENS_TEXT_KEYS.description]: description,
     [ENS_TEXT_KEYS.url]: url,
-    [ENS_TEXT_KEYS.feature]: featureId,
+    // Never eth.buymychat.feature (it repeats the label) or hedera_account (sales pay the seller name's address).
     [ENS_TEXT_KEYS.askPrice]: priceRaw,
     [ENS_TEXT_KEYS.synthetic]: input.synthetic ? "true" : "false",
   };
@@ -1633,10 +1627,7 @@ export function buildListingRecordsPreview(input: PublishListingInput): ListingR
   }
 
   const hederaAccountId = cleanText(input.hederaAccountId);
-  if (hederaAccountId !== null) {
-    hederaEntityToEvmAddress(hederaAccountId);
-    texts[ENS_TEXT_KEYS.hederaAccount] = hederaAccountId;
-  }
+  if (hederaAccountId !== null) hederaEntityToEvmAddress(hederaAccountId); // checks it
 
   const hederaAssetId = cleanText(input.hederaAssetId);
   if (hederaAssetId !== null) {
@@ -2034,7 +2025,6 @@ function buildSeedAgentSpec(input: {
   if (hederaAccountId !== null) {
     const derived = hederaEntityToEvmAddress(hederaAccountId);
     if (!resolvedAddress) resolvedAddress = derived;
-    texts[ENS_TEXT_KEYS.hederaAccount] = hederaAccountId;
   }
 
   const hederaAssetId = cleanText(input.hederaAssetId);
