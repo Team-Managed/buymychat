@@ -19,6 +19,7 @@ import ImportStep, { type ImportTarget, type ReadChat } from "./import-step";
 import RedactionReview, { finalTurns } from "./redaction-review";
 import NodeReview from "./node-review";
 import PublishStep from "./publish-step";
+import DonePanel from "./done-panel";
 import styles from "./sell.module.css";
 
 export type Notice = { kind: "info" | "success" | "error"; text: string };
@@ -139,6 +140,7 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
       await persist([listing], imported);
       setActiveLabel(listing.label);
       setNotice({ kind: "success", text: `Imported ${imported.length} into ${listing.label}. The raw files are still only in this browser.` });
+      setTimeout(() => document.getElementById("sell-redaction")?.scrollIntoView({ behavior: "smooth", block: "start" }), 100);
     } catch (error) {
       setNotice({ kind: "error", text: errorText(error, "Import failed.") });
     } finally {
@@ -312,6 +314,10 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
         />
       ) : null}
 
+      {active?.published?.recordsReady ? (
+        <DonePanel draft={active} onNewListing={() => document.getElementById("sell-import")?.scrollIntoView({ behavior: "smooth", block: "start" })} />
+      ) : null}
+
       {active && active.nodes.some((node) => node.status === "approved" && node.id !== active.rootId && node.type !== "chat") ? (
         <PublishStep
           key={`publish-${active.label}`}
@@ -320,7 +326,10 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
           seller={seller}
           device={device}
           onSettings={(patch) => void persist([{ ...active, settings: { ...active.settings, ...patch }, updatedAt: new Date().toISOString() }], [])}
-          onPublished={(published) => void persist([{ ...active, published }], [])}
+          onPublished={(published) => {
+            void persist([{ ...active, published }], []);
+            if (published.recordsReady) setTimeout(() => document.getElementById("sell-done")?.scrollIntoView({ behavior: "smooth", block: "start" }), 100);
+          }}
           onNotice={setNotice}
         />
       ) : null}
