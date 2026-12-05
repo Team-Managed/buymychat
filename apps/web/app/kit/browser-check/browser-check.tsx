@@ -182,7 +182,6 @@ export default function BrowserCheck() {
       if (markedSynthetic) setSynthetic(true);
       // The chat id comes from inside the file, never from its name.
       const result = parseChatTextWithMeta(raw, { source, synthetic: markedSynthetic });
-      if (!result.sessionId) throw new Error("This file has no session id inside it.");
       if (result.turns.length === 0) {
         throw new Error("No chat turns were recognized. Check the selected source format.");
       }

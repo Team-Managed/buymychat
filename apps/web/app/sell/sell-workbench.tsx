@@ -397,10 +397,8 @@ export default function SellWorkbench({ embedded = false, onBack }: { embedded?:
     try {
       const markedSynthetic = sourceName.toLowerCase().includes("synthetic") || hasSyntheticMarker(raw);
       // The chat id comes from inside the file (Claude Code writes sessionId on every line), never from its name.
+      // The parser refuses a file without one, and an Antigravity file, whose id only the CLI's discovery knows.
       const result = parseChatTextWithMeta(raw, { source, synthetic: markedSynthetic });
-      if (!result.sessionId) {
-        throw new Error("This file has no session id inside it, so it can't be imported here. Import it with the CLI instead.");
-      }
       if (result.turns.length === 0) {
         throw new Error("No chat turns were recognized. Check the selected source format.");
       }
