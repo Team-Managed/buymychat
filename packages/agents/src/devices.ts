@@ -65,6 +65,61 @@ export async function registerDevice(sql: Sql, request: unknown, isController: C
   return { device: approval.device, owner: approval.owner, name, expiresAt: new Date(String(row.expires_at)).toISOString() };
 }
 
+export type RegisteredDevice = {
+  device: Address;
+  owner: Address;
+  expiresAt: string;
+  registeredAt: string;
+  revokedAt: string | null;
+};
+
+/**
+ * Lists one owner's devices for the wallet page. The caller proves access with the browser's existing, current
+ * AuthorizeDevice approval; the query returns no signatures or key material.
+ */
+export async function listDevices(
+  sql: Sql,
+  request: unknown,
+  isController: ControllerCheck,
+  now = new Date(),
+): Promise<{ devices: RegisteredDevice[] }> {
+  const approval = parseApproval(request);
+  const name = (request as Record<string, unknown>).name;
+  if (typeof name !== "string" || !isNormalizedEnsName(name)) {
+    throw new HttpError(400, "Expected name: the normalized ENS name this device acts for");
+  }
+  const nowSeconds = Math.floor(now.getTime() / 1000);
+  if (approval.expiresAt <= nowSeconds) throw new HttpError(403, "This browser approval has expired. Approve the device again.");
+  const signer = await approvalSigner(approval);
+  if (!signer || !isAddressEqual(signer, approval.owner) || !(await isController(name, approval.owner))) {
+    throw new HttpError(403, "This browser approval does not control the requested ENS name.");
+  }
+
+  const [registered] = await sql.query(
+    `SELECT signature FROM devices
+     WHERE device = $1 AND owner = $2 AND expires_at > $3 AND revoked_at IS NULL`,
+    [approval.device.toLowerCase(), approval.owner.toLowerCase(), now],
+  );
+  if (typeof registered?.signature !== "string" || registered.signature.toLowerCase() !== approval.signature.toLowerCase()) {
+    throw new HttpError(403, "This browser device is not currently approved. Approve it again in the wallet.");
+  }
+
+  const rows = await sql.query(
+    `SELECT device, owner, expires_at, registered_at, revoked_at
+     FROM devices WHERE owner = $1 ORDER BY registered_at DESC, device`,
+    [approval.owner.toLowerCase()],
+  );
+  return {
+    devices: rows.map((row) => ({
+      device: getAddress(String(row.device)),
+      owner: getAddress(String(row.owner)),
+      expiresAt: new Date(String(row.expires_at)).toISOString(),
+      registeredAt: new Date(String(row.registered_at)).toISOString(),
+      revokedAt: row.revoked_at == null ? null : new Date(String(row.revoked_at)).toISOString(),
+    })),
+  };
+}
+
 function parseRevocation(request: unknown): DeviceRevocation {
   const r = (request ?? {}) as Record<string, unknown>;
   if (
@@ -124,6 +179,11 @@ export function withDevices(isController: ControllerCheck, sql: () => Sql): Cont
 /** POST /api/devices: a device registers the approval its owner signed in MetaMask, for one of the owner's names. */
 export function handleRegisterDevice(request: unknown, deps: { sql: Sql; isController: ControllerCheck }): Promise<HandlerResult> {
   return respond("register device", () => registerDevice(deps.sql, request, deps.isController));
+}
+
+/** Wallet page server action: lists public device metadata for the owner of a registered browser device. */
+export function handleListDevices(request: unknown, deps: { sql: Sql; isController: ControllerCheck }): Promise<HandlerResult> {
+  return respond("list devices", () => listDevices(deps.sql, request, deps.isController));
 }
 
 /** POST /api/devices/revoke: the device, or its owner, removes it. Its next request gets 403. */
