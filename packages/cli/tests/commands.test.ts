@@ -94,6 +94,11 @@ test("the session's spend cap counts every purchase, and its error speaks to CLI
   assert.equal(state.payments, 1);
 });
 
+test("a device that skipped funding is sent to the connect page, not to topup, which only draws on the budget (BMC-90)", () => {
+  const said = cliWords("This device's pocket isn't funded yet, so it can't pay. Call topup to fund it in MetaMask.");
+  assert.equal(said, "This device's pocket isn't funded yet, so it can't pay. Run: buymychat connect, and fund it on the page.");
+});
+
 test("buy chats saves the records as JSONL with the licence beside it", async () => {
   const { session, state, dir } = setup({ env: { BUYMYCHAT_MAX_SPEND: "5" } });
   assert.equal(await session.run(["buy", LISTING, "chats", "--yes", "--json"]), 0);

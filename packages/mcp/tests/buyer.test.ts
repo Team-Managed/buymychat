@@ -14,7 +14,7 @@ const SELLER_WALLET = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"; // Hardhat a
 const ENDPOINT = `https://api.test/api/l/${LISTING}`;
 const TINYBARS = { ask: "20000000", pack: "500000000", chats: "200000000" }; // $0.01, $0.25 and $0.10 at the stand-in rate
 
-type Setup = { bought?: boolean; records?: Record<string, string>; amount?: string; payTo?: string; upfront?: boolean; env?: NodeJS.ProcessEnv; pocketTinybars?: number; connected?: boolean; budgetHbar?: number; refill?: Deps["refill"] };
+type Setup = { bought?: boolean; records?: Record<string, string>; amount?: string; payTo?: string; upfront?: boolean; env?: NodeJS.ProcessEnv; pocketTinybars?: number; connected?: boolean; name?: string | null; walletName?: string | null; budgetHbar?: number; refill?: Deps["refill"] };
 
 function setup(options: Setup = {}) {
   const records: Record<string, string> = { url: ENDPOINT, "eth.buymychat.ask_price": "0.01", "eth.buymychat.pack_price": "0.25", ...options.records };
@@ -22,7 +22,7 @@ function setup(options: Setup = {}) {
     text: async (name, key) => (name === LISTING ? (records[key] ?? null) : null),
     address: async (name) => (name === "seller.buymychat.eth" ? SELLER_WALLET : null),
   };
-  const state = { paidStatus: 200, requests: [] as Array<{ url: string; paid: boolean }>, payments: 0 };
+  const state = { paidStatus: 200, requests: [] as Array<{ url: string; paid: boolean }>, payments: 0, registrations: 0, saved: [] as DeviceFile[] };
   const fetchFn = (async (input: string, init?: RequestInit) => {
     const url = String(input);
     if (url === `${MIRROR_URL}/network/exchangerate`) return Response.json({ current_rate: { cent_equivalent: 5, hbar_equivalent: 1 } });
@@ -32,6 +32,8 @@ function setup(options: Setup = {}) {
     if (url === `${MIRROR_URL}/accounts/${SELLER_WALLET}`) return Response.json({ account: "0.0.200", balance: { balance: options.pocketTinybars ?? 10e8 } });
     if (url.startsWith(`${MIRROR_URL}/accounts/0.0.200/allowances/crypto`)) return Response.json({ allowances: options.budgetHbar ? [{ amount: options.budgetHbar * 1e8 }] : [] });
     if (url.startsWith(MIRROR_URL)) return new Response("{}", { status: 404 });
+    // The stored approval re-sent to the API (BMC-90): it names the wallet's own name, if it has one.
+    if (url === "https://api.test/api/devices") return (state.registrations++, Response.json({ name: options.walletName ?? null }));
     if (url.startsWith("https://api.test/api/sales?buyer=")) return Response.json({ sales: [{ listing: LISTING, kind: "pack", amount: "1", createdAt: "2026-12-06T00:00:00Z", hashscan: "https://hashscan.io/testnet/transaction/x" }] });
     if (options.bought && new Headers(init?.headers).has("BUYMYCHAT-SIGNATURE")) return Response.json({ listing: LISTING, markdown: "# Notes again", nodes: [] });
     const product = url.endsWith("/pack") ? "pack" : url.endsWith("/chats") ? "chats" : "ask";
@@ -54,7 +56,7 @@ function setup(options: Setup = {}) {
     privateKey: "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d", // Hardhat account 1's test key, never funded
     address: SELLER_WALLET,
     createdAt: "",
-    name: "buyer.buymychat.eth",
+    ...(options.name === null ? {} : { name: options.name ?? "buyer.buymychat.eth" }),
     approval: { owner: SELLER_WALLET, device: SELLER_WALLET, expiresAt: 2_000_000_000, signature: "0x00" },
     pocket: "0.0.200",
   };
@@ -64,6 +66,7 @@ function setup(options: Setup = {}) {
     fetchFn,
     env: options.env ?? {},
     device: () => (options.connected === false ? null : device),
+    save: (file) => state.saved.push(file),
     pay: async (_device, accepted, resource) => {
       state.payments++;
       return { x402Version: 2, accepted, resource, payload: { transaction: "signed" } } as PaymentPayload;
@@ -198,13 +201,33 @@ test("an upfront payment's 503 (the Broker's refund) is final: no retry with a s
 
 test("connect refuses or explains every case that can't open the MetaMask page", async () => {
   const offline = setup({ connected: false }).buyer;
-  assert.match(await offline.connect(), /^Not connected yet\. Ask the user which they want/);
   assert.match(await offline.connect("a.buymychat.eth", "b"), /not both/);
   await assert.rejects(offline.connect("alice.eth"), /Only your own <label>\.buymychat\.eth name works here/);
   await assert.rejects(offline.connect("nobody.buymychat.eth"), /isn't claimed yet\. To claim it for free, call connect with claimLabel "nobody"/);
   await assert.rejects(offline.connect(undefined, "seller"), /seller\.buymychat\.eth is already claimed/);
   await assert.rejects(offline.connect(undefined, "ab"), /3 to 32 characters/);
   assert.match(await setup().buyer.connect(), /^Connected as buyer\.buymychat\.eth/);
+});
+
+test("a device connected without a name can buy, picks up its wallet's name from the API, and says how to get one (BMC-90)", async () => {
+  const env = { BUYMYCHAT_API_URL: "https://api.test" };
+  const nameless = setup({ name: null, env });
+  assert.match(await nameless.buyer.connect(), /^Connected for the wallet 0x7099.*no name yet: buying works\. To sell, call connect with claimLabel/);
+  const status = (await nameless.buyer.status()) as Record<string, unknown>;
+  assert.equal(status.name, null);
+  assert.match(String(status.noName), /call connect with claimLabel/);
+  assert.equal((await nameless.buyer.ask("Q", LISTING)).paid?.usd, "0.01"); // buying needs no name
+  assert.deepEqual(nameless.state.saved, []);
+
+  // The wallet claimed a name in another client: the stored approval, re-sent, picks it up without a signature.
+  const claimed = setup({ name: null, walletName: "buyer.buymychat.eth", env });
+  assert.match(await claimed.buyer.connect(), /^Connected as buyer\.buymychat\.eth/);
+  assert.equal(claimed.state.saved[0]?.name, "buyer.buymychat.eth");
+
+  // A named device (every device connected before BMC-90) never asks the API again.
+  const named = setup({ env });
+  assert.match(await named.buyer.connect(), /^Connected as buyer\.buymychat\.eth/);
+  assert.equal(named.state.registrations, 0);
 });
 
 test("topup draws on the refill budget with no popup, refuses more than it holds, and leaves the spend cap alone", async () => {

@@ -280,3 +280,19 @@ test("a bad price is reported before the connection check, so an agent that isn'
   await assert.rejects(seller.publish({ listing: "demo", packPrice: "0" }), /The Pack price "0" must be a positive USD amount/);
   await assert.rejects(seller.price({ listing: "demo", askPrice: "0.05" }), /isn't connected yet/);
 });
+
+test("a device connected without a name can't sell until its wallet has one, and is told how to get one (BMC-90)", async () => {
+  const ens: Ens = { text: async () => null, address: async () => null };
+  const device = {
+    privateKey: "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d" as const, // Hardhat account 1's test key, never funded
+    address: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8" as const,
+    createdAt: "",
+    approval: { owner: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8" as const, device: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8" as const, expiresAt: 2_000_000_000, signature: "0x00" as const },
+  };
+  // The API says the wallet has no name yet.
+  const fetchFn = (async (url: string) => (String(url).endsWith("/api/devices") ? Response.json({ name: null }) : Response.json({}))) as typeof fetch;
+  const deps = { ens, fetchFn, env: { BUYMYCHAT_API_URL: API }, device: () => device, save: () => {}, log: () => {} };
+  const seller = createSeller(deps, createBuyer(deps));
+  await assert.rejects(seller.myListings(), /Selling needs your own <label>\.buymychat\.eth name.*call connect with claimLabel/);
+  await assert.rejects(seller.price({ listing: "demo", askPrice: "0.05" }), /Selling needs your own <label>\.buymychat\.eth name/);
+});

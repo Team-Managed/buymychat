@@ -27,30 +27,41 @@ function parseApproval(request: unknown): DeviceApproval {
   return { owner: getAddress(r.owner), device: getAddress(r.device), expiresAt: r.expiresAt as number, signature: r.signature };
 }
 
+/** The wallet's own <label>.buymychat.eth (one per wallet, BMC-59), once ENS shows it; null before a claim lands. */
+async function claimedName(sql: Sql, owner: Address, isController: ControllerCheck): Promise<string | null> {
+  const [row] = await sql.query("SELECT label FROM name_claims WHERE owner = $1", [owner.toLowerCase()]);
+  const name = row ? `${String(row.label)}.${NAMES_PARENT}` : null;
+  return name && (await isController(name, owner).catch(() => false)) ? name : null;
+}
+
 /**
- * Stores an owner-signed approval for one of the owner's ENS names. The name's ETH address must be the approving
- * owner, so only people who control a name can add rows. A device keeps its first owner: nobody can take it over by
- * signing a newer approval for its (public) address. Registering again extends it; an older approval changes nothing.
- * A revoked device can't come back (410), so the CLI knows to make a new key.
+ * Stores an owner-signed approval for a device. A name is optional (BMC-90): buyers need none, and every seller request
+ * still checks the name's ETH address on its own. With a name, its ETH address must be the approving owner. A device
+ * keeps its first owner: nobody can take it over by signing a newer approval for its (public) address. Registering
+ * again extends it; an older approval changes nothing. A revoked device can't come back (410), so the CLI knows to
+ * make a new key. The reply names the wallet's own name when it has one, so no client has to ask for it.
+ * shortcut: without a name there's no per-IP limit on new rows (each still needs a wallet's signature); add one if
+ * the devices table fills up.
  */
 export async function registerDevice(sql: Sql, request: unknown, isController: ControllerCheck, now = new Date()) {
   const approval = parseApproval(request);
-  const name = (request as Record<string, unknown>).name;
-  if (typeof name !== "string" || !isNormalizedEnsName(name)) {
-    throw new HttpError(400, "Expected name: the normalized ENS name this device acts for");
+  const given = (request as Record<string, unknown>).name;
+  const name = given === undefined || given === null || given === "" ? null : given;
+  if (name !== null && (typeof name !== "string" || !isNormalizedEnsName(name))) {
+    throw new HttpError(400, "Expected name: the normalized ENS name this device acts for, or none");
   }
-  // Everyone onboards with their own <label>.buymychat.eth, whose address is locked to their wallet (BMC-59).
-  if (!isFreeName(name)) {
+  // A name is the user's own <label>.buymychat.eth, whose address is locked to their wallet (BMC-59).
+  if (name !== null && !isFreeName(name)) {
     throw new HttpError(400, `Only <label>.${NAMES_PARENT} names can connect a device. Claim yours first: POST /api/names.`);
   }
   const nowSeconds = Math.floor(now.getTime() / 1000);
-  if (approval.expiresAt <= nowSeconds) throw new HttpError(403, "This approval has expired. Run vault login again.");
+  if (approval.expiresAt <= nowSeconds) throw new HttpError(403, "This approval has expired. Connect this device again.");
   if (approval.expiresAt > nowSeconds + MAX_APPROVAL_SECONDS) throw new HttpError(400, "Approvals can last at most one year.");
   const signer = await approvalSigner(approval);
   if (!signer || !isAddressEqual(signer, approval.owner)) {
     throw new HttpError(403, "The approval is not signed by the owner it names.");
   }
-  if (!(await isController(name, approval.owner))) {
+  if (name !== null && !(await isController(name, approval.owner))) {
     throw new HttpError(403, `${approval.owner} does not control ${name}.`);
   }
   const device = approval.device.toLowerCase();
@@ -67,7 +78,12 @@ export async function registerDevice(sql: Sql, request: unknown, isController: C
     throw new HttpError(410, "This device was removed. Run vault login again to approve a new device key.");
   }
   if (row?.owner !== owner) throw new HttpError(409, "This device is already approved by another owner.");
-  return { device: approval.device, owner: approval.owner, name, expiresAt: new Date(String(row.expires_at)).toISOString() };
+  return {
+    device: approval.device,
+    owner: approval.owner,
+    name: name ?? (await claimedName(sql, approval.owner, isController)),
+    expiresAt: new Date(String(row.expires_at)).toISOString(),
+  };
 }
 
 function parseRevocation(request: unknown): DeviceRevocation {
@@ -126,7 +142,7 @@ export function withDevices(isController: ControllerCheck, sql: () => Sql): Cont
   };
 }
 
-/** POST /api/devices: a device registers the approval its owner signed in MetaMask, for one of the owner's names. */
+/** POST /api/devices: a device registers the approval its owner signed in MetaMask, with or without the owner's name. */
 export function handleRegisterDevice(request: unknown, deps: { sql: Sql; isController: ControllerCheck }): Promise<HandlerResult> {
   return respond("register device", () => registerDevice(deps.sql, request, deps.isController));
 }

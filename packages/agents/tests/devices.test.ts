@@ -2,10 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { isAddressEqual, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { signPublish, type PublishBody } from "@buymychat/vault";
+import { signModelCall, signPublish, type PublishBody } from "@buymychat/vault";
 import { DEVICE_DOMAIN, DEVICE_TYPES } from "@buymychat/wallet/approval";
 import { HttpError, verifyPublish, type ControllerCheck } from "../src/auth.ts";
 import { approvedOwner, handleRegisterDevice, handleRevokeDevice, registerDevice, revokeDevice, withDevices } from "../src/devices.ts";
+import { capsFromEnv, handleModelCall } from "../src/model.ts";
 import { testSql } from "./helpers.ts";
 
 // Throwaway test keys (Hardhat accounts 0, 1 and 2). Never fund them.
@@ -56,6 +57,51 @@ test("a device the name's owner approved can publish; an unregistered one can't"
   assert.equal((await verifyPublish(signed, { isController })).label, "x402");
   // The owner's own key still works.
   assert.equal((await verifyPublish(await signPublish(body, OWNER), { isController })).label, "x402");
+  await sql.close();
+});
+
+test("a device connects without a name, can't publish for a name its wallet doesn't hold, and learns the wallet's name", async () => {
+  const sql = await testSql();
+  // A buyer: no name, and the wallet has none. The device is approved and still can't sign for kunal.buymychat.eth.
+  const { name: _none, ...nameless } = await approve(STRANGER, STRANGER.address);
+  assert.equal((await register(sql, nameless)).name, null);
+  assert.equal(await approvedOwner(sql, DEVICE.address), STRANGER.address);
+  await assert.rejects(verifyPublish(await signPublish(body, DEVICE), { isController: withDevices(ens, () => sql) }), status(403));
+  await sql.close();
+
+  // A seller whose wallet claimed kunal.buymychat.eth: the reply names it, and the same device can publish as it.
+  const sql2 = await testSql();
+  await sql2.query("INSERT INTO name_claims (label, owner, ip_hash, tx_hash) VALUES ('kunal', $1, 'test', '0x01')", [OWNER.address.toLowerCase()]);
+  const { name: _given, ...unnamed } = await approve();
+  assert.equal((await register(sql2, { ...unnamed, name: "" })).name, "kunal.buymychat.eth");
+  assert.equal((await verifyPublish(await signPublish(body, DEVICE), { isController: withDevices(ens, () => sql2) })).label, "x402");
+  await sql2.close();
+});
+
+test("a device whose wallet has no name can't spend the model budget, and nothing reaches the model", async () => {
+  const sql = await testSql();
+  const { name: _none, ...nameless } = await approve(STRANGER, STRANGER.address);
+  await register(sql, nameless);
+  const calls: string[] = [];
+  const openAi = { apiKey: "server-key", fetchFn: (async (url: string) => (calls.push(url), new Response("{}"))) as typeof fetch };
+  const now = new Date();
+  const deps = { sql, now, verify: { isController: withDevices(ens, () => sql) }, caps: capsFromEnv({}), openAi };
+  const input = { batch: [{ turnId: "t1", text: "hello" }], publicNames: [] };
+  const reply = await handleModelCall("redact", await signModelCall("kunal.buymychat.eth", "redact", input, DEVICE, now), deps);
+  assert.equal(reply.status, 403);
+  assert.deepEqual(calls, []);
+  await sql.close();
+});
+
+test("a device connected with a name before BMC-90 keeps working, also when it connects again without one", async () => {
+  const sql = await testSql();
+  const isController = withDevices(ens, () => sql);
+  const old = await approve(); // what every client sent before: the approval plus the name
+  assert.equal((await register(sql, old)).name, "kunal.buymychat.eth");
+  assert.equal((await verifyPublish(await signPublish(body, DEVICE), { isController })).label, "x402");
+  const { name: _name, ...again } = old;
+  assert.equal((await register(sql, again)).owner, OWNER.address); // same approval, no name: still the same owner
+  assert.equal((await verifyPublish(await signPublish(body, DEVICE), { isController })).label, "x402");
   await sql.close();
 });
 

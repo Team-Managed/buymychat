@@ -25,7 +25,9 @@ test("connect claims a free label or uses a <label>.buymychat.eth name, and refu
   assert.throws(() => connectTarget(undefined, "alice.eth"), /Only a <label>\.buymychat\.eth name works/);
   assert.throws(() => connectTarget(undefined, "x.kunal.buymychat.eth"), /Only a <label>\.buymychat\.eth name works/);
   assert.throws(() => connectTarget("alice", "alice.buymychat.eth"), /not both/);
-  assert.throws(() => connectTarget(undefined, undefined), /connect --claim <label>/);
+  // No name at all connects a device that can buy (BMC-90); selling asks for a name later.
+  assert.deepEqual(connectTarget(undefined, undefined), {});
+  assert.deepEqual(connectTarget(undefined, "  "), {});
   // A taken label or an unclaimed name fails before any page opens.
   const env = { ...process.env };
   process.env.BUYMYCHAT_API_URL = "https://api.test";

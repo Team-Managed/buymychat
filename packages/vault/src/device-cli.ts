@@ -29,10 +29,11 @@ function parseArgs(argv: string[]): { flags: Record<string, string>; positionals
 export const NAME_SUFFIX = ".buymychat.eth";
 
 /**
- * Who connect acts for (Agent context §7.16): a free <label>.buymychat.eth to claim, or the one this wallet already
- * has. Any other name is refused, because every sale pays the name's locked address.
+ * Who connect acts for (Agent context §7.16): a free <label>.buymychat.eth to claim, the one this wallet already has,
+ * or no name at all (BMC-90): buying needs none, and the API names the wallet's own when it has one. Any other name is
+ * refused, because every sale pays the name's locked address.
  */
-export function connectTarget(claim: string | undefined, name: string | undefined): { claimLabel: string } | { name: string } {
+export function connectTarget(claim: string | undefined, name: string | undefined): { claimLabel: string } | { name: string } | Record<string, never> {
   if (claim !== undefined && name !== undefined) throw new Error("Pass --claim <label> to get a new name, or --name <label>.buymychat.eth for yours, not both.");
   if (claim !== undefined) {
     let label: string;
@@ -44,7 +45,7 @@ export function connectTarget(claim: string | undefined, name: string | undefine
     if (label.includes(".") || [...label].length < 3 || [...label].length > 32) throw new Error("A label is 3 to 32 characters with no dots, like alice.");
     return { claimLabel: label };
   }
-  if (!name?.trim()) throw new Error("Usage: buymychat connect --claim <label> for a free <label>.buymychat.eth, or --name <label>.buymychat.eth if you have one.");
+  if (!name?.trim()) return {};
   let target: string;
   try {
     target = normalize(name.trim());
@@ -64,11 +65,10 @@ export async function runDeviceCli(argv: string[], runtime: { fetchFn?: typeof f
     const apiUrl = (args.flags["--api-url"] ?? process.env.BUYMYCHAT_API_URL)?.replace(/\/+$/, "");
     if (!apiUrl) throw new Error("Set BUYMYCHAT_API_URL to reach the BuyMyChat API.");
     // Checked before the page opens, so a taken or unclaimed name fails here instead of halfway through MetaMask.
-    const resolveName = runtime.resolveName ?? ensResolver();
-    const fullName = "name" in target ? target.name : `${target.claimLabel}${NAME_SUFFIX}`;
-    const holder = await resolveName(fullName);
+    const fullName = "name" in target ? target.name : "claimLabel" in target ? `${target.claimLabel}${NAME_SUFFIX}` : null;
+    const holder = fullName ? await (runtime.resolveName ?? ensResolver())(fullName) : null;
     if ("claimLabel" in target && holder) throw new Error(`${fullName} is already claimed. If it's yours, run: buymychat connect --name ${fullName}`);
-    if ("name" in target && !holder) throw new Error(`${fullName} isn't claimed yet. Claim it for free: buymychat connect --claim ${fullName.split(".")[0]}`);
+    if ("name" in target && !holder) throw new Error(`${fullName} isn't claimed yet. Claim it for free: buymychat connect --claim ${fullName!.split(".")[0]}`);
     const fund = args.flags["--fund"];
     const result = await login({ ...target, apiUrl, fundHbar: fund ? Number(fund) : undefined, fetchFn: runtime.fetchFn });
     console.log(JSON.stringify({ command: "connect", ...result }, null, 2));

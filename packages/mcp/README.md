@@ -57,9 +57,10 @@ claude mcp add buymychat -e BUYMYCHAT_DEVICE=mcp-buyer -- npx -y buymychat-mcp
 
 `search` and `preview` are free. Asking or buying needs a connected device first. Ask your agent to connect BuyMyChat, and it calls `connect`, which opens a page on `127.0.0.1` where you use MetaMask to:
 
-1. Claim a free `<label>.buymychat.eth`, or use the one you already have. A claimed name's ETH address is set to your wallet and locked, and every sale you make as a seller pays it.
-2. Approve this device. It gets its own key in `~/.config/buymychat/mcp.json` (or `<BUYMYCHAT_DEVICE>.json`), readable only by you.
-3. Top up its pocket, a small Hedera account the device pays from.
+1. Approve this device. It gets its own key in `~/.config/buymychat/mcp.json` (or `<BUYMYCHAT_DEVICE>.json`), readable only by you.
+2. Top up its pocket, a small Hedera account the device pays from. Skip it if you only sell.
+
+Buying needs no name. Selling needs your own `<label>.buymychat.eth`: if your wallet already has one, the MCP picks it up, and otherwise `connect` with `claimLabel` claims one for free first. A claimed name's ETH address is set to your wallet and locked, and every sale you make pays it.
 
 ## Sell a chat
 
@@ -80,7 +81,7 @@ Every sale pays your own `<label>.buymychat.eth` name, so no tool asks for a pay
 
 | Tool | What it does |
 | --- | --- |
-| `connect({ name?, claimLabel? })` | Onboarding: a name, this device and its pocket, in MetaMask on a local page |
+| `connect({ name?, claimLabel? })` | Onboarding in MetaMask on a local page: this device, and its pocket to buy. A name only to sell: `claimLabel` claims a free one, `name` uses yours, and with neither the device picks up the wallet's name if it has one |
 | `status()` | Your name, this device and until when it's approved, its pocket's balance and refill budget, and this session's spend cap |
 | `topup({ hbar? })` | With `hbar`, moves that much from the refill budget you set in MetaMask into the pocket, with no popup, so your agent keeps buying on its own. It refuses more than the budget holds and never changes the spend cap. Without `hbar`, a local link where MetaMask tops up the pocket |
 | `search({ query, project? })` | Listings that match, each with its seller, its project and the products on sale with their USD prices |

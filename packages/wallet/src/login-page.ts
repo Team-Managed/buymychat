@@ -3,7 +3,8 @@
 // refuses the first transaction with 4100 (BMC-53 popup test). Gas is left to MetaMask's estimate.
 
 export type LoginPageConfig = {
-  name: string;
+  /** null connects the device with no name (BMC-90): it can buy, and sells once the wallet has a name. */
+  name: string | null;
   /** Claim the name first (BMC-59). */
   claim: boolean;
   device: string;
@@ -42,15 +43,16 @@ export function loginPage(config: LoginPageConfig): string {
 <body>
 <main>
   <h1>Allow this device?</h1>
-  <p class="muted">BuyMyChat on this computer (the CLI or an MCP) wants to publish and pay for <b id="name"></b>. Hedera testnet only.</p>
+  <p class="muted" id="intro-named">BuyMyChat on this computer (the CLI or an MCP) wants to publish and pay for <b id="name"></b>. Hedera testnet only.</p>
+  <p class="muted" id="intro-unnamed" hidden>BuyMyChat on this computer (the CLI or an MCP) wants to pay for your wallet. Hedera testnet only.</p>
   <p>Check that your terminal or agent shows this code: <span class="code" id="code"></span></p>
   <p class="muted">Device <span class="mono" id="device"></span></p>
   <ol>
     <li>Connect MetaMask on Hedera testnet.<br><button id="connect">Connect</button><span class="out" id="connect-out"></span></li>
     <li id="claim-step">Claim <b id="claim-name"></b> for free. MetaMask asks you to sign; there's no fee. Its ETH address is set to the account you sign with and locked: nobody can change it, and every sale you make pays it.<br><button id="claim" disabled>Claim</button><span class="out" id="claim-out"></span></li>
     <li>Approve the device. MetaMask asks you to sign a message; there's no fee.<br><button id="approve" disabled>Approve</button><span class="out" id="approve-out"></span></li>
-    <li>Fund its pocket with <input id="fund" type="number" step="0.1"> HBAR. The device pays for itself from this, and you can take it back at any time.<br>
-      <button id="send" disabled>Fund the pocket</button><button class="link" id="skip" disabled>It's already funded</button><span class="out" id="fund-out"></span></li>
+    <li>Fund its pocket with <input id="fund" type="number" step="0.1"> HBAR, to buy. You can take it back at any time.<br>
+      <button id="send" disabled>Fund the pocket</button><button class="link" id="skip" disabled>It's already funded</button><button class="link" id="no-fund" disabled>Skip: I'm only selling</button><span class="out" id="fund-out"></span></li>
     <li>Optional: let the device top itself up by up to <input id="budget" type="number" step="0.1" value="1"> HBAR from your wallet. Each budget change costs about 1.5 testnet HBAR, so you can also just fund the pocket again later.<br>
       <button id="set-budget" disabled>Set a refill budget</button><span class="out" id="budget-out"></span></li>
     <li>Finish, and go back to your terminal.<br><button id="finish" disabled>Finish</button><span class="out" id="finish-out"></span></li>
@@ -61,8 +63,10 @@ const config = ${json};
 const eth = window.ethereum;
 let me = null;
 const $ = (id) => document.getElementById(id);
-$("name").textContent = config.name;
-$("claim-name").textContent = config.name;
+$("name").textContent = config.name || "";
+$("claim-name").textContent = config.name || "";
+$("intro-named").hidden = !config.name;
+$("intro-unnamed").hidden = Boolean(config.name);
 $("claim-step").hidden = !config.claim;
 $("code").textContent = config.code;
 $("device").textContent = config.device;
@@ -124,9 +128,9 @@ step("claim", "claim-out", async () => {
 step("approve", "approve-out", async () => {
   const typedData = { ...config.typedData, message: { ...config.typedData.message, owner: me } };
   const signature = await eth.request({ method: "eth_signTypedData_v4", params: [me, JSON.stringify(typedData)] });
-  await post("approval", { owner: me, signature });
-  return "Approved for " + config.name + ".";
-}, ["send", "skip"]);
+  const r = await post("approval", { owner: me, signature });
+  return r.name ? "Approved for " + r.name + "." : "Approved.";
+}, ["send", "skip", "no-fund"]);
 async function setup() {
   const r = await post("funded");
   return "Pocket <a href='" + r.pocketUrl + "' target=_blank rel=noopener>" + r.pocket + "</a> is ready" +
@@ -142,6 +146,7 @@ step("send", "fund-out", async () => {
   return setup();
 }, ["finish", "set-budget"]);
 step("skip", "fund-out", setup, ["finish", "set-budget"]);
+step("no-fund", "fund-out", async () => "No pocket for now. Fund it later to buy from this device.", ["finish"]);
 step("set-budget", "budget-out", async () => {
   const call = await post("budget", { hbar: Number($("budget").value) });
   const hash = await eth.request({ method: "eth_sendTransaction", params: [{ from: me, ...call, ...(await fees(call)) }] });
