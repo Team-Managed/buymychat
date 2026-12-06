@@ -51,7 +51,6 @@ export default function BenchmarksPage() {
         <ul className={styles.facts} aria-label="Benchmark coverage">
           <li><strong>{PACK_BENCHMARK.suiteRuns}</strong> task runs</li>
           <li><strong>{PACK_BENCHMARK.suiteTests}</strong> tests executed</li>
-          <li><strong>{PACK_BENCHMARK.suiteAreas}</strong> measurement areas</li>
         </ul>
       </header>
 
