@@ -191,13 +191,19 @@ test("publish warns before replacing published nodes the draft lacks, then sends
   assert.match(String(done.ens), /Write demo\.seller\.buymychat\.eth's ENS records: open http:\/\/127\.0\.0\.1:1\/token .* on 0x7099/);
 });
 
-test("price keeps the prices it isn't given, and returns the MetaMask link", async () => {
+test("price writes only the prices that change, and returns the MetaMask link", async () => {
   const { seller, signed } = setup({ prices: { "eth.buymychat.ask_price": "0.01", "eth.buymychat.pack_price": "0.25" } });
-  assert.match(await seller.price({ listing: "demo", askPrice: "0.05" }), /Change demo\.seller\.buymychat\.eth's prices: open http/);
+  assert.match(await seller.price({ listing: "demo", askPrice: "0.05", packPrice: "0.250" }), /Change demo\.seller\.buymychat\.eth's prices: open http/);
   const data = signed[0]!.calls[0]!.data;
   assert.ok(data.includes(toHex("0.05").slice(2)), "the new Ask price");
-  assert.ok(data.includes(toHex("0.25").slice(2)), "the Pack price it kept");
+  assert.ok(!data.includes(toHex("0.25").slice(2)), "the unchanged Pack price isn't rewritten");
   await assert.rejects(seller.price({ listing: "demo" }), /at least one price/);
+});
+
+test("price with nothing to change builds no transaction (BMC-87)", async () => {
+  const { seller, signed } = setup({ prices: { "eth.buymychat.ask_price": "0.01" } });
+  await assert.rejects(seller.price({ listing: "demo", askPrice: "0.01", chatsPrice: "" }), /Nothing to change: demo\.seller\.buymychat\.eth already has these prices/);
+  assert.equal(signed.length, 0);
 });
 
 test("project_create and project_members return the MetaMask link with the right member list", async () => {
