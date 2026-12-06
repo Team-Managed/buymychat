@@ -231,3 +231,23 @@ Both addresses above were checked against ENS on Sepolia, and both Hedera accoun
 
 Everything else in this repo: the chat import with one source adapter per coding agent, redaction and graph extraction (`packages/vault`), device keys, pockets and x402 payments (`packages/wallet`), the listing routes, broker, HCS ledger, ENS helpers and store (`packages/agents`), the `buymychat` CLI, both MCP servers, the web app with its UI kit, brand and pixel artwork, and the ParticleCS scripts.
 
+## AI usage
+
+ETHGlobal asks every team to say where AI tools were used. We used them heavily, and every pull request has an AI usage section saying which tool wrote which files and what a person did. This summary is built from those sections (PRs #1 to #62) and from the planning chats.
+
+**Planning.** Kunal planned the project in Claude Code chats. Claude Code wrote `docs/PLAN.md`, the Linear issues, the Agent context doc and the work plan from his decisions, and he reviewed and corrected them. Tyra joined the decisions on the model and the web app. The exported specs and prompts are in [`docs/specs/`](docs/specs/README.md).
+
+| Area | Files | Tool | What people did |
+| --- | --- | --- | --- |
+| First chat parser and redactor | `packages/vault`: config, `Turn` types, the Antigravity parser, redactor, discovery, CLI (PR #1, first six commits) | Antigravity (Tyra) | Tyra directed the project-scoped discovery and removed personal test data |
+| Graph extraction | `packages/vault`: `types.ts`, the API client, `db.ts`, `extract.ts`, `cli.ts` (PR #2, first five commits) | Codex (Tyra) | Tyra reviewed the graph and ran the live ingest checks |
+| ENS subnames and records | `packages/agents/src/ens.ts`, `seed-ens.ts` and tests (PR #7) | An AI coding assistant (Tyra) | Tyra chose the ENSv2 registry and resolver design and checked the Sepolia transactions |
+| UI kit, landing page, first browser flows | `apps/web` design tokens, brand, components, `DESIGN.md`, the landing page, the first browser wallet and purchase flow (PRs #13, #14, #18, #29) | Codex (Tyra) | Tyra set the visual direction. Kunal's Claude Code review session made the review-fix commits listed in each PR |
+| Everything else | The Claude Code parser, hosted model calls, the store, publish, x402 routes, broker, HCS ledger, sales, devices and pockets, ParticleCS, free names, ERC-8004, the rename, Chats, download again, withdraw, the CLI, both MCP servers, the web pages on `main`, source adapters, Pack as a skill, and these docs (PRs #1 from the seventh commit, #2 from the merge, #3, #10 to #12, #15 to #17, #19 to #28, #30 to #62) | Claude Code (Claude Opus 5.5) | Kunal made the design decisions in the tickets and approved each commit and PR. On Dec 6 the coordination session approved and merged on his behalf, under his written instruction |
+
+**Review.** Every PR was reviewed before merge. Claude Code ran a review on most of its own PRs (the ponytail review) and fixed what it found; the findings are PR comments. Kunal's review session reviewed Tyra's PRs. The MCP was tested end to end by a separate Claude Code agent that only had the MCP (BMC-81).
+
+**At runtime** the product calls OpenAI `gpt-6-luna` for redaction review, graph extraction, Ask answers and the broker's merge. It makes no Anthropic API calls.
+
+**This README** was written by Claude Code from Kunal's decisions in BMC-34, and the coordination session merges it.
+
