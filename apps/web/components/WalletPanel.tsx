@@ -11,6 +11,7 @@ import {
   checkBrowserConnection,
   claimBuymychatName,
   connectBrowserDevice,
+  DeviceRefused,
   nameBrowserDevice,
   connectMetaMask,
   currentMetaMaskAccount,
@@ -222,7 +223,17 @@ export default function WalletPanel({
     const claimed = await claimBuymychatName(label, wallet!, (stage) => setNotice(
       stage === "signing" ? "Sign the claim in MetaMask. There's no fee." : "Registering your name on Sepolia… about 15 to 30 seconds.",
     ));
-    await load(await nameBrowserDevice(device, claimed.name));
+    // ENS can lag the claim by a block, so the API may not see the new name at once: try again for up to a minute.
+    let named: BrowserDevice | null = null;
+    for (let tries = 0; !named; tries++) {
+      try {
+        named = await nameBrowserDevice(device, claimed.name);
+      } catch (error) {
+        if (!(error instanceof DeviceRefused && error.status === 403) || tries >= 20) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+      }
+    }
+    await load(named);
     setNotice(`${claimed.name} is yours, and this browser sells as it.`);
   });
 
