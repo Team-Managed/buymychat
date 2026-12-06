@@ -7,7 +7,6 @@ export const PACK_BENCHMARK = {
   suiteTasks: 5,
   suiteRuns: 30,
   suiteTests: 386,
-  suiteAreas: 5,
   suiteRunsPerCondition: 15,
   suitePackActivationPct: 100,
   suiteMedianTokens: {

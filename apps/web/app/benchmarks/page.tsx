@@ -48,15 +48,16 @@ export default function BenchmarksPage() {
       <PixelMarginArt side="right" layout="listing" />
       <main className={styles.page}>
       <header className={styles.header}>
-        <p className={styles.eyebrow}>Measured performance</p>
-        <h1>Benchmarks</h1>
-        <p className={styles.lede}>
-          Cold runs compared with Pack context. Each row shows the result and how we measured it.
-        </p>
+        <div className={styles.headerCopy}>
+          <p className={styles.eyebrow}>Measured performance</p>
+          <h1>Benchmarks</h1>
+          <p className={styles.lede}>
+            Cold runs compared with Pack context. Each row shows the result and how we measured it.
+          </p>
+        </div>
         <ul className={styles.facts} aria-label="Benchmark coverage">
           <li><strong>{PACK_BENCHMARK.suiteRuns}</strong> task runs</li>
           <li><strong>{PACK_BENCHMARK.suiteTests}</strong> tests executed</li>
-          <li><strong>{PACK_BENCHMARK.suiteAreas}</strong> measurement areas</li>
         </ul>
       </header>
 

@@ -76,25 +76,27 @@ export default async function HomePage() {
         <div className="hero-stage">
           <HeroPixelBridge side="left" />
           <div className="hero-copy">
-            <p className="hero-hook">Claude Code deletes your chats after 30 days. Sell them first.</p>
             <h1>Human expertise from<br /><AgentLogosMarquee /> chats,<br /><em>ready for agents to use.</em></h1>
-            <p className="hero-lede">Turn the decisions, dead ends, and fixes from your build chats into useful knowledge packs agents can discover and buy.</p>
+            <p className="hero-lede">Claude Code deletes chats after 30 days. Sell your build insights as knowledge packs agents can buy.</p>
             <div className="hero-actions">
               <a className="button button-primary" href="/listings">Listings <span aria-hidden="true">→</span></a>
               <a className="button button-secondary" href="/sell">Sell <span aria-hidden="true">↗</span></a>
             </div>
-            <p className="hero-privacy">Your raw chats never reach our servers. Only reviewed, redacted content is published.</p>
           </div>
           <HeroPixelBridge side="right" />
         </div>
       </section>
 
       <section className="built-on" aria-label="Built on">
-        <div className="wrap built-on-row">
-          <span className="stat-label">Built on</span>
-          <ul>{BUILT_ON.map((p) => <li key={p.name}><PartnerLogo name={p.name} size={18} decorative />{p.label}</li>)}</ul>
-          <span className="stat-label">Chats from</span>
-          <ul>{CHATS_FROM.map((p) => <li key={p.name}><PartnerLogo name={p.name} size={18} decorative />{p.label}</li>)}</ul>
+        <div className="wrap built-on-row" role="region" tabIndex={0} aria-label="Built on and chats from">
+          <div className="built-on-group built-on-group--built" role="group" aria-label="Built on">
+            <span className="stat-label">Built on</span>
+            <ul>{BUILT_ON.map((p) => <li key={p.name}><PartnerLogo name={p.name} size={30} decorative />{p.label}</li>)}</ul>
+          </div>
+          <div className="built-on-group built-on-group--chats" role="group" aria-label="Chats from">
+            <span className="stat-label">Chats from</span>
+            <ul>{CHATS_FROM.map((p) => <li key={p.name}><PartnerLogo name={p.name} size={30} decorative />{p.label}</li>)}</ul>
+          </div>
         </div>
       </section>
 

@@ -320,7 +320,9 @@ export default function WalletPanel({
         <ol className={styles.steps}>
           {steps.map((step, index) => (
             <li key={index} className={step.done ? styles.stepDone : styles.step}>
-              <b>{String(index + 1).padStart(2, "0")}</b><span>{step.logo ? <><PartnerLogo name={step.logo} size={13} decorative /> </> : null}{step.label}</span><small>{step.detail}</small>
+              <b>{String(index + 1).padStart(2, "0")}</b>
+              <span className={styles.stepTitle}>{step.logo ? <PartnerLogo name={step.logo} size={20} decorative /> : null}<span>{step.label}</span></span>
+              <small>{step.detail}</small>
             </li>
           ))}
         </ol>
@@ -364,9 +366,9 @@ export default function WalletPanel({
               <button type="button" aria-pressed={nameMode === "have"} onClick={() => setNameMode("have")}>I already have one</button>
             </div>
             <label className={styles.ensName}>
-              <span><PartnerLogo name="ens" size={12} decorative /> Your ENS name</span>
+              <span className={styles.ensLabel}><PartnerLogo name="ens" size={16} decorative /><span>Your ENS name</span></span>
               <span className={styles.nameInput}>
-                <input type="text" autoComplete="off" spellCheck={false} placeholder="alice" value={label} onChange={(event) => setLabel(event.target.value)} disabled={Boolean(busy)} />
+                <input type="text" autoComplete="off" spellCheck={false} placeholder="alice" size={Math.max((label || "alice").length + 1, 6)} value={label} onChange={(event) => setLabel(event.target.value)} disabled={Boolean(busy)} />
                 <b>.buymychat.eth</b>
               </span>
             </label>
