@@ -86,7 +86,7 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
             <div><p className={styles.sectionKicker}>Free preview</p><h2 id="graph-title">The graph</h2></div>
             <span className={styles.previewCount}>{graph.nodes.length} nodes · {graph.edges.length} links</span>
           </div>
-          <p className={styles.previewNote}>Each node is one thing taken from the seller&apos;s chats: a decision, a dead end, a fix, a library or a file. You see titles and links only. Hover a node to light up its links.</p>
+          <p className={styles.previewNote}>Each node is one thing taken from the seller&apos;s chats: a decision, a dead end, a fix, a library or a file. You see titles and links only. Hover a node to light up its links, drag to move around, and use ⛶ to see the whole graph.</p>
           <ListingGraph graph={graph} />
           <div className={styles.graphList}>
             {groupByType(graph.nodes).map(([type, nodes]) => (

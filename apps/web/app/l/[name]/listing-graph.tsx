@@ -51,6 +51,9 @@ export default function ListingGraph({ graph }: { graph: GraphInput }) {
   }, []);
 
   const nodes = useMemo(() => layout(graph), [graph]);
+  // Open on the listing's own top node (type listing since BMC-79, feature on older data) at a zoom where titles are
+  // readable; the ⛶ control still fits the whole graph (BMC-42).
+  const top = graph.nodes.find((node) => node.type === "listing") ?? graph.nodes.find((node) => node.type === "feature");
   const edges = useMemo<Edge[]>(
     () => graph.edges.map((edge, index) => ({
       id: `${index}`,
@@ -70,6 +73,7 @@ export default function ListingGraph({ graph }: { graph: GraphInput }) {
         edges={edges}
         colorMode="dark"
         fitView
+        fitViewOptions={top ? { nodes: [{ id: top.id }], maxZoom: 0.85 } : undefined}
         minZoom={0.05}
         // The wheel scrolls the page past the graph; zoom with the controls or a pinch, pan by dragging (BMC-42).
         zoomOnScroll={false}
