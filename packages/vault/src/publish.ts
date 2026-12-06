@@ -1,25 +1,25 @@
 import type { DatabaseSync } from "node:sqlite";
 import { normalize } from "viem/ens";
-import { getFeatureSubgraph } from "./db.ts";
+import { getListingSubgraph } from "./db.ts";
 import type { EdgeType, NodeType } from "./types.ts";
 
 // What `vault publish` sends to the cloud store (BMC-47, Agent context 7.3), and nothing else:
 // approved nodes, edges whose two ends are approved, those nodes' quotes, the synthetic flag,
-// the feature ID, the listing's ENS name and the project's ENS name.
+// the listing's label and ENS name, and the project's ENS name.
 
 export const QUOTE_MAX_CHARS = 240;
 
 export type PublishBody = {
-  owner: string;
-  featureId: string;
+  seller: string;
+  /** The listing's label, its id: the top node's id, and the first part of its ENS name `<label>.<seller>`. */
+  label: string;
   /** The project's ENS name, or "" for none. The seller must be in its eth.buymychat.members (BMC-60). */
   project: string;
   listing: string;
   synthetic: boolean;
   nodes: Array<{ id: string; type: NodeType; title: string; body: string; data: Record<string, unknown>; createdAt: string }>;
   edges: Array<{ src: string; dst: string; type: EdgeType }>;
-  // Wire names stay until BMC-79 changes the signed Publish message: owner is the seller, sessionHash the chat id.
-  provenance: Array<{ nodeId: string; sessionHash: string; messageId: string; quote: string | null }>;
+  provenance: Array<{ nodeId: string; chatHash: string; messageId: string; quote: string | null }>;
 };
 
 /** True when the name is already in normalized ENS form (what the server stores and looks up). */
@@ -32,38 +32,42 @@ export function isNormalizedEnsName(name: string): boolean {
 }
 
 /** A listing is a subname of its seller, so a seller can only publish under their own name. */
-export function isListingOf(listing: string, owner: string): boolean {
-  return listing.length > owner.length + 1 && listing.endsWith(`.${owner}`);
+export function isListingOf(listing: string, seller: string): boolean {
+  return listing.length > seller.length + 1 && listing.endsWith(`.${seller}`);
+}
+
+/** The listing's ENS name, `<label>.<seller>`, when the label is one normalized ENS label; null otherwise. */
+export function listingName(label: string, seller: string): string | null {
+  const name = `${label}.${seller}`;
+  return label.length > 0 && !label.includes(".") && isNormalizedEnsName(name) ? name : null;
 }
 
 export function buildPublishBody(
   db: DatabaseSync,
-  featureId: string,
-  target: { owner: string; listing: string; project: string },
+  label: string,
+  target: { seller: string; project: string },
 ): PublishBody {
   if (target.project && !isNormalizedEnsName(target.project)) {
-    throw new Error(`The project "${target.project}" must be a normalized ENS name, like buymychat.${target.owner}`);
+    throw new Error(`The project "${target.project}" must be a normalized ENS name, like buymychat.${target.seller}`);
   }
-  if (!isNormalizedEnsName(target.listing)) {
-    throw new Error(`The listing "${target.listing}" must be a normalized ENS name`);
+  const listing = listingName(label, target.seller);
+  if (!listing) {
+    throw new Error(`The listing's label "${label}" must be one ENS label (lowercase letters, digits and dashes), so its name is <label>.${target.seller}`);
   }
-  if (!isListingOf(target.listing, target.owner)) {
-    throw new Error(`The listing ${target.listing} must be a subname of ${target.owner}`);
-  }
-  const graph = getFeatureSubgraph(db, featureId, { status: "approved" });
+  const graph = getListingSubgraph(db, label, { status: "approved" });
   if (graph.nodes.length === 0) {
-    throw new Error(`The listing ${featureId} has no approved nodes. Approve them first, then publish.`);
+    throw new Error(`The listing ${label} has no approved nodes. Approve them first, then publish.`);
   }
-  // The store takes the listing's title from the feature node, so a listing without it would have no title.
-  if (!graph.nodes.some((node) => node.id === featureId)) {
-    throw new Error(`Approve the listing's own node ${featureId} before publishing: buymychat review ${featureId}`);
+  // The store takes the listing's title from its top node, so a listing without it would have no title.
+  if (!graph.nodes.some((node) => node.id === label)) {
+    throw new Error(`Approve the listing's top node ${label} before publishing: buymychat review ${label}`);
   }
   // Fields are copied one by one, so a new column in the local graph never leaks by default.
   return {
-    owner: target.owner,
-    featureId,
+    seller: target.seller,
+    label,
     project: target.project,
-    listing: target.listing,
+    listing,
     synthetic: graph.nodes.some((node) => node.synthetic),
     nodes: graph.nodes.map((node) => ({
       id: node.id,
@@ -76,7 +80,7 @@ export function buildPublishBody(
     edges: graph.edges.map((edge) => ({ src: edge.src, dst: edge.dst, type: edge.type })),
     provenance: graph.provenance.map((row) => ({
       nodeId: row.nodeId,
-      sessionHash: row.chatHash, // wire name until BMC-79
+      chatHash: row.chatHash,
       messageId: row.messageId,
       // Quotes saved before the fix in db.ts may still end in half an emoji.
       quote: row.quote === null ? null : row.quote.slice(0, QUOTE_MAX_CHARS).toWellFormed(),

@@ -4,7 +4,7 @@ import type { TypedDataSigner } from "./sign.ts";
 
 export type BrowserModelOptions = OpenAiClientOptions & {
   apiUrl: string;
-  owner: string;
+  seller: string;
   account: TypedDataSigner;
 };
 
@@ -15,7 +15,7 @@ export function createBrowserModelCaller(client: BrowserModelOptions): typeof ca
       ...client,
       ...options,
       apiUrl: client.apiUrl,
-      owner: client.owner,
+      seller: client.seller,
       account: client.account,
       fetchFn: options.fetchFn ?? client.fetchFn,
     });

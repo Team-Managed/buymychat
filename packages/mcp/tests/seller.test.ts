@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { chatHash, claudeCodeProjectDir, deterministicNodeId, openGraphDb, upsertEdge, upsertNode, upsertProvenance, SIGNING_DOMAIN } from "@buymychat/vault";
+import { chatHash, claudeCodeProjectDir, markMessagesImported, openGraphDb, upsertEdge, upsertNode, upsertProvenance, SIGNING_DOMAIN } from "@buymychat/vault";
 import type { DeviceFile } from "@buymychat/wallet";
 import { recoverTypedDataAddress, toHex } from "viem";
 import { createBuyer, type Ens } from "../src/buyer.ts";
-import { createSeller, listingLabel } from "../src/seller.ts";
+import { createSeller, listingLabel, type SellerDeps } from "../src/seller.ts";
 
 // A stand-in API and ENS, and a draft listing "demo" in a temporary project: its own node, a chat, one clean decision
 // and one whose quote still holds an email address.
@@ -16,7 +16,7 @@ const SELLER = "seller.buymychat.eth";
 const WALLET = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"; // Hardhat account 1: a throwaway test address
 const LISTING = `demo.${SELLER}`;
 
-type Setup = { members?: Record<string, string>; published?: string[]; prices?: Record<string, string> };
+type Setup = { members?: Record<string, string>; published?: string[]; prices?: Record<string, string>; modelCall?: SellerDeps["modelCall"] };
 
 function setup(options: Setup = {}) {
   const ens: Ens = {
@@ -44,10 +44,11 @@ function setup(options: Setup = {}) {
   };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bmc-mcp-seller-"));
   const db = openGraphDb(undefined, dir);
-  upsertNode(db, { id: "demo", type: "feature", title: "Demo listing" });
+  upsertNode(db, { id: "demo", type: "listing", title: "Demo listing", listing: "demo" });
   upsertNode(db, { id: "c1", type: "chat", title: "A chat" });
-  upsertNode(db, { id: "d1", type: "decision", title: "Pay in HBAR", body: "Because the facilitator only takes HBAR." });
-  upsertNode(db, { id: "d2", type: "decision", title: "Mail the team" });
+  upsertNode(db, { id: "d1", type: "decision", title: "Pay in HBAR", body: "Because the facilitator only takes HBAR.", listing: "demo" });
+  upsertNode(db, { id: "d2", type: "decision", title: "Mail the team", listing: "demo" });
+  upsertProvenance(db, { nodeId: "c1", chatHash: "h1", messageId: "m0", quote: "A chat" });
   upsertEdge(db, { src: "c1", dst: "demo", type: "BUILT_IN" });
   upsertEdge(db, { src: "c1", dst: "d1", type: "DECIDED_FOR" });
   upsertEdge(db, { src: "c1", dst: "d2", type: "DECIDED_FOR" });
@@ -63,7 +64,7 @@ function setup(options: Setup = {}) {
     input.onUrl?.("http://127.0.0.1:1/token");
     return [];
   };
-  const seller = createSeller({ ...deps, ensClient, sign: sign as never }, createBuyer(deps));
+  const seller = createSeller({ ...deps, ensClient, sign: sign as never, ...(options.modelCall ? { modelCall: options.modelCall } : {}) }, createBuyer(deps));
   return { seller, sent, dir, signed };
 }
 
@@ -83,23 +84,67 @@ test("a bad price or link is refused before anything is published", async () => 
   assert.equal(sent.filter((request) => request.url.endsWith("/api/publish")).length, 0);
 });
 
-test("import refuses a chat already in another listing, before any model call", async () => {
-  const { seller, dir } = setup();
+test("a chat is imported once, from Claude Code or Codex; its nodes move to another listing and each listing publishes its own", async (t) => {
+  // The model finds nothing new here; the nodes to move are the ones setup() drafted.
+  const tasks: string[] = [];
+  const modelCall = (async (task: string) => {
+    tasks.push(task);
+    const answer = task === "redact" ? { findings: [], tokens: [] } : { decisions: [], deadEnds: [], fixes: [], files: [], libraries: [] };
+    return { finishReason: "stop", content: JSON.stringify(answer), refusal: undefined, inputTokens: 1, outputTokens: 1 };
+  }) as unknown as SellerDeps["modelCall"];
+  const { seller, dir, sent } = setup({ modelCall });
+  const saved = { claude: process.env.CLAUDE_CONFIG_DIR, codex: process.env.CODEX_HOME };
+  t.after(() => {
+    for (const [name, value] of [["CLAUDE_CONFIG_DIR", saved.claude], ["CODEX_HOME", saved.codex]] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
   process.env.CLAUDE_CONFIG_DIR = path.join(dir, "claude");
+  process.env.CODEX_HOME = path.join(dir, "codex");
   const chats = claudeCodeProjectDir(dir);
   fs.mkdirSync(chats, { recursive: true });
-  fs.writeFileSync(path.join(chats, "s1.jsonl"), JSON.stringify({ type: "user", sessionId: "s1", cwd: dir, message: { role: "user", content: "hi" } }) + "\n");
-  const listed = (await seller.importChats("demo")) as { chats: Array<{ id: string }> };
+  fs.writeFileSync(path.join(chats, "s1.jsonl"), JSON.stringify({ type: "user", uuid: "u1", sessionId: "s1", cwd: dir, message: { role: "user", content: "hi" } }) + "\n");
+  // A synthetic Codex chat, run in this project.
+  fs.mkdirSync(path.join(dir, "codex", "sessions"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "codex", "sessions", "rollout-2026-12-06T10-00-00-x.jsonl"),
+    [
+      { type: "session_meta", payload: { id: "cx1", cwd: dir } },
+      { type: "response_item", payload: { type: "message", id: "cu1", role: "user", content: [{ type: "input_text", text: "Why HBAR?" }] } },
+    ].map((line) => JSON.stringify(line)).join("\n") + "\n",
+  );
+  const listed = (await seller.importChats("demo")) as { chats: Array<{ id: string; source: string }> };
   const hash = chatHash("claude-code", "s1");
-  assert.deepEqual(listed.chats.map((chat) => chat.id), [hash]);
+  assert.deepEqual(listed.chats.map((chat) => [chat.id, chat.source]).sort(), [[chatHash("codex", "cx1"), "codex"], [hash, "claude-code"]].sort());
+  const onlyCodex = (await seller.importChats("demo", undefined, undefined, undefined, "codex")) as { chats: Array<{ id: string }> };
+  assert.deepEqual(onlyCodex.chats.map((chat) => chat.id), [chatHash("codex", "cx1")]);
 
-  const db = openGraphDb(undefined, dir);
-  upsertNode(db, { id: deterministicNodeId("chat", hash, hash), type: "chat", title: "s1" });
-  upsertNode(db, { id: "other", type: "feature", title: "Another listing" });
-  upsertEdge(db, { src: deterministicNodeId("chat", hash, hash), dst: "other", type: "BUILT_IN" });
-  db.close();
-  await assert.rejects(seller.importChats("demo", undefined, ["s1"]), new RegExp(`Already imported into another listing: ${hash} \\(in other\\)`));
-  delete process.env.CLAUDE_CONFIG_DIR;
+  const first = (await seller.importChats("demo", undefined, ["s1", chatHash("codex", "cx1")])) as { imported: Array<{ note?: string }> };
+  assert.equal(first.imported.length, 2);
+  assert.ok(tasks.includes("redact") && tasks.includes("extract"), "the first import reads both chats");
+  tasks.length = 0;
+  // The same chat into another listing: nothing new to read, so no model call, and the new listing is made.
+  const again = (await seller.importChats("other", "Another listing", ["s1"])) as { imported: Array<{ note?: string }> };
+  assert.match(String(again.imported[0]?.note), /Already imported, with no new messages/);
+  assert.deepEqual(tasks, [], "no model call");
+  assert.equal(sent.some((call) => call.url.includes("/api/model/")), false);
+
+  const moved = await seller.reviewMove(["d1"], "other");
+  assert.equal(moved.listing, "other");
+  assert.deepEqual((await seller.reviewList("demo")).nodes!.map((node) => node.id).sort(), ["c1", "d2", "demo"]);
+  await assert.rejects(seller.reviewMove(["c1"], "other"), /Can't move c1/);
+
+  // Each listing publishes only its own nodes. The chat goes only where an approved node quotes it: d1, now in other.
+  await seller.reviewSet("demo", ["demo", "c1"], "approved");
+  await seller.reviewSet("other", ["other", "c1", "d1"], "approved");
+  await seller.publish({ listing: "demo", askPrice: "0.05" });
+  await seller.publish({ listing: "other", askPrice: "0.05" });
+  const bodies = sent.filter((request) => request.url.endsWith("/api/publish")).map((request) => request.body!);
+  assert.deepEqual(
+    bodies.map((body) => [body.listing, (body.nodes as Array<{ id: string }>).map((node) => node.id).sort()]),
+    [[LISTING, ["demo"]], [`other.${SELLER}`, ["c1", "d1", "other"]]],
+  );
 });
 
 test("review lists proposed nodes with their quotes, and approval needs a clean leak scan", async () => {
@@ -189,4 +234,13 @@ test("sales show the product and HashScan link, never the amount", async () => {
   const reply = await seller.sales();
   assert.equal(reply.count, 1);
   assert.deepEqual(Object.keys(reply.sales[0]!).sort(), ["at", "hashscan", "listing", "product"]);
+});
+
+test("a bad price is reported before the connection check, so an agent that isn't connected still learns it", async () => {
+  const ens: Ens = { text: async () => null, address: async () => null };
+  const deps = { ens, fetchFn: (async () => Response.json({})) as typeof fetch, env: { BUYMYCHAT_API_URL: API }, device: () => null, log: () => {} };
+  const seller = createSeller(deps, createBuyer(deps));
+  await assert.rejects(seller.price({ listing: "demo", askPrice: "free" }), /The Ask price "free" must be a positive USD amount/);
+  await assert.rejects(seller.publish({ listing: "demo", packPrice: "0" }), /The Pack price "0" must be a positive USD amount/);
+  await assert.rejects(seller.price({ listing: "demo", askPrice: "0.05" }), /isn't connected yet/);
 });

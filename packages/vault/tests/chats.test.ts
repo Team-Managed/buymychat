@@ -16,6 +16,7 @@ import {
 import { CHATS_LICENCE_TEXT, chatsJsonl, exportChatsCore, parseChatsJsonl, scanChatsRecords, sha256Text } from "../src/chats-core.ts";
 import { runCli } from "../src/cli.ts";
 import { claudeCodeProjectDir } from "../src/discover.ts";
+import { chatHash } from "../src/parse-core.ts";
 import type { ParsedChat, Turn } from "../src/types.ts";
 
 function turn(id: string, fields: Partial<Turn>): Turn {
@@ -193,15 +194,20 @@ test("vault chats export writes the JSONL and review copy, and approve signs it 
   const repoRoot = path.join(tmp, "repo");
   fs.mkdirSync(repoRoot, { recursive: true });
 
-  const saved = { config: process.env.CLAUDE_CONFIG_DIR, key: process.env.OPENAI_API_KEY };
+  const saved = { config: process.env.CLAUDE_CONFIG_DIR, codex: process.env.CODEX_HOME, key: process.env.OPENAI_API_KEY };
   t.after(() => {
-    for (const [name, value] of [["CLAUDE_CONFIG_DIR", saved.config], ["OPENAI_API_KEY", saved.key]] as const) {
+    for (const [name, value] of [["CLAUDE_CONFIG_DIR", saved.config], ["CODEX_HOME", saved.codex], ["OPENAI_API_KEY", saved.key]] as const) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
   });
   process.env.CLAUDE_CONFIG_DIR = path.join(tmp, "claude");
+  process.env.CODEX_HOME = path.join(tmp, "codex");
   process.env.OPENAI_API_KEY = "test-key";
+  // Without --source, the CLI finds this repo's Claude Code and Codex chats together (BMC-78).
+  const rollout = fs.readFileSync(new URL("fixtures/codex-rollout.jsonl", import.meta.url), "utf8").replaceAll("/Users/fakeuser/buymychat", repoRoot);
+  fs.mkdirSync(path.join(tmp, "codex", "sessions"), { recursive: true });
+  fs.writeFileSync(path.join(tmp, "codex", "sessions", "rollout-2026-12-06T10-00-00-x.jsonl"), rollout);
 
   const projectDir = claudeCodeProjectDir(repoRoot);
   fs.mkdirSync(projectDir, { recursive: true });
@@ -226,6 +232,7 @@ test("vault chats export writes the JSONL and review copy, and approve signs it 
     exportCode = await runCli(["chats", "export", "--repo", repoRoot], { fetchFn: stubModel() });
     const exported = JSON.parse(logs.join("\n")) as { exported: Array<{ chatHash: string; review: string; jsonl: string }>; refused: number };
     assert.equal(exported.refused, 0);
+    assert.deepEqual(exported.exported.map((e) => e.chatHash), [chatHash("claude-code", "cli-sess"), chatHash("codex", "0199aaaa-1111-7222-8333-444455556666")]);
     hash = exported.exported[0]!.chatHash;
     assert.ok(fs.existsSync(path.join(repoRoot, exported.exported[0]!.review)));
     assert.ok(fs.existsSync(path.join(repoRoot, exported.exported[0]!.jsonl)));

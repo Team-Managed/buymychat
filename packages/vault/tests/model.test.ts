@@ -27,7 +27,7 @@ test("with no local OpenAI key, the review goes to our API as signed data, witho
   assert.equal(result.turns[0]?.text.includes("Priya"), false);
   assert.deepEqual(result.unreviewedTurnIds, []);
   assert.equal(sent[0]?.url, "https://api.test/api/model/redact");
-  assert.equal(sent[0]?.body.owner, "kunal.buymychat.eth");
+  assert.equal(sent[0]?.body.seller, "kunal.buymychat.eth");
   assert.deepEqual(sent[0]?.body.input, { batch: [{ turnId: "t1", text: "Ask Priya about the deploy" }], projectName: "buymychat", publicNames: ["buymychat"] });
   assert.equal(JSON.stringify(sent).includes("You review coding-session text"), false); // the prompt stays on the server
 });
@@ -51,7 +51,7 @@ test("browser redaction uses the same signed hosted model route and sends no dev
   let requestBody: Record<string, unknown> = {};
   const modelCall = createBrowserModelCaller({
     apiUrl: "https://api.test",
-    owner: "kunal.buymychat.eth",
+    seller: "kunal.buymychat.eth",
     account: privateKeyToAccount(KEY),
     fetchFn: (async (url: string | URL | Request, init?: RequestInit) => {
       requestUrl = String(url);
@@ -68,7 +68,7 @@ test("browser redaction uses the same signed hosted model route and sends no dev
   const result = await redactWithPiiCore([turn], { modelCall, projectName: "buymychat" });
   assert.equal(result.turns[0]?.text, "Ask [REDACTED:manual] about the deploy");
   assert.equal(requestUrl, "https://api.test/api/model/redact");
-  assert.equal(requestBody.owner, "kunal.buymychat.eth");
+  assert.equal(requestBody.seller, "kunal.buymychat.eth");
   assert.equal("privateKey" in requestBody, false);
   assert.deepEqual(result.unreviewedTurnIds, []);
 });

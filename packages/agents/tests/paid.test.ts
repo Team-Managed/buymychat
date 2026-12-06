@@ -21,13 +21,13 @@ async function published() {
   const sql = await testSql();
   await replaceListing(sql, {
     seller: "kunal.buymychat.eth",
-    featureId: "f-x402",
+    label: "f-x402",
     project: "buymychat.kunal.buymychat.eth",
     listing: LISTING,
     synthetic: false,
     contentHash: "0xabc",
     nodes: [
-      { id: "f-x402", type: "feature", title: "x402 on Hedera", body: "PAID BODY of the feature", data: {}, createdAt: at },
+      { id: "f-x402", type: "listing", title: "x402 on Hedera", body: "PAID BODY of the feature", data: {}, createdAt: at },
       { id: "d1", type: "decision", title: "Settle in HBAR", body: "PAID BODY: USDC needs token association", data: {}, createdAt: at },
     ],
     edges: [{ src: "d1", dst: "f-x402", type: "DECIDED_FOR" }],

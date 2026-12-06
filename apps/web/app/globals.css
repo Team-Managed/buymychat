@@ -78,3 +78,7 @@ a { color: inherit; }
 
 
 @media (prefers-reduced-motion: reduce) { *,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important} }
+
+/* The site-wide 404 and error pages (BMC-42). */
+.appState { display: grid; place-items: center; min-height: 60svh; padding: 64px 24px; }
+.appState .ui-empty-state { max-width: 560px; }

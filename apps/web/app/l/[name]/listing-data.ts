@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { getSql, handlePreview, liveProject, readRawRecords } from "@buymychat/agents";
 import { isMember } from "@/lib/api";
 import { graphInput, type GraphInput } from "./graph-data";
@@ -23,7 +24,6 @@ export const RECORD_KEYS = [
   "eth.buymychat.tags",
   "eth.buymychat.synthetic",
   "eth.buymychat.project",
-  "eth.buymychat.feature",
   "com.github",
   "eth.buymychat.links",
 ] as const;
@@ -50,7 +50,7 @@ export type ChatsDatasheet = {
 export type RepoLink = GithubRef & { scope: "Listing" | "Project"; card: RepoCard | null };
 
 type Preview = {
-  feature: { listing: string; seller: string; project: string; title: string | null; synthetic: boolean; nodeCount: number };
+  listing: { listing: string; label: string; seller: string; project: string; title: string | null; synthetic: boolean; nodeCount: number };
   nodes: GraphInput["nodes"];
   edges: GraphInput["edges"];
   chats?: ChatsDatasheet;
@@ -84,7 +84,10 @@ export type ListingPage =
       ens: EnsRecords | null;
     };
 
-export async function loadListing(nameParam: string): Promise<ListingPage> {
+/** Cached per request, so the page, its metadata and its Open Graph image read the store and ENS once. */
+export const loadListing = cache(readListing);
+
+async function readListing(nameParam: string): Promise<ListingPage> {
   const name = safeDecode(nameParam).trim().toLowerCase();
   const [preview, ens] = await Promise.all([
     // Neon's HTTP driver drops a request now and then ("fetch failed"), so a 500 gets one more try.
@@ -101,12 +104,12 @@ export async function loadListing(nameParam: string): Promise<ListingPage> {
   }
   if (preview.status !== 200) throw new Error(`The listing preview failed (HTTP ${preview.status}).`);
 
-  const { feature, nodes, edges, chats } = preview.body as Preview;
-  const seller = feature.seller;
+  const { listing: summary, nodes, edges, chats } = preview.body as Preview;
+  const seller = summary.seller;
   const [sellerRecords, project, projectRecords] = await Promise.all([
     readRawRecords(seller, []).catch(() => null),
-    liveProject(feature.project, seller, isMember),
-    feature.project ? readRawRecords(feature.project, LINK_KEYS).catch(() => null) : null,
+    liveProject(summary.project, seller, isMember),
+    summary.project ? readRawRecords(summary.project, LINK_KEYS).catch(() => null) : null,
   ]);
   const text = (key: (typeof RECORD_KEYS)[number]) => ens?.texts[key]?.trim() || null;
   // The project's repo and links show only while its tag does (the seller is still a member).
@@ -121,14 +124,14 @@ export async function loadListing(nameParam: string): Promise<ListingPage> {
   const chatsDatasheet = chats && chats.count > 0 ? chats : null;
   return {
     state: "published",
-    name: feature.listing,
-    title: feature.title ?? text("description") ?? feature.listing,
+    name: summary.listing,
+    title: summary.title ?? text("description") ?? summary.listing,
     description: text("description"),
     seller,
     sellerAddress: sellerRecords?.address ?? null,
     project,
     // Synthetic shows if either ENS or the store says so: the label must never be hidden.
-    synthetic: text("eth.buymychat.synthetic")?.toLowerCase() === "true" || feature.synthetic,
+    synthetic: text("eth.buymychat.synthetic")?.toLowerCase() === "true" || summary.synthetic,
     tags: [...new Set((text("eth.buymychat.tags") ?? "").split(",").map((tag) => tag.trim()).filter(Boolean))],
     prices: {
       ask: usdPrice(askPriceFrom(ens?.texts ?? {})),
@@ -137,7 +140,7 @@ export async function loadListing(nameParam: string): Promise<ListingPage> {
       chats: chatsDatasheet ? usdPrice(text("eth.buymychat.chats_price")) : null,
     },
     graph: graphInput({ nodes, edges }),
-    nodeCount: feature.nodeCount,
+    nodeCount: summary.nodeCount,
     chats: chatsDatasheet,
     repos: await Promise.all(repoRefs.map(async ({ scope, ref }) => ({ ...ref, scope, card: await getRepoCard(`${ref.owner}/${ref.repo}`) }))),
     links,

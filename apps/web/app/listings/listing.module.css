@@ -10,7 +10,8 @@
 .header { display:flex; align-items:end; justify-content:space-between; gap:40px; padding:0 0 42px; border-bottom:1px solid var(--border); }
 .kicker { margin:0 0 12px; color:var(--accent); font:700 13px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace; letter-spacing:.12em; text-transform:uppercase; }
 .header h1 { margin:0; font-size:clamp(42px,7vw,76px); line-height:.98; letter-spacing:-.055em; }
-.header h1 em { color:var(--accent); font-family:var(--font-display-family,Georgia,serif); font-weight:500; }
+/* Like the landing page's headings: the same Helvetica, with the accent in teal (BMC-42). */
+.header h1 em { color:var(--mint); font-style:normal; }
 .lede { max-width:650px; margin:20px 0 0; color:var(--muted); font-size:17px; line-height:1.6; }
 .sellLink { display:grid; gap:7px; flex:0 0 auto; padding:16px 20px; border:1px solid var(--border); border-radius:var(--radius-md); color:var(--muted); font-size:14px; text-decoration:none; }
 .sellLink span { color:var(--foreground); font-weight:700; }

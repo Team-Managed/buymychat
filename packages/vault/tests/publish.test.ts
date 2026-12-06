@@ -6,6 +6,7 @@ import { openGraphDb, upsertEdge, upsertNode, upsertProvenance } from "../src/db
 import { recoverTypedDataAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { publishWouldRemove, runCli } from "../src/cli.ts";
+import { moveNodes } from "../src/review.ts";
 import { buildPublishBody } from "../src/publish.ts";
 import { SIGNED_TYPES, SIGNING_DOMAIN, type SignedPublish, type SignedPublishChat } from "../src/sign.ts";
 import { approveChats } from "../src/chats.ts";
@@ -56,10 +57,10 @@ test("the publish body holds approved nodes, edges between them and their quotes
     try { db.close(); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
-  const node = (id: string, type: NodeType, status: NodeStatus, body = `${id} body`) =>
-    upsertNode(db, { id, type, title: `${id} title`, body, status, synthetic: false, data: { k: id }, createdAt: "2026-12-05T10:00:00Z" });
-  node("feat", "feature", "approved");
-  node("sess", "chat", "approved");
+  const node = (id: string, type: NodeType, status: NodeStatus, body = `${id} body`, listing: string | null = "feat") =>
+    upsertNode(db, { id, type, title: `${id} title`, body, status, synthetic: false, data: { k: id }, createdAt: "2026-12-05T10:00:00Z", listing });
+  node("feat", "listing", "approved");
+  node("sess", "chat", "approved", "sess body", null);
   node("dec", "decision", "approved");
   node("prop", "decision", "proposed", "PROPOSED BODY");
   node("rej", "dead_end", "rejected", "REJECTED BODY");
@@ -69,30 +70,68 @@ test("the publish body holds approved nodes, edges between them and their quotes
   upsertEdge(db, { src: "rej", dst: "sess", type: "FAILED_IN" });
   upsertProvenance(db, { nodeId: "dec", chatHash: "843d6add9a1164e1", messageId: "m1", quote: "q".repeat(500) });
   upsertProvenance(db, { nodeId: "prop", chatHash: "843d6add9a1164e1", messageId: "m2", quote: "PROPOSED QUOTE" });
+  upsertProvenance(db, { nodeId: "sess", chatHash: "843d6add9a1164e1", messageId: "m0", quote: "sess title" });
 
-  const body = buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" });
+  const body = buildPublishBody(db, "feat", { seller: "kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" });
 
   assert.deepEqual(body.nodes.map((n) => n.id).sort(), ["dec", "feat", "sess"]);
   assert.deepEqual(body.edges.map((e) => `${e.src}>${e.dst}`).sort(), ["dec>feat", "sess>feat"]);
-  assert.deepEqual(body.provenance.map((p) => p.nodeId), ["dec"]);
-  assert.ok(body.provenance[0]!.quote!.length <= 240);
-  // The wire keeps sessionHash until BMC-79 changes the signed Publish message.
-  assert.deepEqual(Object.keys(body.provenance[0]!).sort(), ["messageId", "nodeId", "quote", "sessionHash"]);
+  assert.deepEqual(body.provenance.map((p) => p.nodeId), ["sess", "dec"]);
+  assert.ok(body.provenance[1]!.quote!.length <= 240);
+  assert.deepEqual(Object.keys(body.provenance[0]!).sort(), ["chatHash", "messageId", "nodeId", "quote"]);
   const json = JSON.stringify(body);
   for (const leaked of ["PROPOSED", "REJECTED", "status", "approved"]) {
     assert.equal(json.includes(leaked), false, leaked);
   }
   assert.deepEqual(Object.keys(body.nodes[0]!).sort(), ["body", "createdAt", "data", "id", "title", "type"]);
-  assert.deepEqual(Object.keys(body).sort(), ["edges", "featureId", "listing", "nodes", "owner", "project", "provenance", "synthetic"]);
+  assert.deepEqual(Object.keys(body).sort(), ["edges", "label", "listing", "nodes", "project", "provenance", "seller", "synthetic"]);
+  // The label is the listing's id, so the listing is always named <label>.<seller>.
+  assert.deepEqual([body.label, body.listing, body.seller], ["feat", "feat.kunal.buymychat.eth", "kunal.buymychat.eth"]);
 
-  assert.throws(() => buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.tyra.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /subname/);
-  assert.throws(() => buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.kunal.buymychat.eth", project: "My App" }), /normalized ENS name/);
-  assert.throws(() => buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "X402.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /normalized ENS name/);
-  node("feat2", "feature", "proposed");
-  node("dec2", "decision", "approved");
+  assert.throws(() => buildPublishBody(db, "feat", { seller: "kunal.buymychat.eth", project: "My App" }), /normalized ENS name/);
+  for (const label of ["Feat", "a.feat", ""]) {
+    assert.throws(() => buildPublishBody(db, label, { seller: "kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /must be one ENS label/);
+  }
+  node("feat2", "listing", "proposed", "", "feat2");
+  node("dec2", "decision", "approved", "", "feat2");
   upsertEdge(db, { src: "dec2", dst: "feat2", type: "DECIDED_FOR" });
-  assert.throws(() => buildPublishBody(db, "feat2", { owner: "kunal.buymychat.eth", listing: "b.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /Approve the listing's own node feat2/);
-  assert.throws(() => buildPublishBody(db, "nothing-approved", { owner: "kunal.buymychat.eth", listing: "a.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /no approved nodes/);
+  assert.throws(() => buildPublishBody(db, "feat2", { seller: "kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /Approve the listing's top node feat2/);
+  assert.throws(() => buildPublishBody(db, "nothing-approved", { seller: "kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" }), /no approved nodes/);
+});
+
+test("one chat feeding two listings: each listing's publish carries only its own nodes, and the chat once", (t) => {
+  const dir = testTempDir("vault-publish-two-");
+  const db = openGraphDb(path.join(dir, "graph.sqlite"), dir);
+  t.after(() => {
+    try { db.close(); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+  const node = (id: string, type: NodeType, listing: string | null) =>
+    upsertNode(db, { id, type, title: `${id} title`, body: `${id} body`, status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z", listing });
+  // The chat was imported once into A; review then moved b-dec and b-file to B.
+  node("a", "listing", "a");
+  node("b", "listing", "b");
+  node("chat", "chat", null);
+  for (const [id, type] of [["a-dec", "decision"], ["a-fix", "fix"], ["b-dec", "decision"], ["b-file", "file"]] as const) node(id, type, "a");
+  upsertEdge(db, { src: "chat", dst: "a", type: "BUILT_IN" });
+  upsertEdge(db, { src: "a-dec", dst: "a", type: "DECIDED_FOR" });
+  upsertEdge(db, { src: "b-dec", dst: "a", type: "DECIDED_FOR" });
+  upsertEdge(db, { src: "a-fix", dst: "chat", type: "SOLVES" });
+  upsertEdge(db, { src: "chat", dst: "b-file", type: "TOUCHES" });
+  for (const [id, m] of [["chat", "m0"], ["a-dec", "m1"], ["a-fix", "m2"], ["b-dec", "m3"], ["b-file", "m4"]]) {
+    upsertProvenance(db, { nodeId: id!, chatHash: "843d6add9a1164e1", messageId: m!, quote: `${id} quote` });
+  }
+  moveNodes(db, ["b-dec", "b-file"], "b");
+
+  const target = { seller: "kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" };
+  const a = buildPublishBody(db, "a", target);
+  const b = buildPublishBody(db, "b", target);
+  assert.deepEqual(a.nodes.map((n) => n.id).sort(), ["a", "a-dec", "a-fix", "chat"]);
+  assert.deepEqual(b.nodes.map((n) => n.id).sort(), ["b", "b-dec", "b-file", "chat"]);
+  for (const [body, other] of [[a, ["b", "b-dec", "b-file"]], [b, ["a", "a-dec", "a-fix"]]] as const) {
+    const leaked = JSON.stringify({ edges: body.edges, provenance: body.provenance, nodes: body.nodes.map((n) => n.id) });
+    for (const id of other) assert.equal(leaked.includes(`"${id}"`), false, `${id} leaked into ${body.label}`);
+  }
+  assert.deepEqual(b.edges.map((e) => `${e.src}>${e.dst} ${e.type}`), ["b-dec>b DECIDED_FOR", "chat>b BUILT_IN", "chat>b-file TOUCHES"]);
 });
 
 test("a quote cut at 240 characters never ends in half an emoji", (t) => {
@@ -101,10 +140,10 @@ test("a quote cut at 240 characters never ends in half an emoji", (t) => {
   t.after(() => {
     try { db.close(); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
-  upsertNode(db, { id: "feat", type: "feature", title: "f", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
+  upsertNode(db, { id: "feat", type: "listing", title: "f", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z", listing: "feat" });
   // The emoji starts at UTF-16 index 239, so a plain slice(0, 240) keeps only its first half.
   upsertProvenance(db, { nodeId: "feat", chatHash: "843d6add9a1164e1", messageId: "m1", quote: "a".repeat(239) + "\u{1F600} tail" });
-  const body = buildPublishBody(db, "feat", { owner: "kunal.buymychat.eth", listing: "x402.kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" });
+  const body = buildPublishBody(db, "feat", { seller: "kunal.buymychat.eth", project: "buymychat.kunal.buymychat.eth" });
   const quote = body.provenance[0]!.quote!;
   assert.equal(quote.isWellFormed(), true);
   assert.ok(quote.length <= 240);
@@ -115,8 +154,8 @@ test("vault publish signs the approved feature with the device key and posts it 
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "buymychat" }));
   const db = openGraphDb(path.join(dir, "data", "graph.sqlite"), dir);
-  upsertNode(db, { id: "feat", type: "feature", title: "x402", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
-  upsertNode(db, { id: "prop", type: "decision", title: "draft", body: "PROPOSED", status: "proposed", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
+  upsertNode(db, { id: "feat", type: "listing", title: "x402", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z", listing: "feat" });
+  upsertNode(db, { id: "prop", type: "decision", title: "draft", body: "PROPOSED", status: "proposed", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z", listing: "feat" });
   upsertEdge(db, { src: "prop", dst: "feat", type: "DECIDED_FOR" });
   db.close();
 
@@ -135,11 +174,14 @@ test("vault publish signs the approved feature with the device key and posts it 
   const origLog = console.log;
   console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
   try {
-    // The feature ID may come after the flags.
-    assert.equal(await runCli(["publish", "--listing", "x402.kunal.buymychat.eth", "--repo", dir, "feat", "--ask", "0.01"], { fetchFn, records: records.runtime }), 0);
+    // The label may come after the flags. --listing may only name the listing the label already names.
+    await assert.rejects(runCli(["publish", "--listing", "x402.kunal.buymychat.eth", "--repo", dir, "feat"], { fetchFn, records: records.runtime }), /named after its label: feat\.kunal\.buymychat\.eth/);
+    assert.equal(Boolean(sent), false);
+    assert.equal(await runCli(["publish", "--repo", dir, "feat", "--ask", "0.01"], { fetchFn, records: records.runtime }), 0);
   } finally {
     console.log = origLog;
   }
+  assert.equal(sent?.body.listing, "feat.kunal.buymychat.eth");
   // Then the ENS records, from the wallet that approved the device: create the listing, then one multicall.
   assert.equal(records.sent.length, 1);
   assert.equal(records.sent[0]!.wallet, privateKeyToAccount(KEY).address);
@@ -154,7 +196,7 @@ test("vault publish signs the approved feature with the device key and posts it 
     domain: SIGNING_DOMAIN,
     types: SIGNED_TYPES,
     primaryType: "Publish",
-    message: { owner: sent!.body.owner, featureId: "feat", contentHash: sent!.body.contentHash, signedAt: BigInt(sent!.body.signedAt) },
+    message: { seller: sent!.body.seller, label: "feat", contentHash: sent!.body.contentHash, signedAt: BigInt(sent!.body.signedAt) },
     signature: sent!.body.signature,
   });
   assert.equal(signer, privateKeyToAccount(KEY).address);
@@ -166,7 +208,7 @@ test("publish checks prices first, says how to retry a failed ENS step, and --re
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "buymychat" }));
   const db = openGraphDb(path.join(dir, "data", "graph.sqlite"), dir);
-  upsertNode(db, { id: "feat", type: "feature", title: "x402", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
+  upsertNode(db, { id: "x402", type: "listing", title: "x402", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z", listing: "x402" });
   db.close();
   withTestDevice(t, "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80", { BUYMYCHAT_API_URL: "https://api.test", SELLER_ENS_NAME: "kunal.buymychat.eth" });
   let posts = 0;
@@ -175,7 +217,7 @@ test("publish checks prices first, says how to retry a failed ENS step, and --re
     posts++;
     return Response.json({ ok: true });
   }) as typeof fetch;
-  const base = ["publish", "feat", "--listing", "x402.kunal.buymychat.eth", "--repo", dir];
+  const base = ["publish", "x402", "--repo", dir];
   const quiet = console.log;
   console.log = () => {};
   try {
@@ -199,7 +241,7 @@ test("buymychat publish <label> publishes <label>.<seller>, and --project takes 
   const dir = testTempDir("vault-publish-label-");
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const db = openGraphDb(path.join(dir, "data", "graph.sqlite"), dir);
-  upsertNode(db, { id: "feat", type: "feature", title: "x402", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
+  upsertNode(db, { id: "feat", type: "listing", title: "x402", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z", listing: "feat" });
   db.close();
   withTestDevice(t, "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80", { BUYMYCHAT_API_URL: "https://api.test", SELLER_ENS_NAME: "kunal.buymychat.eth" });
   const sent: Array<{ listing: string; project: string }> = [];
@@ -227,8 +269,8 @@ test("vault publish then uploads each approved chat its nodes quote, one signed 
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "buymychat" }));
   const db = openGraphDb(path.join(dir, "data", "graph.sqlite"), dir);
-  upsertNode(db, { id: "feat", type: "feature", title: "x402", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
-  upsertNode(db, { id: "dec", type: "decision", title: "HBAR", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
+  upsertNode(db, { id: "feat", type: "listing", title: "x402", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z", listing: "feat" });
+  upsertNode(db, { id: "dec", type: "decision", title: "HBAR", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z", listing: "feat" });
   upsertEdge(db, { src: "dec", dst: "feat", type: "DECIDED_FOR" });
   for (const chatHash of ["aaaa0000aaaa0000", "bbbb0000bbbb0000", "cccc0000cccc0000"]) {
     upsertProvenance(db, { nodeId: "dec", chatHash, messageId: `m-${chatHash}`, quote: "q" });
@@ -257,7 +299,7 @@ test("vault publish then uploads each approved chat its nodes quote, one signed 
   console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
   let code: number;
   try {
-    code = await runCli(["publish", "feat", "--listing", "x402.kunal.buymychat.eth", "--repo", dir], { fetchFn, records: recordsStub().runtime });
+    code = await runCli(["publish", "feat", "--repo", dir], { fetchFn, records: recordsStub().runtime });
   } finally {
     console.log = origLog;
   }
@@ -271,7 +313,7 @@ test("vault publish then uploads each approved chat its nodes quote, one signed 
     domain: SIGNING_DOMAIN,
     types: SIGNED_TYPES,
     primaryType: "PublishChat",
-    message: { seller: "kunal.buymychat.eth", listing: "x402.kunal.buymychat.eth", chatHash: upload.chatHash, contentHash: upload.contentHash, signedAt: BigInt(upload.signedAt) },
+    message: { seller: "kunal.buymychat.eth", listing: "feat.kunal.buymychat.eth", chatHash: upload.chatHash, contentHash: upload.contentHash, signedAt: BigInt(upload.signedAt) },
     signature: upload.signature,
   });
   assert.equal(signer, privateKeyToAccount(KEY).address);
@@ -296,7 +338,7 @@ test("publish warns before it replaces nodes the store holds and the draft lacks
   const dir = testTempDir("vault-publish-warn-");
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const db = openGraphDb(path.join(dir, "data", "graph.sqlite"), dir);
-  upsertNode(db, { id: "feat", type: "feature", title: "x402", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z" });
+  upsertNode(db, { id: "feat", type: "listing", title: "x402", body: "", status: "approved", synthetic: false, data: {}, createdAt: "2026-12-05T10:00:00Z", listing: "feat" });
   db.close();
   withTestDevice(t, "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80", { BUYMYCHAT_API_URL: "https://api.test", SELLER_ENS_NAME: "kunal.buymychat.eth" });
   const published: string[] = [];

@@ -130,9 +130,10 @@ server.registerTool(
       title: z.string().max(120).optional().describe("The listing's title. Needed for a new listing; on an existing one it renames the title"),
       chats: z.array(z.string()).max(20).optional().describe("The chat ids to import, as listed by import without chats"),
       folder: z.string().optional().describe("Another project folder to read chats from, only when the user names it"),
+      source: z.enum(["claude-code", "codex", "antigravity"]).optional().describe("Only this coding agent's chats. Leave it out for Claude Code's and Codex's together; Antigravity only when the user asks"),
     },
   },
-  ({ listing, title, chats, folder }) => reply(() => seller.importChats(listing, title, chats, folder)),
+  ({ listing, title, chats, folder, source }) => reply(() => seller.importChats(listing, title, chats, folder, source)),
 );
 
 server.registerTool(
@@ -155,6 +156,18 @@ server.registerTool(
     },
   },
   ({ listing, nodeIds, status }) => reply(() => seller.reviewSet(listing, nodeIds, status)),
+);
+
+server.registerTool(
+  "review_move",
+  {
+    description: "Move nodes to another of the seller's draft listings. A chat is imported once; when it covers more than one feature or fix, its nodes go to the listing each belongs to. Status and quotes move with them. Chats and a listing's own node don't move.",
+    inputSchema: {
+      nodeIds: z.array(z.string()).min(1).max(200),
+      to: label.describe("The label of the listing to move them to; it must exist already"),
+    },
+  },
+  ({ nodeIds, to }) => reply(() => seller.reviewMove(nodeIds, to)),
 );
 
 const usd = (product: string) => z.string().optional().describe(`USD per ${product}, like 0.05. In publish, leave it out and ${product} isn't for sale; in price, leave it out to keep the current price, or pass "" to stop selling it`);

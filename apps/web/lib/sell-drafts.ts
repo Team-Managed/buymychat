@@ -117,7 +117,10 @@ export async function loadDrafts(): Promise<{ listings: ListingDraft[]; chats: D
     run<DraftChat[]>([CHATS], "readonly", (tx) => tx.objectStore(CHATS).getAll()),
   ]);
   return {
-    listings: (listings ?? []).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    // Drafts saved before BMC-79 give the top node the type feature.
+    listings: (listings ?? [])
+      .map((draft) => ({ ...draft, nodes: draft.nodes.map((node) => ((node.type as string) === "feature" ? { ...node, type: "listing" as const } : node)) }))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     chats: chats ?? [],
   };
 }
@@ -162,14 +165,13 @@ export function publishBody(draft: ListingDraft, seller: string, listing: string
     .map(({ status: _status, synthetic: _synthetic, ...node }) => node);
   const ids = new Set(nodes.map((node) => node.id));
   return {
-    // Wire names until BMC-79 changes the signed Publish message: owner is the seller, featureId the label, sessionHash the chat id.
-    owner: seller,
-    featureId: draft.rootId,
+    seller,
+    label: draft.rootId,
     project,
     listing,
     synthetic: draft.nodes.some((node) => node.synthetic),
     nodes,
     edges: draft.edges.filter((edge) => ids.has(edge.src) && ids.has(edge.dst)),
-    provenance: draft.provenance.filter((row) => ids.has(row.nodeId)).map(({ chatHash, ...row }) => ({ ...row, sessionHash: chatHash })),
+    provenance: draft.provenance.filter((row) => ids.has(row.nodeId)),
   };
 }

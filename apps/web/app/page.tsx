@@ -210,17 +210,9 @@ export default async function HomePage() {
             <article className="access-card access-card--mcp">
               <span className="access-card-index">03 / MCP</span>
               <h3>MCP</h3>
-              <p>Sell and buy from Claude Code or any MCP client, with a hard spend cap.</p>
-              <div className="access-mcp-commands">
-                <div className="access-mcp-command">
-                  <span>Hosted · no install</span>
-                  <CopyCommand command="claude mcp add --transport http buymychat https://buymychat.vercel.app/api/mcp" />
-                </div>
-                <div className="access-mcp-command">
-                  <span>Local package</span>
-                  <CopyCommand command="claude mcp add buymychat -- npx -y buymychat-mcp" />
-                </div>
-              </div>
+              <p>Browse listings with no install, or add the local package to buy and sell from Claude Code or any MCP client, with a hard spend cap.</p>
+              <CopyCommand command="claude mcp add --transport http buymychat https://buymychat.vercel.app/api/mcp" />
+              <CopyCommand command="claude mcp add buymychat -- npx -y buymychat-mcp" />
             </article>
             <article className="access-card access-card--x402">
               <span className="access-card-index">04 / X402</span>

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { readCodexFile } from "./codex.ts";
 import { chatHash, parseChatTextWithMeta, type ParseOptions } from "./parse-core.ts";
 import type { ParsedChat, Turn } from "./types.ts";
 
@@ -23,7 +24,7 @@ function subagentLines(transcriptPath: string): string[] {
 /** Node-only file reader around the shared in-memory chat parser. */
 export function parseChatFileWithMeta(transcriptPath: string, options: ParseOptions = {}): ParsedChat {
   const source = options.source ?? "claude-code";
-  const lines = readLines(transcriptPath);
+  const lines = source === "codex" ? readCodexFile(transcriptPath).split(/\r?\n/) : readLines(transcriptPath);
   if (source === "claude-code") lines.push(...subagentLines(transcriptPath));
   const parsed = parseChatTextWithMeta(lines.join("\n"), options);
   const title = options.title ?? parsed.title;

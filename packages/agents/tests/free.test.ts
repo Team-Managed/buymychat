@@ -12,13 +12,13 @@ test("every free route returns titles only: no node body or quote ever comes bac
   t.after(() => sql.close());
   await replaceListing(sql, {
     seller: "kunal.buymychat.eth",
-    featureId: "f-x402",
+    label: "f-x402",
     project: "buymychat.kunal.buymychat.eth",
     listing: "x402.kunal.buymychat.eth",
     synthetic: false,
     contentHash: "0xabc",
     nodes: [
-      { id: "f-x402", type: "feature", title: "x402 on Hedera", body: "PAID BODY of the feature", data: { secret: "PAID DATA" }, createdAt: at },
+      { id: "f-x402", type: "listing", title: "x402 on Hedera", body: "PAID BODY of the feature", data: { secret: "PAID DATA" }, createdAt: at },
       { id: "d1", type: "decision", title: "Settle in HBAR", body: "PAID BODY of the decision", data: {}, createdAt: at },
     ],
     edges: [{ src: "d1", dst: "f-x402", type: "DECIDED_FOR" }],
@@ -53,13 +53,13 @@ test("a search matches titles only, best match first, and ?seller= narrows to on
   const feature = (seller: string, label: string, title: string, body: string) =>
     replaceListing(sql, {
       seller,
-      featureId: `f-${label}`,
+      label: `f-${label}`,
       project: "buymychat.kunal.buymychat.eth",
       listing: `${label}.${seller}`,
       synthetic: false,
       contentHash: "0xabc",
       nodes: [
-        { id: `f-${label}`, type: "feature", title, body, data: {}, createdAt: at },
+        { id: `f-${label}`, type: "listing", title, body, data: {}, createdAt: at },
         { id: `d-${label}`, type: "decision", title: `${title} decision`, body, data: {}, createdAt: at },
       ],
       edges: [],
@@ -103,12 +103,12 @@ test("a removed member's listing leaves the project filter and loses its tag, bu
   const PROJECT = "buymychat.kunal.buymychat.eth";
   const listing = (seller: string, label: string) => ({
     seller,
-    featureId: `f-${label}`,
+    label: `f-${label}`,
     project: PROJECT,
     listing: `${label}.${seller}`,
     synthetic: false,
     contentHash: "0xabc",
-    nodes: [{ id: `f-${label}`, type: "feature", title: label, body: "", data: {}, createdAt: at }],
+    nodes: [{ id: `f-${label}`, type: "listing", title: label, body: "", data: {}, createdAt: at }],
     edges: [],
     provenance: [],
   });

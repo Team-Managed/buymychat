@@ -8,7 +8,7 @@ export type PublishLimits = { maxBytes: number; maxListingsPerSeller: number; ma
 
 // Any ENS name can publish, and test-network names are free, so the store needs ceilings.
 // shortcut: counts are read before the write, so two parallel publishes of new listings can pass a limit by one each.
-export const PUBLISH_LIMITS: PublishLimits = { maxBytes: 512_000, maxListingsPerSeller: 20, maxListingsTotal: 500 };
+export const PUBLISH_LIMITS: PublishLimits = { maxBytes: 512_000, maxListingsPerSeller: 100, maxListingsTotal: 2_000 };
 
 export type HandlerResult = { status: number; body: Record<string, unknown> };
 
@@ -37,9 +37,12 @@ export function handlePublish(
       throw new HttpError(413, `One listing may be at most ${Math.round(limits.maxBytes / 1000)} KB. Split it and publish again.`);
     }
     const signed = await verifyPublish(request, deps.verify);
-    // The signed body keeps the wire names owner and sessionHash until BMC-79 changes the Publish message.
-    const seller = signed.owner;
-    const others = await countOtherListings(deps.sql, seller, signed.featureId);
+    const { seller, label } = signed;
+    // The store takes the listing's title from its top node (BMC-72): the node whose id is the label.
+    if (!signed.nodes.some((node) => node.id === label && node.type === "listing")) {
+      throw new HttpError(400, `The listing's top node is missing from this publish: a node with id ${label} and type listing.`);
+    }
+    const others = await countOtherListings(deps.sql, seller, label);
     if (others.seller >= limits.maxListingsPerSeller) {
       throw new HttpError(403, `${seller} already has ${others.seller} listings, the most one seller can publish.`);
     }
@@ -55,11 +58,7 @@ export function handlePublish(
       throw new HttpError(400, "Every quote must belong to a published node and be at most 240 characters");
     }
     try {
-      await replaceListing(deps.sql, {
-        ...signed,
-        seller,
-        provenance: signed.provenance.map(({ sessionHash, ...row }) => ({ ...row, chatHash: sessionHash })),
-      });
+      await replaceListing(deps.sql, signed);
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
       // features_listing_key until 006b renames it.
@@ -71,7 +70,7 @@ export function handlePublish(
       if (rule) throw new HttpError(400, `The listing breaks the store's rule ${rule}`);
       throw error;
     }
-    console.log(`publish ok seller=${seller} feature=${signed.featureId} nodes=${signed.nodes.length}`);
+    console.log(`publish ok seller=${seller} label=${label} nodes=${signed.nodes.length}`);
     return { ok: true, listing: signed.listing, project: signed.project, nodes: signed.nodes.length, contentHash: signed.contentHash };
   });
 }

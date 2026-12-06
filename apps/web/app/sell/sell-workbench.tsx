@@ -5,6 +5,7 @@ import { createBrowserModelCaller, exportChats, extractChat, redactChat, scanFor
 import { privateKeyToAccount } from "viem/accounts";
 import type { BrowserDevice } from "@buymychat/wallet/browser";
 import { publicApiBase } from "@/lib/public-api";
+import { errorText } from "@/lib/sell-errors";
 import {
   DEFAULT_SETTINGS,
   deleteAllDrafts,
@@ -24,18 +25,9 @@ import styles from "./sell.module.css";
 
 export type Notice = { kind: "info" | "success" | "error"; text: string };
 
-export function errorText(error: unknown, fallback = "Something went wrong."): string {
-  const message = error instanceof Error ? error.message : fallback;
-  // The model routes answer 503 at the daily token cap and 422 for input they won't take (Agent context §7.11).
-  if (/HTTP (?:503|429)\b|daily limit|daily cap/i.test(message)) return "Today's model limit is reached. Try again tomorrow.";
-  if (/\b422\b/.test(message)) return `The model route refused this input: ${message}`;
-  return message;
-}
-
 /** The listing's top node, made from the title the seller typed. Its id is the label, as BMC-79 keys listings. */
 export function rootNode(label: string, title: string, synthetic: boolean): ReviewNode {
-  // Node type `feature` on main today; BMC-79 renames it `listing`. The page never calls it a feature.
-  return { id: label, type: "feature", title, body: "", status: "approved", synthetic, data: {}, createdAt: new Date().toISOString() };
+  return { id: label, type: "listing", title, body: "", status: "approved", synthetic, data: {}, createdAt: new Date().toISOString() };
 }
 
 type NodeInput = { id: string; type: NodeType; title: string; body?: string; status?: NodeStatus; synthetic?: boolean; data?: Record<string, unknown>; createdAt?: string };
@@ -99,7 +91,7 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
 
   /** Model calls are signed by this browser's device key: no MetaMask popup per call (§7.15). */
   function modelCall() {
-    return createBrowserModelCaller({ apiUrl: publicApiBase, owner: device.name!, account: privateKeyToAccount(device.privateKey) });
+    return createBrowserModelCaller({ apiUrl: publicApiBase, seller: device.name!, account: privateKeyToAccount(device.privateKey) });
   }
 
   async function importChats(chosen: ReadChat[], target: ImportTarget) {
@@ -165,7 +157,7 @@ export default function SellWorkbench({ seller, device }: { seller: string; devi
         const leaks = scanForLeaks(turns);
         if (leaks.length) throw new Error(`“${chat.title}” still has ${leaks.length} possible leak(s): ${leaks.slice(0, 2).join("; ")}. Remove them in step 2 first.`);
         setNotice({ kind: "info", text: `Finding decisions, dead ends and fixes in chat ${index + 1} of ${pending.length}…` });
-        const result = await extractChat({ meta: chat.redaction.meta, turns }, { modelCall: modelCall(), featureId: listing.label });
+        const result = await extractChat({ meta: chat.redaction.meta, turns }, { modelCall: modelCall(), listing: listing.label });
         const chatNode = reviewNode(result.chatNode);
         const latest = listingsRef.current.find((l) => l.label === listing.label) ?? draft;
         draft = {

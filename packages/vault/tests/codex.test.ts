@@ -5,10 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
-import { dropThirdPartyOutput } from "../src/chats-core.ts";
-import { discoverCodexChats, readCodexFile } from "../src/codex.ts";
+import type { TestContext } from "node:test";
+import { dropThirdPartyOutput, exportChatsCore } from "../src/chats-core.ts";
+import { discoverCodexChats, NEEDS_ZSTD, readCodexFile } from "../src/codex.ts";
 import { codexWorkingFolder, parseCodexLines } from "../src/codex-core.ts";
-import { chatHash } from "../src/parse-core.ts";
+import { chatHash, detectSource } from "../src/parse-core.ts";
+import { parseChatFileWithMeta } from "../src/parse.ts";
+import { discoverChats } from "../src/sources.ts";
 import { codexSource } from "../src/sources-core.ts";
 
 // Codex (BMC-78). The fixture is synthetic: a made-up rollout in Codex's record format.
@@ -53,7 +56,8 @@ test("Codex's Chats allow list keeps the terminal and patches, and drops MCP out
   assert.deepEqual(kept, ["parse-core.ts: thinking blocks are dropped", "Done!", "[DROPPED:third_party]"]);
 });
 
-test("discovery keeps only Codex chats run in this repo, reading compressed and plain rollouts", async (t) => {
+/** A fake CODEX_HOME beside a fake repo, with our chats, other repos' chats, and files that can't be read. */
+function fakeCodex(t: TestContext) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bmc-codex-"));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const repo = path.join(tmp, "buymychat");
@@ -74,7 +78,11 @@ test("discovery keeps only Codex chats run in this repo, reading compressed and 
   // A rollout we can't read (no permission) or decompress is passed over; it never crashes the import.
   fs.chmodSync(write("sessions/2026/12/06/rollout-2026-12-06T13-00-00-locked.jsonl.zst", rollout(repo, "locked"), true), 0o000);
   write("sessions/2026/12/06/rollout-2026-12-06T14-00-00-broken.jsonl.zst", "not zstd at all", false);
+  return { repo, codexDir, ours, other: path.join(codexDir, "sessions/2026/12/06/rollout-2026-12-06T12-00-00-z.jsonl.zst") };
+}
 
+test("discovery keeps only Codex chats run in this repo, reading compressed and plain rollouts", async (t) => {
+  const { repo, codexDir, ours } = fakeCodex(t);
   const found = await discoverCodexChats({ repoRoot: repo, codexDir });
   assert.equal(found.source, "codex");
   assert.deepEqual(found.chats.map((c) => c.sessionId).sort(), ["ours-1", "ours-2"]);
@@ -85,4 +93,57 @@ test("discovery keeps only Codex chats run in this repo, reading compressed and 
   const text = readCodexFile(ours);
   assert.equal(codexWorkingFolder(text.split("\n")), repo);
   assert.equal(codexSource.parse(text.split("\n")).turns.length, 8);
+});
+
+test("a Codex chat imports by path like any other: detected, read from .zst, and its Chats keep the terminal", async (t) => {
+  const { repo, codexDir, ours, other } = fakeCodex(t);
+  const text = readCodexFile(ours);
+  assert.equal(detectSource(text), "codex");
+  assert.equal(detectSource('{"sessionId":"x","type":"user"}\n'), "claude-code");
+  const parsed = parseChatFileWithMeta(ours, { source: "codex", repoRoot: repo, synthetic: true });
+  assert.deepEqual([parsed.meta.source, parsed.meta.sessionId, parsed.meta.chatHash], ["codex", "ours-1", chatHash("codex", "ours-1")]);
+  assert.equal(parsed.turns.length, 8);
+
+  // The Chats export uses Codex's own allow list: the terminal's output stays, an MCP tool's is dropped.
+  const exported = await exportChatsCore(parsed, {
+    modelCall: async () => ({ finishReason: "stop", content: JSON.stringify({ findings: [], tokens: [] }), refusal: undefined, inputTokens: 0, outputTokens: 0 }),
+  });
+  assert.equal(exported.jsonl.includes("thinking blocks are dropped"), true);
+  assert.equal(exported.jsonl.includes("THIRD PARTY ISSUE TEXT"), false);
+
+  // Named files are checked the same way, and the ones from another repo are reported.
+  const named = await discoverCodexChats({ repoRoot: repo, codexDir, files: [ours, other] });
+  assert.deepEqual([named.source, named.chats.map((c) => c.sessionId)], ["explicit", ["ours-1"]]);
+  assert.deepEqual(named.skipped.map((s) => s.reason), ["Not started in this repo or one of its worktrees"]);
+});
+
+test("on Node without zstd (before 22.15), .zst chats are skipped with one clear message, never a crash", async (t) => {
+  const { repo, codexDir, ours } = fakeCodex(t);
+  const real = zlib.zstdDecompressSync;
+  (zlib as { zstdDecompressSync?: unknown }).zstdDecompressSync = undefined;
+  t.after(() => {
+    zlib.zstdDecompressSync = real;
+  });
+  const found = await discoverCodexChats({ repoRoot: repo, codexDir });
+  assert.deepEqual(found.chats.map((c) => c.sessionId), ["ours-2"], "the plain .jsonl chat still imports");
+  assert.deepEqual(found.skipped, [{ id: "5 .jsonl.zst file(s)", reason: NEEDS_ZSTD }]);
+  assert.throws(() => readCodexFile(ours), new RegExp(NEEDS_ZSTD));
+});
+
+test("without a source, import finds Codex chats even in a repo with no Claude Code chats, and names each one's agent", async (t) => {
+  const { repo, codexDir, ours } = fakeCodex(t);
+  const saved = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = path.join(codexDir, "no-claude-here");
+  t.after(() => {
+    if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = saved;
+  });
+  const found = await discoverChats({ repoRoot: repo, codexDir });
+  assert.equal(found.source, "detect");
+  assert.deepEqual(found.chats.map((c) => [c.sessionId, c.source]).sort(), [["ours-1", "codex"], ["ours-2", "codex"]]);
+  const named = await discoverChats({ repoRoot: repo, codexDir, files: [ours] });
+  assert.deepEqual([named.source, named.chats.map((c) => c.sessionId)], ["explicit", ["ours-1"]]);
+  await assert.rejects(discoverChats({ repoRoot: repo, codexDir, source: "claude-code" }), /No Claude Code chats/);
+  // A named Claude Code file is never dropped quietly, even when a named Codex file is found.
+  await assert.rejects(discoverChats({ repoRoot: repo, codexDir, files: [ours, path.join(repo, "s1.jsonl")] }), /No Claude Code chats/);
 });

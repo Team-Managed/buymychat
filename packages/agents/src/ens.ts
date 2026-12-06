@@ -109,6 +109,7 @@ export const ENS_TEXT_KEYS = {
   agentContext: "agent-context",
   mcpEndpoint: "agent-endpoint[mcp]",
   a2aEndpoint: "agent-endpoint[a2a]",
+  /** Only repeats the listing's label, so nothing reads it (BMC-79); BMC-60 stops writing it. */
   feature: "eth.buymychat.feature",
   /** The old name of ask_price: read as a fallback, never written (BMC-60 removes it from the live listing). */
   legacyPrice: "eth.buymychat.price",
@@ -122,7 +123,6 @@ export const STANDARD_READ_KEYS: readonly string[] = [
   ENS_TEXT_KEYS.agentContext,
   ENS_TEXT_KEYS.mcpEndpoint,
   ENS_TEXT_KEYS.a2aEndpoint,
-  ENS_TEXT_KEYS.feature,
   ENS_TEXT_KEYS.askPrice,
   ENS_TEXT_KEYS.legacyPrice,
   ENS_TEXT_KEYS.packPrice,
@@ -204,7 +204,6 @@ export type EnsRecordSnapshot = {
 
 export type EnsListingRecord = {
   ens: string;
-  featureId: string | null;
   summary: string | null;
   url: string | null;
   askPriceUsd: string | null;
@@ -518,7 +517,6 @@ export function parseListingRecords(name: string, snapshot: EnsRecordSnapshot): 
 
   return {
     ens,
-    featureId: cleanText(t[ENS_TEXT_KEYS.feature]),
     summary: cleanText(t[ENS_TEXT_KEYS.description]),
     url: cleanText(t[ENS_TEXT_KEYS.url]),
     askPriceUsd: askPriceRaw,
@@ -680,7 +678,6 @@ export async function readListing(
   const snapshot = await readRawRecords(normalized, STANDARD_READ_KEYS, options);
   const parsed = parseListingRecords(normalized, snapshot);
   const hasListingData =
-    parsed.featureId !== null ||
     parsed.askPriceUsd !== null ||
     parsed.packPriceUsd !== null ||
     parsed.chatsPriceUsd !== null ||
@@ -1494,8 +1491,8 @@ export function listingInputFromFeatureNode(
   feature: FeatureNodeLike,
   overrides: PublishListingOverrides = {},
 ): PublishListingInput {
-  if (feature.type !== "feature") {
-    throw new Error(`Expected a feature node, received type "${feature.type}".`);
+  if (feature.type !== "listing") {
+    throw new Error(`Expected a listing's top node, received type "${feature.type}".`);
   }
   const featureId = cleanText(feature.id);
   if (!featureId) {

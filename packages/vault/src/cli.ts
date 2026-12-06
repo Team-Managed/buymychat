@@ -3,17 +3,14 @@ import path from "node:path";
 import readline from "node:readline/promises";
 import { parseEnv } from "node:util";
 import { DEFAULT_GRAPH_DB_REL, getNodeById, openGraphDb } from "./db.ts";
-import {
-  discoverClaudeCodeChats,
-  discoverAntigravityChats,
-  type DiscoveredChat,
-} from "./discover.ts";
+import { discoverChats, type SourcedChat } from "./sources.ts";
+import type { SourceId } from "./sources-core.ts";
 import { sellerCredentials, postToApi } from "./api.ts";
-import { importChatToDb } from "./extract-node.ts";
+import { importChat } from "./extract-node.ts";
 import { parseChatFileWithMeta } from "./parse.ts";
 import { buildPublishBody } from "./publish.ts";
 import { checkListingRecords, parseLinks, writeListingRecords, writePrices, type RecordsRuntime } from "./records-cli.ts";
-import { approveAll, listFeatureReviews, proposedNodes, rejectNodes, ReviewRefused, setReviewStatus, type ReviewItem } from "./review.ts";
+import { approveAll, listListingReviews, moveNodes, proposedNodes, rejectNodes, ReviewRefused, setReviewStatus, type ReviewItem } from "./review.ts";
 import { signPublish } from "./sign.ts";
 import {
   redactChat,
@@ -39,7 +36,6 @@ import type {
   NodeType,
   RedactionKind,
   RedactionSpan,
-  ChatMetadata,
   Turn,
 } from "./types.ts";
 
@@ -53,7 +49,8 @@ export type CliRuntimeOptions = {
 
 type CliOptions = {
   command: CliCommand;
-  source: ChatMetadata["source"];
+  /** Unset: Claude Code and Codex, each file's agent read from the file. */
+  source?: SourceId;
   repoRoot: string;
   dbPath: string;
   projectId?: string;
@@ -71,6 +68,8 @@ type CliOptions = {
   approveAll: boolean;
   yes: boolean;
   reject: string[];
+  move: string[];
+  moveTo?: string;
   /** ENS records (BMC-60): USD prices, tags, GitHub repo and links. */
   ask?: string;
   pack?: string;
@@ -102,7 +101,6 @@ type RedactionSettings = {
 function parseCliArgs(argv: string[]): CliOptions {
   const opts: CliOptions = {
     command: "import",
-    source: "claude-code",
     repoRoot: process.cwd(),
     dbPath: DEFAULT_GRAPH_DB_REL,
     conversationIds: [],
@@ -111,6 +109,7 @@ function parseCliArgs(argv: string[]): CliOptions {
     approveAll: false,
     yes: false,
     reject: [],
+    move: [],
     links: [],
     recordsOnly: false,
   };
@@ -146,12 +145,16 @@ function parseCliArgs(argv: string[]): CliOptions {
       opts.approveAll = true;
     } else if (arg === "--reject" && argv[i + 1]) {
       opts.reject.push(argv[++i]!);
+    } else if (arg === "--move" && argv[i + 1]) {
+      opts.move.push(argv[++i]!);
+    } else if (arg === "--to" && argv[i + 1]) {
+      opts.moveTo = argv[++i]!;
     } else if (arg === "--consent" && argv[i + 1]) {
       opts.consent.push(...argv[++i]!.split(","));
     } else if (arg === "--source" && argv[i + 1]) {
-      const source = argv[++i];
-      if (source !== "claude-code" && source !== "local-agent") {
-        throw new Error(`Unknown --source ${source}; use claude-code or local-agent`);
+      const source = argv[++i] === "local-agent" ? "antigravity" : argv[i]; // local-agent: Antigravity's old name
+      if (source !== "claude-code" && source !== "codex" && source !== "antigravity") {
+        throw new Error(`Unknown --source ${source}; use claude-code, codex or antigravity, or leave it out to detect`);
       }
       opts.source = source;
     } else if (arg === "--repo" && argv[i + 1]) {
@@ -229,7 +232,7 @@ function loadRepoEnv(repoRoot: string): void {
   }
 }
 
-function parseDiscoveredChat(chat: DiscoveredChat, opts: CliOptions) {
+function parseDiscoveredChat(chat: SourcedChat, opts: CliOptions) {
   return parseChatFileWithMeta(chat.transcriptPath, {
     sessionId: chat.sessionId,
     projectId: chat.projectId,
@@ -243,12 +246,12 @@ function parseDiscoveredChat(chat: DiscoveredChat, opts: CliOptions) {
     ...(chat.rootConversationId ? { rootConversationId: chat.rootConversationId } : {}),
     repoRoot: opts.repoRoot,
     synthetic: false,
-    source: opts.source,
+    source: chat.source,
   });
 }
 
 async function prepareRedactedChat(
-  chat: DiscoveredChat,
+  chat: SourcedChat,
   opts: CliOptions,
   settings: RedactionSettings,
   fetchFn?: typeof fetch,
@@ -384,8 +387,14 @@ export async function runCli(givenArgv: string[], runtime: CliRuntimeOptions = {
     }
     const db = openGraphDb(opts.dbPath, opts.repoRoot);
     try {
+      if (opts.move.length > 0 || opts.moveTo) {
+        if (opts.move.length === 0 || !opts.moveTo) throw new Error("Usage: vault review --move <nodeId>... --to <label>");
+        moveNodes(db, opts.move, opts.moveTo);
+        console.log(JSON.stringify({ command: "review", moved: opts.move, to: opts.moveTo }, null, 2));
+        return 0;
+      }
       if (!opts.featureId) {
-        const listings = listFeatureReviews(db).map(({ featureId, ...counts }) => ({ listing: featureId, ...counts }));
+        const listings = listListingReviews(db).map(({ label, ...counts }) => ({ listing: label, ...counts }));
         console.log(JSON.stringify({ command: "review", listings }, null, 2));
         return 0;
       }
@@ -417,12 +426,15 @@ export async function runCli(givenArgv: string[], runtime: CliRuntimeOptions = {
     }
     const creds = sellerCredentials();
     const underSeller = (name: string) => (name.includes(".") ? name : `${name}.${creds.seller}`);
+    // The listing's name is <label>.<seller> (BMC-79); --listing may still name it, but only that way.
+    if (opts.listing && underSeller(opts.listing) !== `${opts.featureId}.${creds.seller}`) {
+      throw new Error(`The listing is named after its label: ${opts.featureId}.${creds.seller}. Drop --listing.`);
+    }
     const db = openGraphDb(opts.dbPath, opts.repoRoot);
     let body;
     try {
       body = buildPublishBody(db, opts.featureId, {
-        owner: creds.seller,
-        listing: opts.listing ?? underSeller(opts.featureId.toLowerCase()),
+        seller: creds.seller,
         // A project is optional (BMC-60): name one only when you are in its eth.buymychat.members.
         project: opts.project ? underSeller(opts.project) : "",
       });
@@ -431,8 +443,8 @@ export async function runCli(givenArgv: string[], runtime: CliRuntimeOptions = {
     }
     const records = {
       seller: creds.seller,
-      label: body.listing.slice(0, -creds.seller.length - 1),
-      title: body.nodes.find((node) => node.id === body.featureId)!.title,
+      label: body.label,
+      title: body.nodes.find((node) => node.id === body.label)!.title,
       askPriceUsd: opts.ask,
       packPriceUsd: opts.pack,
       chatsPriceUsd: opts.chats,
@@ -466,7 +478,7 @@ export async function runCli(givenArgv: string[], runtime: CliRuntimeOptions = {
       reply = await postToApi<Record<string, unknown>>(creds.apiUrl, "/api/publish", signed, runtime.fetchFn);
       // Then the listing's Chats: every approved chat its nodes quote, one signed request each (Agent context 7.14).
       // Chats is opt-in, so an unapproved chat is skipped; a changed or failed one is reported and the nodes stay.
-      for (const chatHash of new Set(body.provenance.map((row) => row.sessionHash))) {
+      for (const chatHash of new Set(body.provenance.map((row) => row.chatHash))) {
         const check = checkChatsApproval(chatHash, chatsFiles);
         if (!check.approved) {
           chats.push({ chatHash, uploaded: false, reason: check.reason });
@@ -518,14 +530,12 @@ export async function runCli(givenArgv: string[], runtime: CliRuntimeOptions = {
     ...(opts.conversationIds.length > 0 ? { conversationIds: opts.conversationIds } : {}),
     ...(opts.files.length > 0 ? { files: opts.files } : {}),
   };
-  const discovery =
-    opts.source === "claude-code"
-      ? discoverClaudeCodeChats({ repoRoot: opts.repoRoot, ...explicit })
-      : await discoverAntigravityChats({
-          repoRoot: opts.repoRoot,
-          ...(opts.projectId ? { projectId: opts.projectId } : {}),
-          ...explicit,
-        });
+  const discovery = await discoverChats({
+    repoRoot: opts.repoRoot,
+    ...(opts.source ? { source: opts.source } : {}),
+    ...(opts.projectId ? { projectId: opts.projectId } : {}),
+    ...explicit,
+  });
 
   const targetChats = opts.limit
     ? discovery.chats.slice(0, opts.limit)
@@ -582,39 +592,36 @@ export async function runCli(givenArgv: string[], runtime: CliRuntimeOptions = {
       let totalOutputTokens = 0;
 
       for (const chat of targetChats) {
-        const prepared = await prepareRedactedChat(chat, opts, settings, runtime.fetchFn);
-        if (prepared.leakFindings.length > 0) {
-          throw new Error(
-            `Aborting import for chat ${prepared.redacted.meta.chatHash}: ${prepared.leakFindings.length} leak(s) detected after redaction.`,
+        // Only messages no earlier import read are redacted and extracted, and each chunk is saved as it's done.
+        const imported = await importChat(db, parseDiscoveredChat(chat, opts), {
+          repoRoot: opts.repoRoot,
+          ...settings,
+          ...(opts.featureId ? { listing: opts.featureId } : {}),
+          ...(opts.featureTitle ? { listingTitle: opts.featureTitle } : {}),
+          ...(opts.apiUrl ? { apiUrl: opts.apiUrl } : {}),
+          ...(runtime.fetchFn ? { fetchFn: runtime.fetchFn } : {}),
+        });
+        if (imported.reviewError) {
+          console.error(
+            `Warning: ${imported.unreviewedTurnIds.length} turns of chat ${imported.meta.chatHash} fell back to rules-only redaction: ${imported.reviewError}`,
           );
         }
 
-        const imported = await importChatToDb(
-          db,
-          // The chat node is built from redacted metadata: title, summary and IDs never go in raw.
-          prepared.redacted,
-          {
-            ...(opts.featureId ? { featureId: opts.featureId } : {}),
-            ...(opts.featureTitle ? { featureTitle: opts.featureTitle } : {}),
-            ...(opts.apiUrl ? { apiUrl: opts.apiUrl } : {}),
-            ...(runtime.fetchFn ? { fetchFn: runtime.fetchFn } : {}),
-          },
-        );
-
-        totalNodes += imported.nodes.length + 1;
+        totalNodes += imported.nodes.length + (imported.chatNode ? 1 : 0);
         totalEdges += imported.edgesWritten;
         totalProvenance += imported.provenanceWritten;
         totalInputTokens += imported.usage.inputTokens;
         totalOutputTokens += imported.usage.outputTokens;
 
         chatSummaries.push({
-          chatHash: prepared.redacted.meta.chatHash,
-          chatNodeId: imported.chatNode.id,
-          title: prepared.redacted.meta.title ?? prepared.redacted.meta.summary ?? null,
-          synthetic: prepared.redacted.meta.synthetic,
-          turnCount: prepared.redacted.turns.length,
-          redactions: summarizeSpanKinds(prepared.redacted.spans),
-          unreviewedTurnCount: prepared.redacted.unreviewedTurnIds.length,
+          chatHash: imported.meta.chatHash,
+          chatNodeId: imported.chatNode?.id ?? null,
+          title: imported.meta.title ?? imported.meta.summary ?? null,
+          synthetic: imported.meta.synthetic,
+          newTurns: imported.newTurns,
+          skippedTurns: imported.skippedTurns,
+          redactions: summarizeSpanKinds(imported.spans),
+          unreviewedTurnCount: imported.unreviewedTurnIds.length,
           nodesByType: summarizeNodeTypes(imported.nodes),
           edgesWritten: imported.edgesWritten,
           provenanceWritten: imported.provenanceWritten,

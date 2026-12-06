@@ -5,6 +5,7 @@ import {
   contentHash,
   isListingOf,
   isNormalizedEnsName,
+  listingName,
   publishChatContent,
   publishContent,
   SIGNATURE_MAX_AGE_SECONDS,
@@ -148,7 +149,7 @@ async function checkSigner(
 const isEnsName = (v: unknown): v is string => typeof v === "string" && isNormalizedEnsName(v);
 
 const SIGNED_FIELDS = {
-  owner: isEnsName,
+  seller: isEnsName,
   contentHash: (v: unknown) => isHex(v) && v.length === 66,
   signedAt: Number.isSafeInteger,
   signature: (v: unknown) => isHex(v),
@@ -161,7 +162,7 @@ function malformedItem(r: Record<string, unknown>): string | null {
   const checks: Array<[string, Record<string, (v: unknown) => boolean>]> = [
     ["nodes", { id: isString, type: isString, title: (v) => typeof v === "string", body: (v) => typeof v === "string", data: isRecord, createdAt: (v) => typeof v === "string" && !Number.isNaN(Date.parse(v)) }],
     ["edges", { src: isString, dst: isString, type: isString }],
-    ["provenance", { nodeId: isString, sessionHash: isString, messageId: isString, quote: (v) => v === null || typeof v === "string" }],
+    ["provenance", { nodeId: isString, chatHash: isString, messageId: isString, quote: (v) => v === null || typeof v === "string" }],
   ];
   for (const [list, fields] of checks) {
     for (const [i, item] of (r[list] as unknown[]).entries()) {
@@ -179,7 +180,7 @@ export async function verifyPublish(request: unknown, options: VerifyOptions): P
   const r = request as Record<string, unknown>;
   requireFields(r, {
     ...SIGNED_FIELDS,
-    featureId: isString,
+    label: isString,
     // Optional (BMC-60): "" names no project.
     project: (v) => v === "" || (typeof v === "string" && isNormalizedEnsName(v)),
     listing: isEnsName,
@@ -191,23 +192,24 @@ export async function verifyPublish(request: unknown, options: VerifyOptions): P
   const malformed = malformedItem(r);
   if (malformed) throw new HttpError(400, `Invalid or missing field: ${malformed}`);
   const signed = r as SignedPublish;
-  if (!isListingOf(signed.listing, signed.owner)) {
-    throw new HttpError(400, `The listing ${signed.listing} must be a subname of ${signed.owner}`);
+  // The label is the listing's id, so its name is always <label>.<seller> (BMC-79).
+  if (signed.listing !== listingName(signed.label, signed.seller)) {
+    throw new HttpError(400, `The listing must be named <label>.<seller>: ${signed.label}.${signed.seller}`);
   }
   if (contentHash(publishContent(signed)) !== signed.contentHash) {
     throw new HttpError(400, "contentHash does not match the body");
   }
   await checkSigner(
     "Publish",
-    { owner: signed.owner, featureId: signed.featureId, contentHash: signed.contentHash },
+    { seller: signed.seller, label: signed.label, contentHash: signed.contentHash },
     signed.signature,
-    signed.owner,
+    signed.seller,
     signed.signedAt,
     options,
   );
   // A named project must exist on ENS and list the seller as a member; owners of the project add themselves too (§6).
-  if (signed.project && !(await options.isMember?.(signed.project, signed.owner))) {
-    throw new HttpError(403, `${signed.owner} isn't listed in ${signed.project}'s eth.buymychat.members, or that project doesn't exist. Ask an owner to add you, or publish with no project.`);
+  if (signed.project && !(await options.isMember?.(signed.project, signed.seller))) {
+    throw new HttpError(403, `${signed.seller} isn't listed in ${signed.project}'s eth.buymychat.members, or that project doesn't exist. Ask an owner to add you, or publish with no project.`);
   }
   // A listing can't take a project's name, so a name is never both (project creation checks the reverse).
   if (await options.isProject?.(signed.listing)) {
@@ -220,10 +222,8 @@ export async function verifyPublish(request: unknown, options: VerifyOptions): P
 export async function verifyPublishChat(request: unknown, options: VerifyOptions): Promise<SignedPublishChat> {
   if (!request || typeof request !== "object") throw new HttpError(400, "Expected a JSON object");
   const r = request as Record<string, unknown>;
-  const { owner: _owner, ...signedFields } = SIGNED_FIELDS;
   requireFields(r, {
-    ...signedFields,
-    seller: isEnsName,
+    ...SIGNED_FIELDS,
     listing: isEnsName,
     chatHash: (v) => typeof v === "string" && /^[0-9a-f]{16}$/.test(v),
     sha256: (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v),
@@ -257,9 +257,9 @@ export async function verifyModelCall(request: unknown, options: VerifyOptions):
   }
   await checkSigner(
     "ModelCall",
-    { owner: signed.owner, task: signed.task, contentHash: signed.contentHash },
+    { seller: signed.seller, task: signed.task, contentHash: signed.contentHash },
     signed.signature,
-    signed.owner,
+    signed.seller,
     signed.signedAt,
     options,
   );

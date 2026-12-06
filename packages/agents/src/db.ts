@@ -48,10 +48,12 @@ const MIGRATIONS = [
   "008_name_claims.sql",
   "009_optional_project.sql",
   "010_withdrawn_listings.sql",
+  "011_listing_label.sql",
+  "011b_drop_feature_id.sql",
 ];
 // Applied only when named: they break the code deployed before them, so they wait for the new deploy, even when a
 // later file is applied first.
-const ONLY_WHEN_NAMED = new Set(["006b_drop_old_names.sql"]);
+const ONLY_WHEN_NAMED = new Set(["006b_drop_old_names.sql", "011b_drop_feature_id.sql"]);
 
 /**
  * Applies each schema file once, in one transaction, and records it in schema_migrations. `until` names the last
@@ -64,6 +66,10 @@ export async function migrate(sql: Sql, until?: string): Promise<string[]> {
   const done = new Set((await sql.query("SELECT name FROM schema_migrations")).map((row) => String(row.name)));
   const applied: string[] = [];
   for (const name of MIGRATIONS) {
+    // 011b drops the column 006b's new primary key is built on, so a named file needs the earlier ones applied.
+    if (until && ONLY_WHEN_NAMED.has(until) && ONLY_WHEN_NAMED.has(name) && name !== until && !done.has(name)) {
+      throw new Error(`Apply ${name} before ${until}`);
+    }
     if (!done.has(name) && (!ONLY_WHEN_NAMED.has(name) || name === until)) {
       const text = fs.readFileSync(new URL(`../sql/${name}`, import.meta.url), "utf8");
       // Neon's HTTP driver takes one statement per query.
