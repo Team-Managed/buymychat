@@ -48,7 +48,8 @@ export function skillSummary(
   pack: { listing: string; title: string; synthetic: boolean; nodes: Array<{ id: string; type: string; title: string }> },
   reference: string,
 ): string {
-  const head = withSkillHeader(`# ${pack.title.replace(/\s+/g, " ").trim()}\n`, pack);
+  // The title is seller-written, so it's cut like the description: a long one must not push past the cap.
+  const head = withSkillHeader(`# ${pack.title.replace(/\s+/g, " ").trim().slice(0, 120)}\n`, pack);
   const footer = `Full notes: ${reference}, read the sections you need.`;
   const sections = SUMMARY_SECTIONS.map(([heading, types]) => [heading, pack.nodes.filter((node) => types.includes(node.type))] as const).filter(([, nodes]) => nodes.length > 0);
   let budget = SKILL_SUMMARY_MAX_CHARS - head.length - footer.length - 4;

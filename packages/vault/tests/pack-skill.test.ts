@@ -73,4 +73,7 @@ test("SKILL.md stays a short summary on a 231-node listing, and the full Pack go
   assert.match(summary, /- A fairly long node title about step 0 of making x402 work on Hedera testnet \[node:n0000000000\]/);
   assert.match(summary, /- \.\.\.and \d+ more in reference\.md/);
   assert.ok(fs.readFileSync(installed.reference, "utf8").endsWith(markdown), "reference.md holds the whole Pack");
+  // A huge seller title, or a node list that isn't a list, still fits.
+  const odd = installPack(tmp(), { listing: "odd.kunal.buymychat.eth", title: "t".repeat(5_000), synthetic: false, markdown, json: { nodes: "not a list" } }, "claude-code");
+  assert.ok(fs.readFileSync(odd.file, "utf8").length <= SKILL_SUMMARY_MAX_CHARS);
 });

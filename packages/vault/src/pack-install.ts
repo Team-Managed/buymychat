@@ -32,7 +32,8 @@ export function installPack(
   const file = path.join(folder, claude ? "SKILL.md" : `${name}.md`);
   const reference = path.join(folder, claude ? "reference.md" : `${name}.reference.md`);
   const json = path.join(folder, claude ? "pack.json" : `${name}.json`);
-  const nodes = (pack.json as { nodes?: Array<{ id: string; type: string; title: string }> } | null)?.nodes ?? [];
+  const listed = (pack.json as { nodes?: unknown } | null)?.nodes;
+  const nodes = Array.isArray(listed) ? (listed as Array<{ id: string; type: string; title: string }>) : [];
   fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(file, skillSummary({ ...pack, nodes }, path.basename(reference)));
   fs.writeFileSync(reference, skillReference(pack.markdown, pack));
