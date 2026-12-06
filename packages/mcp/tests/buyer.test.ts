@@ -6,7 +6,7 @@ import path from "node:path";
 import { MIRROR_URL, saveDevice, type DeviceFile } from "@buymychat/wallet";
 import { encodePaymentRequiredHeader, encodePaymentResponseHeader } from "@x402/core/http";
 import type { PaymentPayload } from "@x402/core/types";
-import { createBuyer, deviceName, usdToTinybars, type Deps, type Ens } from "../src/buyer.ts";
+import { BROKER, createBuyer, deviceName, usdToTinybars, type Deps, type Ens } from "../src/buyer.ts";
 
 // A stand-in API, ENS and mirror node: one listing selling an Ask at $0.01 and a Pack at $0.25, with 1 HBAR = $0.05.
 const LISTING = "notes.seller.buymychat.eth";
@@ -19,8 +19,9 @@ type Setup = { bought?: boolean; records?: Record<string, string>; amount?: stri
 function setup(options: Setup = {}) {
   const records: Record<string, string> = { url: ENDPOINT, "eth.buymychat.ask_price": "0.01", "eth.buymychat.pack_price": "0.25", ...options.records };
   const ens: Ens = {
-    text: async (name, key) => (name === LISTING ? (records[key] ?? null) : null),
-    address: async (name) => (name === "seller.buymychat.eth" ? SELLER_WALLET : null),
+    // Asks go to the Broker (BMC-92): here it answers at the same stand-in route and is paid at the same address.
+    text: async (name, key) => (name === LISTING || name === BROKER ? (records[key] ?? null) : null),
+    address: async (name) => (name === "seller.buymychat.eth" || name === BROKER ? SELLER_WALLET : null),
   };
   const state = { paidStatus: 200, requests: [] as Array<{ url: string; paid: boolean }>, payments: 0, registrations: 0, saved: [] as DeviceFile[] };
   const fetchFn = (async (input: string, init?: RequestInit) => {
@@ -86,7 +87,7 @@ test("usdToTinybars rounds up the same way the server prices", () => {
 
 test("ask checks the offer against ENS, pays once, and reports the price with its HashScan link", async () => {
   const { buyer, state } = setup();
-  const reply = await buyer.ask("How do I pay in HBAR?", LISTING);
+  const reply = await buyer.ask("How do I pay in HBAR?");
   assert.equal((reply as Record<string, unknown>).answer, "Use HBAR [node:a1]");
   assert.equal(reply.paid?.usd, "0.01");
   assert.equal(reply.paid?.hbar, 0.2);
@@ -97,31 +98,33 @@ test("ask checks the offer against ENS, pays once, and reports the price with it
 
 test("a 402 asking more than the ENS price is refused before anything is signed", async () => {
   const { buyer, state } = setup({ amount: "40000000" });
-  await assert.rejects(buyer.ask("Price?", LISTING), /its ENS price is \$0\.01, 0\.2 HBAR/);
+  await assert.rejects(buyer.ask("Price?"), /its ENS price is \$0\.01, 0\.2 HBAR/);
   assert.equal(state.payments, 0);
 });
 
 test("payTo must be the seller name's address, or (until BMC-60) the listing's own ENS payout record", async () => {
   const stranger = setup({ payTo: "0.0.999" });
-  await assert.rejects(stranger.buyer.ask("Who gets paid?", LISTING), /isn't seller\.buymychat\.eth's address in ENS/);
+  await assert.rejects(stranger.buyer.buy(LISTING, "pack"), /isn't seller\.buymychat\.eth's address in ENS/);
+  // The Broker is held to its own name's address the same way (BMC-92: Asks go through it).
+  await assert.rejects(stranger.buyer.ask("Who gets paid?"), /isn't broker\.buymychat\.eth's address in ENS/);
   assert.equal(stranger.state.payments, 0);
 
   const record = setup({ payTo: "0.0.777", records: { "eth.buymychat.hedera_account": "0.0.777" } });
-  assert.equal((await record.buyer.ask("Who gets paid?", LISTING)).paid?.payTo, "0.0.777");
+  assert.equal((await record.buyer.ask("Who gets paid?")).paid?.payTo, "0.0.777");
 });
 
 test("the spend cap refuses the purchase that would pass it, before signing", async () => {
   const { buyer, state } = setup({ env: { BUYMYCHAT_MAX_SPEND: "0.02" } });
-  await buyer.ask("One", LISTING);
-  await buyer.ask("Two", LISTING);
-  await assert.rejects(buyer.ask("Three", LISTING), /\$0\.01 would take this session's spending to \$0\.03, over its \$0\.02 cap/);
+  await buyer.ask("One");
+  await buyer.ask("Two");
+  await assert.rejects(buyer.ask("Three"), /\$0\.01 would take this session's spending to \$0\.03, over its \$0\.02 cap/);
   assert.equal(state.payments, 2);
   assert.equal(state.requests.filter((r) => r.paid).length, 2);
 });
 
 test("parallel purchases can't pass the cap together", async () => {
   const { buyer, state } = setup({ env: { BUYMYCHAT_MAX_SPEND: "0.02" } });
-  const results = await Promise.allSettled([buyer.ask("A", LISTING), buyer.ask("B", LISTING), buyer.ask("C", LISTING)]);
+  const results = await Promise.allSettled([buyer.ask("A"), buyer.ask("B"), buyer.ask("C")]);
   assert.equal(results.filter((r) => r.status === "fulfilled").length, 2);
   assert.equal(state.payments, 2);
 });
@@ -129,20 +132,20 @@ test("parallel purchases can't pass the cap together", async () => {
 test("a reply that proves nothing was sold frees its price; an unclear one keeps it counted", async () => {
   const { buyer, state } = setup({ env: { BUYMYCHAT_MAX_SPEND: "0.01" } });
   state.paidStatus = 402; // settlement failed: not charged
-  await assert.rejects(buyer.ask("Q", LISTING), /didn't settle, so nothing was charged/);
+  await assert.rejects(buyer.ask("Q"), /didn't settle, so nothing was charged/);
   state.paidStatus = 500; // a facilitator error mid-payment: it may have settled
-  await assert.rejects(buyer.ask("Q", LISTING), /HTTP 500/);
+  await assert.rejects(buyer.ask("Q"), /HTTP 500/);
   state.paidStatus = 200;
-  await assert.rejects(buyer.ask("Q", LISTING), /over its \$0\.01 cap/);
+  await assert.rejects(buyer.ask("Q"), /over its \$0\.01 cap/);
 });
 
 test("a low pocket, an unconnected device or a bad cap setting stops the purchase before signing", async () => {
   const low = setup({ pocketTinybars: 10_000_000 });
-  await assert.rejects(low.buyer.ask("Q", LISTING), /The pocket holds 0\.1 HBAR, less than the 0\.2 HBAR \(\$0\.01\) this costs\. Top up/);
+  await assert.rejects(low.buyer.ask("Q"), /The pocket holds 0\.1 HBAR, less than the 0\.2 HBAR \(\$0\.01\) this costs\. Top up/);
   const offline = setup({ connected: false });
-  await assert.rejects(offline.buyer.ask("Q", LISTING), /isn't connected yet/);
+  await assert.rejects(offline.buyer.ask("Q"), /isn't connected yet/);
   const badCap = setup({ env: { BUYMYCHAT_MAX_SPEND: "lots" } });
-  await assert.rejects(badCap.buyer.ask("Q", LISTING), /BUYMYCHAT_MAX_SPEND must be a USD amount/);
+  await assert.rejects(badCap.buyer.ask("Q"), /BUYMYCHAT_MAX_SPEND must be a USD amount/);
   assert.equal(low.state.payments + offline.state.payments + badCap.state.payments, 0);
 });
 
@@ -193,10 +196,10 @@ test("purchases lists the wallet's purchases by its address, with HashScan links
 test("an upfront payment's 503 (the Broker's refund) is final: no retry with a spent payment", async () => {
   const { buyer, state } = setup({ upfront: true, env: { BUYMYCHAT_MAX_SPEND: "0.01" } });
   state.paidStatus = 503;
-  await assert.rejects(buyer.ask("Q", LISTING), /couldn't sell right now, so nothing was kept from your pocket: stand-in failure/);
+  await assert.rejects(buyer.ask("Q"), /couldn't sell right now, so nothing was kept from your pocket: stand-in failure/);
   assert.equal(state.requests.filter((r) => r.paid).length, 1);
   state.paidStatus = 200;
-  assert.equal((await buyer.ask("Q", LISTING)).paid?.usd, "0.01"); // the refunded price went back under the cap
+  assert.equal((await buyer.ask("Q")).paid?.usd, "0.01"); // the refunded price went back under the cap
 });
 
 test("connect refuses or explains every case that can't open the MetaMask page", async () => {
@@ -216,7 +219,7 @@ test("a device connected without a name can buy, picks up its wallet's name from
   const status = (await nameless.buyer.status()) as Record<string, unknown>;
   assert.equal(status.name, null);
   assert.match(String(status.noName), /call connect with claimLabel/);
-  assert.equal((await nameless.buyer.ask("Q", LISTING)).paid?.usd, "0.01"); // buying needs no name
+  assert.equal((await nameless.buyer.ask("Q")).paid?.usd, "0.01"); // buying needs no name
   assert.deepEqual(nameless.state.saved, []);
 
   // The wallet claimed a name in another client: the stored approval, re-sent, picks it up without a signature.

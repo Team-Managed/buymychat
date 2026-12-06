@@ -7,7 +7,7 @@ import { ExactHederaScheme } from "@x402/hedera/exact/server";
 import { generatePrivateKey } from "viem/accounts";
 import { BROKER_ENS, brokerPayer, handleBrokerAsk, type BrokerDeps } from "../src/broker.ts";
 import { hbar, readLedger, recordEntries } from "../src/ledger.ts";
-import { handlePaid, type ListingRecords } from "../src/paid.ts";
+import { brokerAskKey, handlePaid, type ListingRecords } from "../src/paid.ts";
 import { listSales } from "../src/sales.ts";
 import { rankListings, replaceListing } from "../src/store.ts";
 import { testSql } from "./helpers.ts";
@@ -86,7 +86,9 @@ function setup(sql: Awaited<ReturnType<typeof published>>, options: { merged?: s
     ? ((async () => new Response("{}", { status: 500 })) as typeof fetch)
     : openAiStub(options.merged ?? "HBAR [node:f-hbar], fees [node:f-fees], [node:made-up].", seen);
   const openAi = { apiKey: "server-key", fetchFn: model, maxRetries: 0 };
-  const shared = { sql, records: async (name: string) => records[name]!, rate: async () => RATE, openAi };
+  // The broker's secret; listings sell Asks only to requests carrying the key derived from it (BMC-92).
+  const brokerEnv = { BROKER_ACCOUNT_ID: BROKER_ACCOUNT, BROKER_PRIVATE_KEY: generatePrivateKey() };
+  const shared = { sql, records: async (name: string) => records[name]!, rate: async () => RATE, openAi, brokerKey: brokerAskKey(brokerEnv) };
   const askPayments: string[] = [];
   // The broker's HTTP calls: the listing routes run in-process, and the mirror node shows the broker's balance.
   const fetchFn = (async (url: string, init?: RequestInit) => {
@@ -100,7 +102,7 @@ function setup(sql: Awaited<ReturnType<typeof published>>, options: { merged?: s
     if (url.includes("/accounts/0x")) return new Response("{}", { status: 404 });
     throw new Error(`unexpected fetch ${url}`);
   }) as typeof fetch;
-  const payer = brokerPayer({ BROKER_ACCOUNT_ID: BROKER_ACCOUNT, BROKER_PRIVATE_KEY: generatePrivateKey() });
+  const payer = brokerPayer(brokerEnv);
   const refunds: Array<[to: string, tinybars: bigint]> = [];
   const refund = async (_payer: unknown, to: string, tinybars: bigint) => (refunds.push([to, tinybars]), "0.0.11702582@1796457999.000000001");
   const deps: BrokerDeps = { ...shared, seller: broker.seller, payer, fetchFn, refund };

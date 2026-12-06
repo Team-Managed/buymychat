@@ -5,7 +5,7 @@ import { x402ResourceServer, type FacilitatorClient } from "@x402/core/server";
 import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
 import { ExactHederaScheme } from "@x402/hedera/exact/server";
 import { askListing } from "../src/knowledge.ts";
-import { ensListingReader, handlePaid, payeeOf, quote, usdToTinybars, type ListingRecords, type PaidDeps } from "../src/paid.ts";
+import { BROKER_HEADER, brokerAskKey, ensListingReader, handlePaid, payeeOf, quote, usdToTinybars, type ListingRecords, type PaidDeps } from "../src/paid.ts";
 import { listSales } from "../src/sales.ts";
 import { replaceListing, storeChat } from "../src/store.ts";
 import { chatRecord, testSql } from "./helpers.ts";
@@ -65,14 +65,17 @@ function openAiStub(answer: string, seen: string[] = []): typeof fetch {
   }) as typeof fetch;
 }
 
+const BROKER_KEY = brokerAskKey({ BROKER_PRIVATE_KEY: "0x01" })!;
+
 function depsFor(sql: PaidDeps["sql"], seller: PaidDeps["seller"], fetchFn: typeof fetch, records = RECORDS): PaidDeps {
-  return { sql, seller, records: async () => records, rate: async () => RATE, openAi: { apiKey: "server-key", fetchFn, maxRetries: 0 } };
+  return { sql, seller, records: async () => records, rate: async () => RATE, openAi: { apiKey: "server-key", fetchFn, maxRetries: 0 }, brokerKey: BROKER_KEY };
 }
 
+/** An Ask as the broker sends it (BMC-92): only the broker buys Asks. */
 const askRequest = (headers: Record<string, string> = {}) =>
   new Request(`https://buymychat.vercel.app/api/l/${LISTING}/ask`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...headers },
+    headers: { "Content-Type": "application/json", [BROKER_HEADER]: BROKER_KEY, ...headers },
     body: JSON.stringify({ question: "Why HBAR and not USDC?" }),
   });
 
@@ -130,6 +133,29 @@ test("free checks run before anyone is asked to pay", async (t) => {
   const ok = await quote(LISTING.toUpperCase(), "ask", { question: " Why HBAR? " }, { ...deps, records: async () => ({ ...RECORDS, synthetic: "true" }) });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
   assert.deepEqual(ok.body, { listing: LISTING, product: "ask", payTo: WALLET, amount: "22232104", priceUsd: "0.01", synthetic: true, question: "Why HBAR?" });
+});
+
+test("only the broker can buy an Ask: anyone else gets 403 and the way to ask, before any 402 (BMC-92)", async (t) => {
+  const sql = await published();
+  t.after(() => sql.close());
+  const { calls, seller } = blocky402Stub();
+  const seen: string[] = [];
+  const deps = depsFor(sql, seller, openAiStub("unused", seen));
+  const refused = [
+    await handlePaid(askRequest({ [BROKER_HEADER]: "" }), LISTING, "ask", deps),
+    await handlePaid(askRequest({ [BROKER_HEADER]: "a-guess" }), LISTING, "ask", deps),
+    await handlePaid(askRequest({ [BROKER_HEADER]: BROKER_KEY.slice(0, -1) + (BROKER_KEY.endsWith("0") ? "1" : "0") }), LISTING, "ask", deps), // one character off
+    await handlePaid(askRequest(), LISTING, "ask", { ...deps, brokerKey: null }), // no broker key on the server: no Asks at all
+  ];
+  for (const response of refused) {
+    assert.equal(response.status, 403);
+    assert.equal(response.headers.get("PAYMENT-REQUIRED"), null);
+    assert.match(String(((await response.json()) as { error?: string }).error), /through the broker: POST \/api\/broker\/ask/);
+  }
+  assert.deepEqual(seen, []);
+  assert.equal(calls.length, 0);
+  // The broker gets its 402 as before.
+  assert.equal((await handlePaid(askRequest(), LISTING, "ask", deps)).status, 402);
 });
 
 test("no payment gets a 402 with the ENS price and payTo, and never a node body", async (t) => {

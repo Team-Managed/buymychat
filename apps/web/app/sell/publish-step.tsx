@@ -186,7 +186,7 @@ export default function PublishStep({ draft, chats, seller, device, onSettings, 
       <p className={styles.panelIntro}>This browser signs what it publishes, then MetaMask writes the listing&apos;s ENS records on Sepolia. Leave a price empty to not sell that product.</p>
 
       <div className={styles.priceRow}>
-        {([["askPrice", "Ask", "one question, answered with citations"], ["packPrice", "Pack", "every node as Markdown and JSON"], ["chatsPrice", "Chats", "the redacted full chats"]] as const).map(([key, name, hint]) => (
+        {([["askPrice", "Ask", "what the broker pays you per answer"], ["packPrice", "Pack", "every node as Markdown and JSON"], ["chatsPrice", "Chats", "the redacted full chats"]] as const).map(([key, name, hint]) => (
           <label key={key} className={styles.priceField}>
             <span>{name}<small>{hint}</small></span>
             <span className={styles.priceInput}>

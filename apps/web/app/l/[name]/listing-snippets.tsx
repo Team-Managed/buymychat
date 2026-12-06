@@ -7,13 +7,10 @@ import "../../home.css";
 // "Use it from anywhere": the same listing from the CLI, the MCP and any x402 agent (Agent context 7.16), in the
 // landing page's access cards. Only the products on sale get a snippet.
 
-const QUESTION = "What did you decide, and why?";
-
 export default function ListingSnippets({ listing, prices }: { listing: string; prices: Prices }) {
   const products = (["pack", "chats"] as const).filter((product) => prices[product]);
-  const paidPath = prices.ask ? `/api/l/${listing}/ask` : products[0] ? `/api/l/${listing}/${products[0]}` : null;
-  const askBody = `-H "Content-Type: application/json" -d '{"question":"${QUESTION}"}'`;
-  const curl = paidPath && (prices.ask ? `curl -i -X POST ${publicApiBase}${paidPath} ${askBody}` : `curl -i ${publicApiBase}${paidPath}`);
+  // Questions go to the broker (BMC-92) through the page's "Ask the broker" link, so these show the listing's own products.
+  const curl = products[0] ? `curl -i ${publicApiBase}/api/l/${listing}/${products[0]}` : null;
   if (!curl) return null;
   return (
     <section className="access-section" aria-labelledby="anywhere-title">
@@ -30,13 +27,11 @@ export default function ListingSnippets({ listing, prices }: { listing: string; 
         <article className="access-card access-card--cli">
           <span className="access-card-index">02 / CLI</span>
           <h3>CLI</h3>
-          {prices.ask ? <CopyCommand command={`buymychat ask ${listing} "${QUESTION}"`} /> : null}
           {products.map((product) => <CopyCommand key={product} command={`buymychat buy ${listing} ${product}`} />)}
         </article>
         <article className="access-card access-card--mcp">
           <span className="access-card-index">03 / MCP</span>
           <h3>MCP</h3>
-          {prices.ask ? <CopyCommand command={`ask({ question: "${QUESTION}", listing: "${listing}" })`} /> : null}
           {products.map((product) => <CopyCommand key={product} command={`buy({ listing: "${listing}", product: "${product}" })`} />)}
         </article>
         <article className="access-card access-card--x402">

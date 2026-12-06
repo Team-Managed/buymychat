@@ -53,7 +53,7 @@ claude mcp add buymychat -e BUYMYCHAT_DEVICE=mcp-buyer -- npx -y buymychat-mcp
 
 ## Sample question
 
-> Search BuyMyChat for x402 payments on Hedera, then ask the best listing: why does a new pocket's first payment fail, and how was it fixed?
+> Ask BuyMyChat: why does a new pocket's first payment fail on x402 with Hedera, and how was it fixed?
 
 `search` and `preview` are free. Asking or buying needs a connected device first. Ask your agent to connect BuyMyChat, and it calls `connect`, which opens a page on `127.0.0.1` where you use MetaMask to:
 
@@ -86,7 +86,7 @@ Every sale pays your own `<label>.buymychat.eth` name, so no tool asks for a pay
 | `topup({ hbar? })` | With `hbar`, moves that much from the refill budget you set in MetaMask into the pocket, with no popup, so your agent keeps buying on its own. It refuses more than the budget holds and never changes the spend cap. Without `hbar`, a local link where MetaMask tops up the pocket |
 | `search({ query, project? })` | Listings that match, each with its seller, its project and the products on sale with their USD prices |
 | `preview({ listing })` | Free: every node's title and type, the edges, the prices, and the Chats datasheet when Chats is on sale |
-| `ask({ question, listing? })` | One paid answer, with citations, from a listing, or from the Broker across all listings when no listing is given |
+| `ask({ question })` | One paid answer, with citations: the Broker buys Asks from the best listings and merges them. Listings sell Asks only through the Broker |
 | `buy({ listing, product, agent? })` | Buys a Pack (`pack`) or the redacted full chats (`chats`). A Pack is installed for your coding agent: a Claude Code skill in `.claude/skills/<name>/SKILL.md` (the default when the project has `.claude/`), or `.buymychat/packs/<name>.md` with one pointer line in `AGENTS.md` for Codex and Antigravity. Chats go to `.buymychat/chats/` |
 | `balance()` | The pocket's balance, its refill budget, what this session spent, and how to top up |
 | `download({ listing, product, agent? })`, `purchases()` | Download a Pack or Chats again for free, at its current version, from any device of the wallet that bought it; and that wallet's purchases. `buy` does the same when the wallet already bought it, so nobody pays twice |

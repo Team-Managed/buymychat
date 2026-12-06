@@ -64,13 +64,12 @@ server.registerTool(
 server.registerTool(
   "ask",
   {
-    description: "Ask one question, paid from this device's pocket. With a listing, that listing answers from its nodes with citations; without one, the Broker asks the best listings and merges their answers. The price comes from ENS and is checked before paying.",
+    description: "Ask one question, paid from this device's pocket. The Broker finds the listings that cover it, buys an answer from each (paying their sellers), and merges them into one cited answer. Listings sell Asks only through the Broker, so there's no listing input: to get one listing's knowledge, buy its Pack. The price comes from ENS and is checked before paying.",
     inputSchema: {
       question: z.string().describe("At most 2,000 characters"),
-      listing: listing.optional(),
     },
   },
-  ({ question, listing }) => reply(() => buyer.ask(question, listing)),
+  ({ question }) => reply(() => buyer.ask(question)),
 );
 
 const agent = z.enum(["claude-code", "codex", "antigravity"]).optional().describe("The coding agent to install a Pack for. Default: claude-code when the project has a .claude folder, else codex (AGENTS.md)");

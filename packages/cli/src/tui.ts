@@ -232,10 +232,10 @@ export async function runTui(base: Context = defaultContext()): Promise<number> 
       const listing = await ask(select({ message: "Pick a listing", options: results.map((r) => ({ value: String(r.listing), label: `${ens(safe(String(r.listing)))}  ${safe(String(r.title))}` })) }));
       await show(["preview", listing], "Preview");
       for (;;) {
-        const action = await ask(select({ message: "Now", options: [{ value: "ask", label: "Ask a question" }, { value: "pack", label: "Buy the Pack" }, { value: "chats", label: "Buy the Chats" }, { value: "back", label: "Back to the menu" }] }));
+        // Questions go to the Broker from the menu (BMC-92); a listing sells its Pack and Chats here.
+        const action = await ask(select({ message: "Now", options: [{ value: "pack", label: "Buy the Pack" }, { value: "chats", label: "Buy the Chats" }, { value: "back", label: "Back to the menu" }] }));
         if (action === "back") return;
-        if (action === "ask") await show(["ask", listing, await ask(text({ message: "Your question", validate: (v) => (v?.trim() ? undefined : "Ask something.") }))], "Answer");
-        else await show(["buy", listing, action], "Bought");
+        await show(["buy", listing, action], "Bought");
       }
     },
   };
@@ -250,7 +250,7 @@ export async function runTui(base: Context = defaultContext()): Promise<number> 
       message: connected ? `Connected as ${who}. What next?` : "Not connected yet. What next?",
       options: [
         ...(connected ? [] : [{ value: "connect", label: "Setup · Connect", hint: "MetaMask and this device; a name only to sell, a pocket only to buy" }]),
-        { value: "search", label: "Buy · Search, preview, ask and buy" },
+        { value: "search", label: "Buy · Search, preview and buy" },
         { value: "broker", label: "Buy · Ask the Broker", hint: "one question across all listings" },
         { value: "import", label: "Sell · Import chats into a listing" },
         { value: "review", label: "Sell · Review a listing", hint: "approve or reject its nodes" },

@@ -159,8 +159,8 @@ export default function BrowserPurchaseActions({
   packPrice,
   chatsPrice,
   askUrl,
-  title = "Ask, or buy the Pack",
-  askLabel = "Ask this listing",
+  title = "Buy the Pack",
+  askLabel = "Ask the Broker",
 }: {
   listing: string;
   synthetic?: boolean;
@@ -231,7 +231,8 @@ export default function BrowserPurchaseActions({
         setSetupRequiredHbar(null);
         return;
       }
-      const url = publicApiUrl(mode === "ask" && askUrl ? askUrl : `/api/l/${encodeURIComponent(listing)}/${mode}`);
+      // Questions are sold only through the broker (BMC-92).
+      const url = publicApiUrl(mode === "ask" ? askUrl ?? "/api/broker/ask" : `/api/l/${encodeURIComponent(listing)}/${mode}`);
       const method = mode === "ask" ? "POST" : "GET";
       // A Pack or Chats GET carries this device's download signature: if the wallet bought it before, it comes back
       // free at its current version (BMC-76); otherwise the route answers with its normal 402 quote.

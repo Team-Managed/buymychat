@@ -14,7 +14,7 @@ BuyMyChat is an open market: any seller can sell chats from work they own. Every
 
 | Product | What the buyer gets |
 | --- | --- |
-| Ask | One answer to a question, cited to graph nodes |
+| Ask | One answer to a question, cited to graph nodes. Sold through the broker, which buys it from the best listings |
 | Pack | One listing's approved nodes, their links and short quotes, as JSON and as a Markdown skill |
 | Chats | The redacted full chats behind a listing, as JSONL for training coding agents. Each one is strictly redacted, reviewed in full and approved by the seller, and the listing comes with a free datasheet. Sold under the [licence](docs/licence/buymychat-chats-v1.md) (`buymychat-chats-v1`) |
 
@@ -114,7 +114,7 @@ Every flow works end to end from each client, and all of them call the same publ
 | Withdraw | `/sell` | `withdraw <label> [--chat <chatHash>]` | `withdraw` | `POST /api/withdraw` |
 | Search | `/listings` | `search <text>` | `search` (hosted MCP too) | `/api/listings?q=` |
 | Preview | `/l/<name>` | `preview <listing>` | `preview` (hosted MCP too) | `/api/l/<name>/preview` |
-| Ask | `/l/<name>`, Broker box on `/listings` | `ask [<listing>] "<question>"` | `ask` | `POST /api/l/<name>/ask`, `POST /api/broker/ask` (x402) |
+| Ask | Broker box on `/listings` | `ask "<question>"` | `ask` | `POST /api/broker/ask` (x402); a listing's `/api/l/<name>/ask` sells only to the broker |
 | Buy a Pack or Chats | `/l/<name>` | `buy <listing> pack\|chats` | `buy` | `GET /api/l/<name>/pack`, `/chats` (x402) |
 | Purchases, download again | wallet panel | `purchases`, `download` | `purchases`, `download` | `/api/sales?buyer=<wallet>` |
 
@@ -157,7 +157,7 @@ flowchart LR
 ```
 
 - **Vault** (the `@buymychat/vault` package) imports chats from Claude Code, Codex and Antigravity, through one source adapter per coding agent. Only the adapter knows that agent's file format. It strips account IDs, paths and secrets, and extracts decisions, dead ends and fixes into a graph. Every node keeps a link to the message it came from. Nothing is listed until the seller approves it, and publishing sends only approved content, signed by the seller's device key. Model calls for redaction and extraction go through our API (BMC-47), so sellers don't need their own API key.
-- **Listings** answer Asks and sell Packs and Chats behind x402 from the hosted API, which reads published content from Neon. Every sale pays the seller's name, meaning the address it resolves to. A listing stays buyable when the seller's laptop is off. Raw chats never leave the seller's own device, whether that's a laptop or a browser. Only chats the seller approves for Chats are uploaded, in their strictly redacted form.
+- **Listings** sell Packs and Chats behind x402 from the hosted API, and answer Asks for the broker only, which reads published content from Neon. Every sale pays the seller's name, meaning the address it resolves to. A listing stays buyable when the seller's laptop is off. Raw chats never leave the seller's own device, whether that's a laptop or a browser. Only chats the seller approves for Chats are uploaded, in their strictly redacted form.
 - **Broker agent** takes a buyer's question, buys only the Asks it needs from listings, and returns one cited answer. It has its own Hedera account and books every earning and spend to an HCS topic. It runs in the same hosted app.
 - **ENS**: every seller claims a free `<label>.buymychat.eth` (BMC-59); buyers need no name (BMC-90). Its ETH address is set to their wallet and locked, and every sale goes there. Each listing is a subname of its seller's name, `<label>.<seller>`, with its endpoint and prices in text records. A project is an ENS name too, with its members in `eth.buymychat.members`.
 - **Agent identity** (BMC-29): the broker and the live listing are registered in the ERC-8004 IdentityRegistry on Hedera testnet, `0x8004A818BFB912233c491871b3d84c89A494BD9e`. The broker is agent 417 and `x402-hedera-blocky402.kunal.buymychat.eth` is agent 419. Each entry's registration file is stored on-chain as a `data:` URI and names the agent's endpoint and ENS name. The broker owns its own entry, and a listing's entry belongs to the address its seller's name resolves to. Each ENS name links back to its entry with an ENSIP-25 text record, `agent-registration[<registry as ERC-7930>][<agentId>]` = `1`. `pnpm --filter @buymychat/agents agent:identity <name>` registers a new listing the same way. It's a dry run until you add `--send`.
@@ -166,7 +166,9 @@ flowchart LR
 
 ## Economic model
 
-**Buyer to seller.** Every Ask, Pack and Chats sale is one x402 payment on Hedera testnet, in HBAR at the current USD rate, for the USD price in the listing's ENS records. It pays the seller in full, to the address `<seller>.buymychat.eth` resolves to. That address is set to the seller's wallet when they claim the name, and it's locked. There's no per-listing payout record, no shared team payout and no platform fee. Forks and royalty splits were dropped on Dec 5: forking can't be detected, so royalties would only reach sellers whose buyers choose to share. Blocky402 pays the Hedera transaction fee as the x402 facilitator.
+**Buyer to seller.** Every Pack and Chats sale is one x402 payment on Hedera testnet, in HBAR at the current USD rate, for the USD price in the listing's ENS records. It pays the seller in full, to the address `<seller>.buymychat.eth` resolves to. That address is set to the seller's wallet when they claim the name, and it's locked. There's no per-listing payout record, no shared team payout and no platform fee. Forks and royalty splits were dropped on Dec 5: forking can't be detected, so royalties would only reach sellers whose buyers choose to share. Blocky402 pays the Hedera transaction fee as the x402 facilitator.
+
+**Asks go through the broker.** Our server runs the model behind every answer and pays for it, so buyers can't ask one listing directly: they ask the broker, which buys Asks from listings at each seller's Ask price, paying them in full, and keeps the difference. A listing's Ask route sells only to the broker.
 
 **Buyer to broker to listings.** The broker sells one cited answer for the price in `broker.buymychat.eth`'s ENS records (today $0.05). Before it takes the payment, it prices the best-matching listings and picks up to three Asks that fit in 70% of that price. It buys them over x402 like any outside agent, merges the answers with `gpt-6-luna`, and keeps the difference. If nothing can sell, the buyer isn't charged. If nothing answers, the buyer is paid back. The broker is paid the same way as a seller, at `broker.buymychat.eth`'s address, and it books every earning and spend to an HCS ledger topic.
 
