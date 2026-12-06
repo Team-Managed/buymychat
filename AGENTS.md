@@ -44,27 +44,28 @@ Specs, prompts and planning artifacts belong in the repo (`docs/specs/`, BMC-45)
 
 ## Names
 
-We use one word for each thing, the same in the UI, CLI, MCP, API, ENS, database and code (decided Dec 5). The full list, how the things relate, and the old-to-new map are in the Agent context doc, section 9. The core words are seller, buyer, wallet, device, pocket, chat, node, listing, project and member, and the three products Ask, Pack and Chats. Code merged before Dec 5 still uses some old names until BMC-49's rename pass lands. Write new code, copy and docs with the new names. Where a command or route still has its old name in today's code, write the new name and mark today's ("`vault ingest` today, `buymychat import` from BMC-64").
+We use one word for each thing, the same in the UI, CLI, MCP, API, ENS, database and code (decided Dec 5). The full list, how the things relate, and the old-to-new map are in the Agent context doc, section 9. The core words are seller, buyer, wallet, device, pocket, chat, node, listing, project and member, and the three products Ask, Pack and Chats. BMC-49's rename pass has landed, so code, commands and routes use these names. Write new code, copy and docs with them too.
 
 - **Listing:** the unit for sale. Its scope is the seller's choice: one feature, one fix or a whole small project. Its label is its id from the first import, it's a draft until published, and its ENS name is `<label>.<seller>`. "Feature" is plain English only, never an element, and new code doesn't write `eth.buymychat.feature`.
 - **Project:** optional for a listing. If a listing names a project, its seller must be a member, listed in the project's `eth.buymychat.members`. Owners are no exception: they add themselves.
 - **Chat id:** a hash of the source agent plus that agent's own session id, read from inside the file (Claude Code writes `sessionId` on every line), never from the file name (BMC-49).
-- **Kept on purpose:** the package `@buymychat/vault` (folder `packages/vault`, browser entry `@buymychat/vault/core`). It's the seller-side library that imports, redacts, extracts, reviews and publishes chats. "vault" is only a package name. The CLI command becomes `buymychat` in BMC-64; until then it's still `vault`, and after that `vault` stays as an alias.
+- **Kept on purpose:** the package `@buymychat/vault` (folder `packages/vault`, browser entry `@buymychat/vault/core`). It's the seller-side library that imports, redacts, extracts, reviews and publishes chats. "vault" is only a package name. The CLI command is `buymychat` (BMC-64); inside this repo `pnpm vault …` still runs it.
 - **Any coding agent:** chats come from Claude Code, Codex, Antigravity and others through one source adapter per agent. Only the adapter uses that agent's own field names (such as Claude Code's `sessionId`).
 
 ## Repo
 
 | Path | What's in it |
 | --- | --- |
-| `packages/vault` | Chat import, redaction, graph extraction and publish (`vault publish` today, `buymychat publish` from BMC-64; working graph in `data/graph.sqlite`, gitignored) |
+| `packages/vault` | Chat import, redaction, graph extraction and publish (working graph in `data/graph.sqlite`, gitignored) |
 | `packages/agents` | Paid listing routes, broker, x402, Hedera, HCS ledgers, ENS helpers, the server-only Neon store (`import "server-only"`), hosted model calls |
-| `packages/wallet` | Device keys, pockets, x402 payments and the local page `vault login` serves (`buymychat connect` from BMC-64); `@buymychat/wallet/browser` is the web app's entry (BMC-58) |
+| `packages/wallet` | Device keys, pockets, x402 payments and the local page `buymychat connect` serves; `@buymychat/wallet/browser` is the web app's entry (BMC-58) |
 | `packages/governed` | ParticleCS demo: a Bloxchain account governs a name's ENS records (scripts only, BMC-55) |
-| `packages/mcp` | The `buymychat-mcp` server (npm): buyer tools and `connect` (BMC-23); seller tools (BMC-65) |
+| `packages/cli` | The `buymychat` CLI: a menu plus Setup, Sell and Buy commands (BMC-64) |
+| `packages/mcp` | The `buymychat-mcp` server: onboarding, buyer and seller tools (BMC-23, BMC-65). The hosted read-only MCP is `apps/web/app/api/mcp` (BMC-82) |
 | `apps/web` | Next.js on Vercel: three pages (landing `/`, listings `/listings` with each listing's page `/l/<name>`, and sell `/sell`) and a wallet panel (BMC-22, BMC-39, BMC-43, BMC-63), plus the public API under `/api`. Selling runs in the seller's browser. Only `/kit` and `/kit/browser-check` are local |
 
 The published copy of each listing lives in Neon Postgres, and only `POST /api/publish` writes it. No database credentials ever go on a seller's laptop. Since BMC-47, sellers don't need an OpenAI key either; team members may still set one locally for development.
 
-Every flow (onboarding, selling and buying, Chats included) must work from every client: web, CLI and MCP (being built in BMC-43 and BMC-57 to BMC-67). Raw chats never reach our server from any of them. Buyers and sellers onboard the same way: connect MetaMask, claim their own `<label>.buymychat.eth` (BMC-59), connect this device, then top up. The name's ETH address is set to their wallet and locked, and every sale pays that address. Only agents that pay x402 directly skip onboarding; they buy without a name and pay per download. The per-client table is in the Agent context doc, section 7.16.
+Every flow (onboarding, selling and buying, Chats included) must work from every client: web, CLI and MCP. Raw chats never reach our server from any of them. Buyers and sellers onboard the same way: connect MetaMask, claim their own `<label>.buymychat.eth` (BMC-59), connect this device, then top up. The name's ETH address is set to their wallet and locked, and every sale pays that address. Only agents that pay x402 directly skip onboarding; they buy without a name and pay per download. The per-client table is in the Agent context doc, section 7.16.
 
 Requires Node 22 or later and pnpm. Run `pnpm install`, copy `.env.example` to `.env`, and fill it in locally. Each package adds its own `tsconfig.json` (extending `../../tsconfig.base.json`) and its `typecheck` and `test` scripts. Tests use `node:test`.
