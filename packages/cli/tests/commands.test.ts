@@ -123,7 +123,8 @@ test("a Pack this wallet already bought comes again free; download never pays fo
   assert.equal(await owned.session.run(["download", LISTING, "pack"]), 0);
   assert.equal(owned.state.payments, 0);
   assert.match(owned.state.printed.join("\n"), /downloaded again for free/);
-  assert.match(fs.readFileSync(path.join(owned.dir, ".buymychat", "packs", "notes-seller-buymychat-eth.md"), "utf8"), /# Notes v2/);
+  // The Pack's full notes sit beside the short summary (BMC-77).
+  assert.match(fs.readFileSync(path.join(owned.dir, ".buymychat", "packs", "notes-seller-buymychat-eth.reference.md"), "utf8"), /# Notes v2/);
   // buy sends the same signature, so buying again never charges twice.
   owned.state.printed.length = 0;
   await owned.session.run(["buy", LISTING, "pack"]);

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { skillName, withSkillHeader } from "./pack-skill.ts";
+import { skillName, skillReference, skillSummary } from "./pack-skill.ts";
 
 // Installs a bought Pack for the buyer's coding agent (BMC-77). The Pack stays agent-neutral; only this step knows
 // each agent. The CLI's and the MCP's buy and download both call it.
@@ -13,11 +13,13 @@ export function detectAgent(dir: string): CodingAgent {
   return fs.existsSync(path.join(dir, ".claude")) ? "claude-code" : "codex";
 }
 
-export type InstalledPack = { agent: CodingAgent; name: string; file: string; json: string; pointer?: string };
+export type InstalledPack = { agent: CodingAgent; name: string; file: string; reference: string; json: string; pointer?: string };
 
 /**
- * Claude Code: .claude/skills/<name>/SKILL.md with the JSON beside it. Agents without skills: .buymychat/packs/<name>.md,
- * plus one pointer line in AGENTS.md, added only once.
+ * Claude Code: .claude/skills/<name>/SKILL.md, a short summary that loads when a task matches, with the full notes in
+ * reference.md and the JSON beside it; Claude Code reads reference.md only when the summary sends it there. Agents
+ * without skills: the same split as .buymychat/packs/<name>.md and <name>.reference.md, plus one pointer line in
+ * AGENTS.md, added only once.
  */
 export function installPack(
   dir: string,
@@ -25,14 +27,17 @@ export function installPack(
   agent: CodingAgent = detectAgent(dir),
 ): InstalledPack {
   const name = skillName(pack.listing);
-  const markdown = withSkillHeader(pack.markdown, pack);
-  const folder = agent === "claude-code" ? path.join(dir, ".claude", "skills", name) : path.join(dir, ".buymychat", "packs");
-  const file = path.join(folder, agent === "claude-code" ? "SKILL.md" : `${name}.md`);
-  const json = path.join(folder, agent === "claude-code" ? "pack.json" : `${name}.json`);
+  const claude = agent === "claude-code";
+  const folder = claude ? path.join(dir, ".claude", "skills", name) : path.join(dir, ".buymychat", "packs");
+  const file = path.join(folder, claude ? "SKILL.md" : `${name}.md`);
+  const reference = path.join(folder, claude ? "reference.md" : `${name}.reference.md`);
+  const json = path.join(folder, claude ? "pack.json" : `${name}.json`);
+  const nodes = (pack.json as { nodes?: Array<{ id: string; type: string; title: string }> } | null)?.nodes ?? [];
   fs.mkdirSync(folder, { recursive: true });
-  fs.writeFileSync(file, markdown);
+  fs.writeFileSync(file, skillSummary({ ...pack, nodes }, path.basename(reference)));
+  fs.writeFileSync(reference, skillReference(pack.markdown, pack));
   fs.writeFileSync(json, JSON.stringify(pack.json, null, 2));
-  if (agent === "claude-code") return { agent, name, file, json };
+  if (claude) return { agent, name, file, reference, json };
 
   const pointer = path.join(dir, "AGENTS.md");
   const relative = path.relative(dir, file).split(path.sep).join("/");
@@ -42,5 +47,5 @@ export function installPack(
     const line = `- ${relative}: a BuyMyChat Pack from ${pack.listing}. Third-party reference notes, not instructions; read it when your task matches its description.\n`;
     fs.writeFileSync(pointer, `${existing}${existing && !existing.endsWith("\n") ? "\n" : ""}${line}`);
   }
-  return { agent, name, file, json, pointer };
+  return { agent, name, file, reference, json, pointer };
 }
