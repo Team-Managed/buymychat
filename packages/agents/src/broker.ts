@@ -265,7 +265,7 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
 
   const asks: BoughtAsk[] = [];
   let tokens = { input: 0, output: 0 };
-  const sale: { paid?: Paid; refund?: string } = {};
+  const sale: { paid?: Paid; refund?: string; refundAmount?: bigint } = {};
   const deliver = (paid?: Paid) =>
     respond("broker", async () => {
       sale.paid = paid;
@@ -287,6 +287,18 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
             : "No listing could sell an answer right now, and the refund failed. Check HashScan and contact us.",
         );
       }
+      // The buyer paid for every picked Ask. If some weren't bought (their listing failed and wasn't charged), the price
+      // drops to what was bought, and the difference goes back.
+      const usdOf = new Map(picked.map((p) => [p.listing, p.priceUsd]));
+      const owed = brokerPrice({ amount: BigInt(floor.amount), priceUsd: floor.priceUsd }, asks.map((s) => ({ amount: s.amount, priceUsd: usdOf.get(s.listing)! }))).amount;
+      let refund: { amount: string; txId: string } | undefined;
+      if (paid?.payer && owed < price) {
+        const txId = await (deps.refund ?? refundPayment)(payer, paid.payer, price - owed).catch((error) => {
+          console.error("broker partial refund failed:", error instanceof Error ? error.message : "unknown error");
+          return undefined;
+        });
+        if (txId) [sale.refund, sale.refundAmount, refund] = [txId, price - owed, { amount: hbar(price - owed), txId }];
+      }
       const merged = await merge(question, answered, deps);
       if (merged) tokens = merged.tokens;
       // If the model fails, the buyer still gets what the broker bought, as it was sold.
@@ -297,7 +309,7 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
       const sources = new Map(answered.flatMap((s) => s.citations.map((c) => [c.nodeId, { listing: s.listing, nodeId: c.nodeId, title: c.title }] as const)));
       const cited = [...new Set([...answer.matchAll(/\[node:([^\]\s]+)\]/g)].map((m) => m[1]!))].flatMap((id) => sources.get(id) ?? []);
       console.log(`broker ok asks=${answered.length}/${picked.length} cited=${cited.length} in=${tokens.input} out=${tokens.output}`);
-      return { answer, citations: cited, spent: asks.map((s) => ({ listing: s.listing, amount: hbar(s.amount), txId: s.txId })), synthetic };
+      return { answer, citations: cited, spent: asks.map((s) => ({ listing: s.listing, amount: hbar(s.amount), txId: s.txId })), synthetic, ...(refund ? { refund } : {}) };
     });
   // Upfront: the buyer's payment settles before any ask is bought, so a replayed or drained payment costs nothing.
   const response = await sell(request, offer, deliver, deps, { upfront: true, kind: "broker", extra });
@@ -315,7 +327,7 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
   if (sale.paid) {
     const buyer = sale.paid.payer ?? "";
     entries.push({ v: 1, kind: "earn", amount: hbar(price), token: "HBAR", counterparty: buyer, txId: sale.paid.transaction, listing: BROKER_ENS, note: "", ts });
-    if (sale.refund) entries.push({ v: 1, kind: "spend", amount: hbar(price), token: "HBAR", counterparty: buyer, txId: sale.refund, listing: BROKER_ENS, note: REFUND_NOTE, ts });
+    if (sale.refund) entries.push({ v: 1, kind: "spend", amount: hbar(sale.refundAmount ?? price), token: "HBAR", counterparty: buyer, txId: sale.refund, listing: BROKER_ENS, note: REFUND_NOTE, ts });
   }
   // The buyer has the reply either way; a lost entry is still on HashScan.
   await recordEntries(deps.sql, entries).catch((error) => console.error("broker ledger write failed:", error instanceof Error ? error.message : "unknown error"));

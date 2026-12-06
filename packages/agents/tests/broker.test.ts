@@ -76,15 +76,18 @@ function openAiStub(merged: string, seen: string[] = []): typeof fetch {
   }) as typeof fetch;
 }
 
-function setup(sql: Awaited<ReturnType<typeof published>>, options: { merged?: string; records?: typeof RECORDS; buyerSettles?: boolean; answersFail?: boolean } = {}) {
+function setup(sql: Awaited<ReturnType<typeof published>>, options: { merged?: string; records?: typeof RECORDS; buyerSettles?: boolean; answersFail?: boolean; failNode?: string } = {}) {
   const records = options.records ?? RECORDS;
   const log: string[] = [];
   const listings = blocky402Stub(BROKER_ACCOUNT, log);
   const broker = blocky402Stub("0.0.5005", log, { settles: options.buyerSettles });
   const seen: string[] = [];
+  const working = openAiStub(options.merged ?? "HBAR [node:f-hbar], fees [node:f-fees], [node:made-up].", seen);
   const model = options.answersFail
     ? ((async () => new Response("{}", { status: 500 })) as typeof fetch)
-    : openAiStub(options.merged ?? "HBAR [node:f-hbar], fees [node:f-fees], [node:made-up].", seen);
+    : options.failNode // one listing's answer fails: its node's text reaches the model only in its own Ask
+      ? ((async (url: string, init: RequestInit) => (String(init.body).includes(options.failNode!) ? new Response("{}", { status: 500 }) : working(url, init))) as typeof fetch)
+      : working;
   const openAi = { apiKey: "server-key", fetchFn: model, maxRetries: 0 };
   // The broker's secret; listings sell Asks only to requests carrying the key derived from it (BMC-92).
   const brokerEnv = { BROKER_ACCOUNT_ID: BROKER_ACCOUNT, BROKER_PRIVATE_KEY: generatePrivateKey() };
@@ -322,4 +325,40 @@ test("ledger amounts are exact HBAR, and totals cover every entry", async (t) =>
   assert.equal(ledger.entries.length, 3);
   assert.equal(ledger.entries[0]!.ts, at);
   assert.deepEqual(ledger.totals, { token: "HBAR", earn: "0.50000000", spend: "0.20000000", offchain_cost: "0.00000001", net: "0.29999999" });
+});
+
+test("if some picked Asks fail after the buyer paid, the price drops to what was bought and the difference is refunded (BMC-93 review)", async (t) => {
+  const sql = await published();
+  t.after(() => sql.close());
+  const { deps, refunds } = setup(sql, { failNode: "f-costly" }); // the $0.04 listing's answer model fails, so it isn't charged
+  const offered = decodePaymentRequiredHeader((await handleBrokerAsk(ask({ question: "Paying HBAR on Hedera" }), deps)).headers.get("PAYMENT-REQUIRED")!);
+  assert.equal(offered.accepts[0]!.amount, PRICE_OF_THREE);
+  const response = await handleBrokerAsk(ask({ question: "Paying HBAR on Hedera" }, { "PAYMENT-SIGNATURE": paymentFor(offered.accepts[0]!) }), deps);
+  const body = await response.json();
+
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.spent.length, 2);
+  // Two $0.01 Asks cost the floor, 111,160,516 tinybars, so the rest of what was paid goes back.
+  const back = BigInt(PRICE_OF_THREE) - 111_160_516n;
+  assert.deepEqual(refunds, [["0.0.5005", back]]);
+  assert.deepEqual(body.refund, { amount: hbar(back), txId: "0.0.11702582@1796457999.000000001" });
+  const ledger = await readLedger(sql);
+  const refundEntry = ledger.entries.find((e) => e.kind === "spend" && e.counterparty === "0.0.5005");
+  assert.equal(refundEntry?.amount, hbar(back));
+});
+
+test("a listing whose price changes between the 402 and the paid request gets the buyer a new 402, and nothing is charged or bought", async (t) => {
+  const sql = await published();
+  t.after(() => sql.close());
+  const records = { ...RECORDS };
+  const { deps, broker, askPayments, seen } = setup(sql, { records });
+  const offered = decodePaymentRequiredHeader((await handleBrokerAsk(ask({ question: "Paying HBAR on Hedera" }), deps)).headers.get("PAYMENT-REQUIRED")!);
+  records[listing("costly")] = { ...records[listing("costly")]!, price: "0.05" };
+  const response = await handleBrokerAsk(ask({ question: "Paying HBAR on Hedera" }, { "PAYMENT-SIGNATURE": paymentFor(offered.accepts[0]!) }), deps);
+
+  assert.equal(response.status, 402);
+  assert.deepEqual(broker.calls, []);
+  assert.deepEqual(askPayments, []);
+  assert.deepEqual(seen, []);
+  assert.deepEqual((await readLedger(sql)).entries, []);
 });
