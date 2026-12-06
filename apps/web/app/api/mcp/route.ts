@@ -52,8 +52,9 @@ async function prices(listing: string) {
  * listing's ENS url record, which the seller writes freely and could point anywhere.
  */
 function paidRoute(origin: string, listing: string, product: "ask" | "pack" | "chats") {
-  const url = `${origin}/api/l/${listing}/${product}`;
-  return product === "ask" ? { method: "POST", url, body: { question: "<your question>" } } : { method: "GET", url };
+  // Asks are sold through the broker (BMC-92), which buys them from the best listings.
+  if (product === "ask") return { method: "POST", url: `${origin}/api/broker/ask`, body: { question: "<your question>" } };
+  return { method: "GET", url: `${origin}/api/l/${listing}/${product}` };
 }
 
 function server(origin: string): McpServer {
@@ -146,7 +147,7 @@ function server(origin: string): McpServer {
   mcp.registerTool(
     "how_to_buy",
     {
-      description: `How to buy one product of a listing: its paid route, its USD price, and three ways to pay (the buymychat-mcp package, the buymychat CLI, or x402 directly). It never pays. Ask is one answered question, Pack all the nodes as one file, Chats the redacted full chats. ${FREE}`,
+      description: `How to buy one product of a listing: its paid route, its USD price, and three ways to pay (the buymychat-mcp package, the buymychat CLI, or x402 directly). It never pays. Ask is one answered question, sold through the broker, which buys it from the best listings; Pack is all the nodes as one file; Chats the redacted full chats. ${FREE}`,
       inputSchema: { listing, product: z.enum(["ask", "pack", "chats"]) },
     },
     async ({ listing: name, product }) => {
@@ -168,17 +169,17 @@ function server(origin: string): McpServer {
             way: "buymychat-mcp, for any MCP client",
             // Any name works; buymychat may already be this hosted server, and the package does everything it does.
             install: "claude mcp add buymychat-local -- npx -y buymychat-mcp",
-            then: product === "ask" ? `ask({ listing: "${page.name}", question })` : `buy({ listing: "${page.name}", product: "${product}" })`,
+            then: product === "ask" ? "ask({ question })" : `buy({ listing: "${page.name}", product: "${product}" })`,
             note: "Connect once with MetaMask (a free <label>.buymychat.eth name and a small Hedera pocket); it then pays from the pocket under a spend cap, and checks the price against ENS first.",
           },
           {
             way: "buymychat CLI",
-            command: product === "ask" ? `npx -y buymychat ask ${page.name} "<question>"` : `npx -y buymychat buy ${page.name} ${product}`,
+            command: product === "ask" ? 'npx -y buymychat ask "<question>"' : `npx -y buymychat buy ${page.name} ${product}`,
           },
           {
             way: "x402 directly, for an agent with its own Hedera account",
             steps: [
-              `${route.method} ${route.url} answers 402 with a PAYMENT-REQUIRED header (x402 v2: HBAR on hedera:testnet, paying ${page.seller}'s address).`,
+              `${route.method} ${route.url} answers 402 with a PAYMENT-REQUIRED header (x402 v2: HBAR on hedera:testnet, paying ${product === "ask" ? "broker.buymychat.eth" : page.seller}'s address).`,
               "Sign that payment with an x402 client (for example @x402/core with @x402/hedera).",
               "Send the same request again with the PAYMENT-SIGNATURE header. The reply is the product, and PAYMENT-RESPONSE holds the Hedera transaction.",
             ],

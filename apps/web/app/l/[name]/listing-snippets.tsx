@@ -11,7 +11,8 @@ const QUESTION = "What did you decide, and why?";
 
 export default function ListingSnippets({ listing, prices }: { listing: string; prices: Prices }) {
   const products = (["pack", "chats"] as const).filter((product) => prices[product]);
-  const paidPath = prices.ask ? `/api/l/${listing}/ask` : products[0] ? `/api/l/${listing}/${products[0]}` : null;
+  // Asks are sold through the broker (BMC-92), so the Ask snippets ask it, not this listing.
+  const paidPath = prices.ask ? "/api/broker/ask" : products[0] ? `/api/l/${listing}/${products[0]}` : null;
   const askBody = `-H "Content-Type: application/json" -d '{"question":"${QUESTION}"}'`;
   const curl = paidPath && (prices.ask ? `curl -i -X POST ${publicApiBase}${paidPath} ${askBody}` : `curl -i ${publicApiBase}${paidPath}`);
   if (!curl) return null;
@@ -30,13 +31,13 @@ export default function ListingSnippets({ listing, prices }: { listing: string; 
         <article className="access-card access-card--cli">
           <span className="access-card-index">02 / CLI</span>
           <h3>CLI</h3>
-          {prices.ask ? <CopyCommand command={`buymychat ask ${listing} "${QUESTION}"`} /> : null}
+          {prices.ask ? <CopyCommand command={`buymychat ask "${QUESTION}"`} /> : null}
           {products.map((product) => <CopyCommand key={product} command={`buymychat buy ${listing} ${product}`} />)}
         </article>
         <article className="access-card access-card--mcp">
           <span className="access-card-index">03 / MCP</span>
           <h3>MCP</h3>
-          {prices.ask ? <CopyCommand command={`ask({ question: "${QUESTION}", listing: "${listing}" })`} /> : null}
+          {prices.ask ? <CopyCommand command={`ask({ question: "${QUESTION}" })`} /> : null}
           {products.map((product) => <CopyCommand key={product} command={`buy({ listing: "${listing}", product: "${product}" })`} />)}
         </article>
         <article className="access-card access-card--x402">

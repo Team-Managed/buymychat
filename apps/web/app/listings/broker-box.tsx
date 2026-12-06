@@ -10,9 +10,9 @@ import styles from "./listing.module.css";
 
 export default function BrokerBox({ price, maxSpendUsd, ledgerTopic }: { price: number | null; maxSpendUsd: number; ledgerTopic: string | null }) {
   return (
-    <aside className={styles.broker} aria-label="The Broker">
+    <aside className={styles.broker} id="broker" aria-label="The Broker">
       {price === null ? (
-        <EmptyState title="The Broker can't take questions right now" description="Its price couldn't be read from ENS. Try again in a moment, or ask a listing directly from its page." />
+        <EmptyState title="The Broker can't take questions right now" description="Its price couldn't be read from ENS. Try again in a moment." />
       ) : (
         <BrowserPurchaseActions
           listing={BROKER}
