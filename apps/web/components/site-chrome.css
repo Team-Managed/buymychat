@@ -21,15 +21,14 @@
   min-width: max-content;
   display: inline-flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
   color: var(--foreground);
   font: 700 20px/1 var(--font-body);
-  letter-spacing: .08em;
-  text-transform: uppercase;
+  letter-spacing: -.02em;
   text-decoration: none;
 }
 
-.sharedHomeNav .home-brand img { display: block; flex: 0 0 auto; width: 64px; height: 64px; object-fit: contain; }
+.sharedHomeNav .home-brand img { display: block; flex: 0 0 auto; width: 36px; height: 36px; object-fit: contain; }
 .sharedHomeNav nav { display: flex; align-items: center; justify-content: flex-end; gap: 34px; }
 .sharedHomeNav nav a { color: var(--muted); font: 500 15px/1.4 var(--font-body); text-decoration: none; transition: color .15s ease; }
 .sharedHomeNav nav a:hover { color: var(--foreground); }
@@ -67,8 +66,8 @@
 
 @media (max-width: 700px) {
   .home-nav.sharedHomeNav { width: 100%; height: 66px; min-height: 0; margin: 0; padding: 0 16px; gap: 12px; border-radius: 0; }
-  .sharedHomeNav .home-brand { gap: 14px; font-size: 18px; }
-  .sharedHomeNav .home-brand img { width: 56px; height: 56px; }
+  .sharedHomeNav .home-brand { gap: 10px; font-size: 18px; }
+  .sharedHomeNav .home-brand img { width: 32px; height: 32px; }
   .sharedHomeNav nav { gap: 16px; }
   .sharedHomeNav nav a { font-size: 14px; }
   .home-nav.sharedHomeNav nav a:first-child { display: inline; }

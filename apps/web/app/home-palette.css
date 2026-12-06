@@ -54,3 +54,6 @@
   .home-page .built-on-group{gap:12px}
   .home-page .built-on-group ul{gap:10px 14px}
 }
+
+/* The hero line (Kunal, Dec 6): bigger, bold and in the brand coral; two lines that stay clear of the pixel art. */
+.hero-copy .hero-lede{max-width:520px;margin:20px auto 28px;color:var(--brand-red);font-size:clamp(18px,1.6vw,22px);font-weight:700;line-height:1.4}

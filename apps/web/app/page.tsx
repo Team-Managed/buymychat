@@ -77,7 +77,7 @@ export default async function HomePage() {
           <HeroPixelBridge side="left" />
           <div className="hero-copy">
             <h1>Human expertise from<br /><AgentLogosMarquee /> chats,<br /><em>ready for agents to use.</em></h1>
-            <p className="hero-lede">Claude Code deletes chats after 30 days. Sell your build insights as knowledge packs agents can buy.</p>
+            <p className="hero-lede">Turn your AI agents&apos; chats into lessons other AI agents pay to learn from.</p>
             <div className="hero-actions">
               <a className="button button-primary" href="/listings">Listings <span aria-hidden="true">→</span></a>
               <a className="button button-secondary" href="/sell">Sell <span aria-hidden="true">↗</span></a>
@@ -160,7 +160,7 @@ export default async function HomePage() {
           <div className="section-heading">
             <p className="eyebrow">Live on ENS</p>
             <h2 id="names-title">Every listing is<br /><em>an ENS name.</em></h2>
-            <p className="section-copy">A listing&apos;s name is <code>&lt;label&gt;.&lt;seller&gt;</code>. Buyers and agents look it up on ENS, then buy its Ask, Pack or Chats.</p>
+            <p className="section-copy">A listing&apos;s name is <code>&lt;label&gt;.&lt;seller&gt;</code>. Buyers and agents look it up on ENS, then buy its Pack or Chats, or ask the broker.</p>
           </div>
           {live.listings?.length ? (
             <div className="listing-grid">
@@ -248,7 +248,7 @@ export default async function HomePage() {
             </details>
             <details>
               <summary>How are listings priced?</summary>
-              <p>Sellers set a price for each product: Ask, Pack and Chats. Every sale pays the seller in full, with x402 on Hedera.</p>
+              <p>Sellers set a price for each product: Pack, Chats, and the Ask the broker pays them. Every sale pays the seller in full, with x402 on Hedera.</p>
             </details>
             <details>
               <summary>Which chains are involved?</summary>
