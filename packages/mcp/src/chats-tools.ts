@@ -47,7 +47,7 @@ export function createChatsTools(deps: ChatsDeps) {
         projectName: projectName(repo),
         manualRedactions: loadManualRedactions(path.join(repo, "data", "redactions.json")),
         keepTerms: loadKeepList(path.join(repo, "data", "keep.json")),
-        modelCall: deps.modelCall ?? createBrowserModelCaller({ apiUrl, owner: name, account, fetchFn: deps.fetchFn }),
+        modelCall: deps.modelCall ?? createBrowserModelCaller({ apiUrl, seller: name, account, fetchFn: deps.fetchFn }),
       });
     } catch (error) {
       if (error instanceof ChatsRefused) return { chat: found.chatHash, refused: error.message, next: "Nothing was written or uploaded. Fix what it says, then call chats_prepare again." };
