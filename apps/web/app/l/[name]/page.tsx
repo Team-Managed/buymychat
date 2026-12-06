@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { NodeTypeChip, Price, SyntheticBadge } from "@/components/ui/domain";
 import { EnsName } from "@/components/ui/ens-name";
-import { PartnerLogo, type PartnerName } from "@/components/PartnerLogo";
+import { PartnerLogo } from "@/components/PartnerLogo";
+import { AgentAvatars, CODING_AGENTS } from "@/components/AgentAvatars";
 import { Table } from "@/components/ui/components";
 import { shortenAddress } from "@/lib/format-address";
 import { maxSpendUsd } from "@/lib/api";
@@ -20,14 +21,6 @@ import { groupByType } from "./graph-data";
 
 // A newly published listing shows up within 30 seconds (Agent context 7.4).
 export const revalidate = 30;
-
-// The coding agent each chat came from (the datasheet's sources, Agent context 7.14), named and with its logo.
-const SOURCES: Record<string, [string, PartnerName]> = {
-  "claude-code": ["Claude Code", "claude"],
-  codex: ["Codex", "codex"],
-  antigravity: ["Antigravity", "antigravity"],
-  "local-agent": ["Antigravity", "antigravity"],
-};
 
 /** A title and description from the listing itself (BMC-42), with the prices of the products on sale. */
 export async function generateMetadata({ params }: { params: Promise<{ name: string }> }): Promise<Metadata> {
@@ -69,6 +62,7 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
               <b><EnsName name={seller} /></b>
               {sellerAddress ? <a className="ui-mono-link" href={`https://sepolia.etherscan.io/address/${sellerAddress}`} target="_blank" rel="noreferrer">{shortenAddress(sellerAddress)}<span className="sr-only"> on Sepolia Etherscan</span></a> : null}
             </span>
+            {listing.agents.length ? <span className={styles.nameTile}><small>Chats from</small><b><AgentAvatars agents={listing.agents} named /></b></span> : null}
             {project ? <span className={styles.nameTile}><small>Project</small><b><EnsName name={project} href={`/listings?project=${encodeURIComponent(project)}`} /></b></span> : null}
             {prices.ask ? <span><small>Broker pays</small><b><Price usd={prices.ask} /></b></span> : null}
             {prices.pack ? <span><small>Pack</small><b><Price usd={prices.pack} /></b></span> : null}
@@ -107,11 +101,11 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
               <ul className={styles.sources} aria-label="Chats by coding agent">
                 {Object.entries(listing.chats.sources).map(([source, count]) => {
                   // Sellers name the source, so only our own keys count, never inherited ones such as "constructor".
-                  const known = Object.hasOwn(SOURCES, source) ? SOURCES[source] : undefined;
+                  const known = Object.hasOwn(CODING_AGENTS, source) ? CODING_AGENTS[source] : undefined;
                   return (
                     <li key={source} className={styles.withLogo}>
-                      {known ? <PartnerLogo name={known[1]} decorative /> : null}
-                      <span>{known?.[0] ?? source}</span>
+                      {known ? <PartnerLogo name={known.logo} decorative /> : null}
+                      <span>{known?.name ?? source}</span>
                       <small>{count} {count === 1 ? "chat" : "chats"}</small>
                     </li>
                   );

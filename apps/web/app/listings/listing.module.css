@@ -30,6 +30,7 @@
 .card { display:flex; min-width:0; flex-direction:column; gap:12px; padding:20px; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface); }
 .cardTop { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:25px; }
 .nodeCount { color:var(--muted); font-size:16px; }
+.cardBadges { display:inline-flex; align-items:center; gap:8px; }
 .card h2 { margin:0; font-size:21px; line-height:1.2; letter-spacing:-.025em; }
 .card h2 a { color:var(--foreground); text-decoration:none; }
 .card h2 a:hover { color:var(--accent); }

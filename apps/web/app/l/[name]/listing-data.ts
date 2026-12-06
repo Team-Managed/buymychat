@@ -50,7 +50,7 @@ export type ChatsDatasheet = {
 export type RepoLink = GithubRef & { scope: "Listing" | "Project"; card: RepoCard | null };
 
 type Preview = {
-  listing: { listing: string; label: string; seller: string; project: string; title: string | null; synthetic: boolean; nodeCount: number };
+  listing: { listing: string; label: string; seller: string; project: string; title: string | null; synthetic: boolean; nodeCount: number; agents?: string[] };
   nodes: GraphInput["nodes"];
   edges: GraphInput["edges"];
   chats?: ChatsDatasheet;
@@ -77,6 +77,8 @@ export type ListingPage =
       prices: Prices;
       graph: GraphInput;
       nodeCount: number;
+      /** The coding agents whose chats the listing quotes (BMC-94). */
+      agents: string[];
       chats: ChatsDatasheet | null;
       repos: RepoLink[];
       links: LinkCard[];
@@ -141,6 +143,7 @@ async function readListing(nameParam: string): Promise<ListingPage> {
     },
     graph: graphInput({ nodes, edges }),
     nodeCount: summary.nodeCount,
+    agents: summary.agents ?? [],
     chats: chatsDatasheet,
     repos: await Promise.all(repoRefs.map(async ({ scope, ref }) => ({ ...ref, scope, card: await getRepoCard(`${ref.owner}/${ref.repo}`) }))),
     links,

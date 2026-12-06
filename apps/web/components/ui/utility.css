@@ -1,5 +1,5 @@
 .ui-command { display:flex; align-items:center; justify-content:space-between; gap:14px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface-raised); padding:8px 9px 8px 13px; }
-.ui-command code { overflow:auto; color:var(--foreground); font:14px ui-monospace,SFMono-Regular,Consolas,monospace; white-space:nowrap; }
+.ui-command code { overflow:auto; color:var(--foreground); font:14px ui-monospace,SFMono-Regular,Consolas,monospace; white-space:pre; }
 .ui-stat-tile { display:flex; min-height:136px; flex-direction:column; justify-content:space-between; gap:12px; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface); padding:16px; box-shadow:var(--shadow-sm); }
 .ui-stat-label,.ui-stat-source { color:var(--muted); font-size:13px; }
 .ui-stat-value { font:600 27px/1.1 var(--font-body); font-variant-numeric:tabular-nums; letter-spacing:-.04em; }
@@ -11,3 +11,8 @@
 .ui-empty-action { margin-top:14px; }
 
 @media (max-width:700px) { .ui-stat-value{font-size:23px} }
+/* A listing's coding agents (BMC-94): one logo, or overlapping circles when several agents worked on its chats. */
+.agent-avatars { display:inline-flex; align-items:center; gap:8px; }
+.agent-avatars-stack { display:inline-flex; }
+.agent-avatar { display:inline-flex; align-items:center; justify-content:center; border-radius:50%; background:#FDFCDC; box-shadow:0 0 0 2px var(--surface-raised, #111); }
+.agent-avatar + .agent-avatar { margin-left:-7px; }

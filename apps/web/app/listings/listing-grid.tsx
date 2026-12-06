@@ -3,6 +3,7 @@ import { EnsName } from "@/components/ui/ens-name";
 import { Price, SyntheticBadge } from "@/components/ui/domain";
 import { EmptyState } from "@/components/ui/utility";
 import { PartnerLogo } from "@/components/PartnerLogo";
+import { AgentAvatars } from "@/components/AgentAvatars";
 import { MAX_CARDS, type ListingsPage } from "./listings-data";
 import styles from "./listing.module.css";
 
@@ -57,7 +58,10 @@ export default function ListingGrid({ page, filters }: { page: ListingsPage; fil
               <article className={styles.card} key={card.listing}>
                 <div className={styles.cardTop}>
                   <span className={styles.nodeCount}>{card.nodeCount} nodes</span>
-                  {card.synthetic ? <SyntheticBadge /> : null}
+                  <span className={styles.cardBadges}>
+                    <AgentAvatars agents={card.agents} size={24} />
+                    {card.synthetic ? <SyntheticBadge /> : null}
+                  </span>
                 </div>
                 <h2><Link href={`/l/${encodeURIComponent(card.listing)}`}>{card.title}</Link></h2>
                 <span className={styles.withLogo}><PartnerLogo name="ens" decorative /><EnsName name={card.listing} /></span>
