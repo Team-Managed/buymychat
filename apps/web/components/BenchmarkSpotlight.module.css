@@ -1,0 +1,104 @@
+.section {
+  width: min(calc(100% - 48px), 960px);
+  margin-inline: auto;
+  padding-block: 68px;
+  border-block: 1px solid color-mix(in srgb, var(--foreground) 15%, transparent);
+}
+
+.content {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, .95fr);
+  align-items: center;
+  gap: 24px 32px;
+}
+
+.heading {
+  max-width: 500px;
+  margin: 0;
+  text-align: left;
+}
+
+.heading h2 {
+  margin: 0;
+  font-size: clamp(30px, 3.8vw, 40px);
+  font-weight: 500;
+  letter-spacing: -.065em;
+  line-height: .99;
+  white-space: nowrap;
+}
+
+.heading h2 em {
+  color: var(--mint);
+  font-family: var(--font-display-family);
+  font-weight: 400;
+}
+
+.metrics {
+  grid-column: 2;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: 28px;
+}
+
+.metric {
+  min-width: 0;
+  padding: 26px 0;
+  text-align: center;
+}
+
+.metric strong {
+  display: block;
+  width: 5.5ch;
+  margin-inline: auto;
+  color: var(--mint);
+  font-size: clamp(44px, 5vw, 52px);
+  font-weight: 600;
+  font-variant-numeric: lining-nums tabular-nums;
+  font-feature-settings: "lnum" 1, "tnum" 1;
+  letter-spacing: -.06em;
+  line-height: 1;
+  text-align: center;
+}
+
+.metric span {
+  display: block;
+  margin-top: 11px;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.foot {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 24px;
+  margin-top: 18px;
+}
+
+.foot p {
+  max-width: 600px;
+  margin: 0;
+  color: var(--subtle);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.foot a {
+  flex: none;
+}
+
+@media (max-width: 700px) {
+  .section { width: calc(100% - 36px); padding-block: 54px; }
+  .content { grid-template-columns: 1fr; gap: 24px; }
+  .heading h2 { font-size: clamp(20px, 6.5vw, 34px); }
+  .metrics { grid-column: 1; }
+  .metric { padding: 24px 16px; text-align: center; }
+  .metric strong { font-size: clamp(34px, 10vw, 48px); }
+  .foot { align-items: center; flex-direction: column; text-align: center; }
+}
