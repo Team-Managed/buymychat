@@ -70,7 +70,7 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
               {sellerAddress ? <a className="ui-mono-link" href={`https://sepolia.etherscan.io/address/${sellerAddress}`} target="_blank" rel="noreferrer">{shortenAddress(sellerAddress)}<span className="sr-only"> on Sepolia Etherscan</span></a> : null}
             </span>
             {project ? <span className={styles.nameTile}><small>Project</small><b><EnsName name={project} href={`/listings?project=${encodeURIComponent(project)}`} /></b></span> : null}
-            {prices.ask ? <span><small>Ask</small><b><Price usd={prices.ask} /></b></span> : null}
+            {prices.ask ? <span><small>Broker pays</small><b><Price usd={prices.ask} /></b></span> : null}
             {prices.pack ? <span><small>Pack</small><b><Price usd={prices.pack} /></b></span> : null}
             {prices.chats ? <span><small>Chats</small><b><Price usd={prices.chats} /></b></span> : null}
           </div>

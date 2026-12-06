@@ -104,6 +104,8 @@ test("a 402 asking more than the ENS price is refused before anything is signed"
 
 test("payTo must be the seller name's address, or (until BMC-60) the listing's own ENS payout record", async () => {
   const stranger = setup({ payTo: "0.0.999" });
+  await assert.rejects(stranger.buyer.buy(LISTING, "pack"), /isn't seller\.buymychat\.eth's address in ENS/);
+  // The Broker is held to its own name's address the same way (BMC-92: Asks go through it).
   await assert.rejects(stranger.buyer.ask("Who gets paid?"), /isn't broker\.buymychat\.eth's address in ENS/);
   assert.equal(stranger.state.payments, 0);
 

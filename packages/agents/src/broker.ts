@@ -19,7 +19,7 @@ import { rankListings } from "./store.ts";
 // The broker (BMC-15, Agent context 7.5), the agent we submit for Hedera's Most Profitable Agent prize. A buyer pays it
 // through x402 for one question. It ranks the published listings by title, buys one answer from each of the best
 // from its own Hedera account, merges them into one cited answer and keeps the difference. It buys over HTTP from
-// /api/l/<name>/ask like any outside agent, so every ask is a real x402 payment on Hedera.
+// /api/l/<name>/ask over x402 with its broker key (BMC-92: only the broker may), so every ask is a real payment on Hedera.
 // Imported as @buymychat/agents/broker, so free routes never load the Hedera SDK.
 
 /** The broker's ENS name. Its eth.buymychat.price is what a buyer pays; its ETH address must be the broker's own account. */
