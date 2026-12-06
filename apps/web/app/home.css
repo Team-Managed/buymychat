@@ -10,7 +10,7 @@
 .stats-grid{grid-template-columns:repeat(5,minmax(0,1fr))}@media(max-width:900px){.stats-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 .access-section{padding-block:56px;border-bottom:1px solid var(--home-line);background:var(--background)}
-.access-heading{margin-bottom:18px;text-align:center}
+.access-heading{margin-bottom:38px;text-align:center}
 .access-heading h2{margin:0;font-size:clamp(38px,4.6vw,54px);font-weight:500;letter-spacing:-.065em;line-height:1}
 .access-heading h2 em{color:var(--mint);font-family:var(--font-display-family);font-weight:400;letter-spacing:-.07em}
 .access-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(170px,auto));gap:12px;perspective:1100px;transform-style:preserve-3d}
@@ -24,6 +24,9 @@
 .access-card .ui-command{width:100%;max-width:100%;justify-content:center;gap:8px;margin:0;padding:6px 7px;border-color:var(--home-line);background:var(--background)}
 .access-card .ui-command code{min-width:0;flex:1;overflow:hidden;color:var(--foreground);font:clamp(8px,.72vw,10px)/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;text-align:center;white-space:normal;overflow-wrap:anywhere}
 .access-card .ui-command button{flex:none}
+.access-mcp-commands{display:grid;gap:12px;width:100%;max-width:560px;margin:4px auto 0;text-align:center}
+.access-mcp-command{display:grid;gap:6px;justify-items:center;min-width:0}
+.access-mcp-command>span{color:var(--muted);font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
 .access-card:hover{transform:none;border-color:transparent}
 .access-card:hover::before{transform:perspective(900px) rotateX(5deg) rotateY(-6deg) skewY(-1deg) translateY(-2px);box-shadow:8px 9px 0 color-mix(in srgb,var(--forest) 75%,var(--background)),12px 13px 0 color-mix(in srgb,var(--border-strong) 20%,transparent);border-color:var(--border-strong)}
 @media(max-width:700px){.access-section{padding-block:48px}.access-grid{grid-template-columns:1fr;grid-template-rows:none}.access-card{min-height:150px}.access-card-index{margin-bottom:12px}.access-card::before{transform:perspective(900px) rotateX(3deg) rotateY(-3deg) skewY(-.5deg)}.access-card:hover::before{transform:perspective(900px) rotateX(3deg) rotateY(-3deg) skewY(-.5deg) translateY(-2px)}}
