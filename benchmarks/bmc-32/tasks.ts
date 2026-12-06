@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 
 export type TaskId = "task1" | "task2" | "task3" | "task4" | "task5";
-export type AgentKind = "codex" | "antigravity";
+export type AgentKind = "codex";
 export type Condition = "cold" | "pack";
 
 export type TaskRegime =
@@ -34,7 +34,6 @@ export type ManifestEntry = {
   eventsPath?: string;
   logPath?: string;
   rolloutPath?: string;
-  transcriptPath?: string;
   prompt: string;
   promptSha256: string;
   packInstalled: boolean;

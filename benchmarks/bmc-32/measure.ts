@@ -6,7 +6,7 @@ import zlib from "node:zlib";
 import { TASKS, type AgentKind, type Condition, type ManifestEntry, type TaskId, type TaskRegime } from "./tasks.ts";
 
 // Extensive benchmark measurement & held-out evaluation suite for BMC-32.
-// Combines Codex rollout/events telemetry or Antigravity transcript telemetry with live
+// Combines Codex rollout/events telemetry with live
 // workspace checks (typecheck, agent tests, git diff, suppression/isolation hygiene,
 // and held-out acceptance suites) and aggregates group statistics (mean, sd, median, IQR).
 
@@ -542,140 +542,6 @@ function parseCodexTelemetry(entry: ManifestEntry): TelemetrySummary {
   };
 }
 
-function parseAntigravityTelemetry(entry: ManifestEntry): TelemetrySummary {
-  const lines = entry.transcriptPath && fs.existsSync(entry.transcriptPath) ? readLines(entry.transcriptPath) : [];
-  let model: string | null = null;
-  let minMs: number | null = null;
-  let maxMs: number | null = null;
-  let startedAt: string | null = null;
-  let endedAt: string | null = null;
-  let inputUncached = 0;
-  let inputCached = 0;
-  let output = 0;
-  let inferenceTurns = 0;
-  let toolCalls = 0;
-  let commandErrors = 0;
-  let webSearches = 0;
-  let packReadCount = 0;
-  let exploreRead = 0;
-  let editPatch = 0;
-  let verifyTest = 0;
-  let seq = 0;
-  let lastEditSeq = -1;
-  let lastVerifySeq = -1;
-  const errorSamples: string[] = [];
-
-  for (const line of lines) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (!isRecord(parsed)) continue;
-
-    const ms = parseIsoMs(parsed.created_at);
-    if (ms !== null) {
-      if (minMs === null || ms < minMs) {
-        minMs = ms;
-        startedAt = String(parsed.created_at);
-      }
-      if (maxMs === null || ms > maxMs) {
-        maxMs = ms;
-        endedAt = String(parsed.created_at);
-      }
-    }
-
-    if (parsed.type === "PLANNER_RESPONSE" && (parsed.source === "MODEL" || parsed.source === undefined)) {
-      inferenceTurns += 1;
-      if (typeof parsed.model === "string" && parsed.model) model = parsed.model;
-      inputUncached += num(parsed.input_tokens);
-      inputCached += num(parsed.cache_read_tokens);
-      output += num(parsed.output_tokens);
-      if (Array.isArray(parsed.tool_calls)) {
-        toolCalls += parsed.tool_calls.length;
-        for (const tc of parsed.tool_calls) {
-          seq += 1;
-          const s = JSON.stringify(tc);
-          if (/\.buymychat[\\/]+packs/i.test(s)) packReadCount += 1;
-          if (/search_web/i.test(s)) webSearches += 1;
-          else if (/write_file|edit_file/i.test(s)) {
-            editPatch += 1;
-            lastEditSeq = seq;
-          } else if (/typecheck|npm test|tsc/i.test(s)) {
-            verifyTest += 1;
-            lastVerifySeq = seq;
-          } else {
-            exploreRead += 1;
-          }
-        }
-      }
-    } else if (parsed.type === "GENERIC") {
-      const contentStr = typeof parsed.content === "string" ? parsed.content : "";
-      const nonZeroExit = /Command exited with code ([1-9]\d*)/.exec(contentStr);
-      if (parsed.status === "ERROR" || (typeof parsed.error === "string" && parsed.error.length > 0) || nonZeroExit) {
-        commandErrors += 1;
-        const errText =
-          typeof parsed.error === "string" && parsed.error
-            ? parsed.error
-            : nonZeroExit
-              ? `Command exited with code ${nonZeroExit[1]}`
-              : contentStr || "ERROR";
-        errorSamples.push(errText.replace(/\s+/g, " ").slice(0, 160));
-      }
-    }
-  }
-
-  const inputTotal = inputUncached + inputCached;
-  const total = inputTotal + output;
-  const sessionId = entry.transcriptPath ? path.basename(path.resolve(entry.transcriptPath, "../../..")) : entry.id;
-  const totalClassified = exploreRead + webSearches + editPatch + verifyTest;
-  return {
-    sessionId,
-    model,
-    effort: null,
-    startedAt,
-    endedAt,
-    wallSeconds: minMs !== null && maxMs !== null ? Number(((maxMs - minMs) / 1000).toFixed(1)) : null,
-    inferenceTurns,
-    sumToolWallSeconds: 0,
-    tokens: {
-      inputUncached,
-      inputCached,
-      inputCacheWrite: 0,
-      inputFreshTail: inputUncached,
-      inputTotal,
-      output,
-      reasoningOutput: 0,
-      total,
-      cacheHitPct: inputTotal > 0 ? Number(((inputCached / inputTotal) * 100).toFixed(1)) : 0,
-      note: "Antigravity logs uncached input_tokens + cache_read_tokens separately; inputTotal = sum of both.",
-    },
-    trajectory: {
-      exploreRead,
-      externalSearch: webSearches,
-      editPatch,
-      verifyTest,
-      exploreSharePct: totalClassified > 0 ? Number((((exploreRead + webSearches) / totalClassified) * 100).toFixed(1)) : 0,
-      verifyAfterLastEdit: lastEditSeq === -1 || lastVerifySeq > lastEditSeq,
-      consecutiveRepeatErrors: 0,
-    },
-    activity: {
-      toolCalls,
-      commandsRun: 0,
-      commandErrors,
-      patchFailures: 0,
-      webSearches,
-      fileChanges: 0,
-      packReadCount,
-      dependencyChurnCount: 0,
-      deadEndsTotal: commandErrors,
-      errorSamples,
-      deadEndNotes: commandErrors > 0 ? [`${commandErrors} tool/command error(s)`] : [],
-    },
-  };
-}
-
 function execCapture(cmd: string, args: string[], cwd: string, timeout = 30000): { ok: boolean; stdout: string; stderr: string; ms: number } {
   const start = Date.now();
   try {
@@ -790,10 +656,7 @@ function runAcceptanceEval(entry: ManifestEntry): AcceptanceResult {
 
 function isRunExecuted(entry: ManifestEntry): boolean {
   if (!fs.existsSync(entry.dir)) return false;
-  if (entry.agent === "codex") {
-    return Boolean(entry.eventsPath && fs.existsSync(entry.eventsPath) && fs.statSync(entry.eventsPath).size > 0);
-  }
-  return Boolean(entry.transcriptPath && fs.existsSync(entry.transcriptPath));
+  return Boolean(entry.eventsPath && fs.existsSync(entry.eventsPath) && fs.statSync(entry.eventsPath).size > 0);
 }
 
 function stats(values: number[]): MetricStats {
@@ -1080,7 +943,7 @@ function renderMarkdown(runs: RunMetrics[], comparisons: ComparisonRow[]): strin
 }
 
 function measureRun(entry: ManifestEntry): RunMetrics {
-  const tele = entry.agent === "codex" ? parseCodexTelemetry(entry) : parseAntigravityTelemetry(entry);
+  const tele = parseCodexTelemetry(entry);
   const workspace = measureWorkspace(entry);
   const acceptance = runAcceptanceEval(entry);
   const coreSolved = acceptance.corePassed === acceptance.coreTotal;
@@ -1207,7 +1070,7 @@ export function runMeasurement(options?: { manifestPath?: string; outJson?: stri
 
   const comparisons: ComparisonRow[] = [];
   for (const task of Object.keys(TASKS) as TaskId[]) {
-    for (const agent of ["codex", "antigravity"] as const) {
+    for (const agent of ["codex"] as const) {
       const coldList = groupsMap.get(`${task}:${agent}:cold`) ?? [];
       const packList = groupsMap.get(`${task}:${agent}:pack`) ?? [];
       const cold = groups.find((g) => g.task === task && g.agent === agent && g.condition === "cold");
