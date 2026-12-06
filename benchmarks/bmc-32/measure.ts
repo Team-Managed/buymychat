@@ -896,7 +896,12 @@ function formatComparisonRows(rows: ComparisonRow[]): string[] {
   out.push("| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
   for (const c of rows) {
     const fmtDelta = (v: number | null) => (v === null ? "n/a" : `${v > 0 ? "+" : ""}${v}%`);
-    const tokCi = `[${Math.round(c.pairedStats.bootstrap95.totalTokens.ci95Low).toLocaleString("en-US")}, ${Math.round(c.pairedStats.bootstrap95.totalTokens.ci95High).toLocaleString("en-US")}]`;
+    // The paired interval is in tokens; show it against the Cold mean so it reads like the % delta beside it.
+    const coldMean = c.cold.totalTokens.mean;
+    const ofCold = (v: number) => fmtDelta(coldMean > 0 ? Number(((v / coldMean) * 100).toFixed(1)) : null);
+    const { ci95Low, ci95High } = c.pairedStats.bootstrap95.totalTokens;
+    const smallN = c.pairedStats.exploratorySmallN ? ` (exploratory, n=${c.pairedStats.pairedCount})` : "";
+    const tokCi = `[${ofCold(ci95Low)}, ${ofCold(ci95High)}]${smallN}`;
     const fmtSolveTok = (v: number | null) => (v === null ? "∞ (0 solved)" : v.toLocaleString("en-US"));
     out.push(
       `| ${TASKS[c.task].title} | ${c.regime} | ${c.agent} | ${c.cold.n}/${c.pack.n} | ${Math.round(c.cold.totalTokens.mean).toLocaleString("en-US")} (${Math.round(c.cold.totalTokens.median).toLocaleString("en-US")}) | ${Math.round(c.pack.totalTokens.mean).toLocaleString("en-US")} (${Math.round(c.pack.totalTokens.median).toLocaleString("en-US")}) | ${fmtDelta(c.deltas.totalTokensMeanPct)} ${tokCi} | ${c.cold.wallSeconds.mean}s | ${c.pack.wallSeconds.mean}s | ${c.cold.acceptancePassRate.mean}%→${c.pack.acceptancePassRate.mean}% | ${c.cold.reliabilityAt1Pct}%→${c.pack.reliabilityAt1Pct}% | ${c.cold.mergeReadyRatePct}%→${c.pack.mergeReadyRatePct}% | ${fmtSolveTok(c.cold.tokensPerFullSolve)}→${fmtSolveTok(c.pack.tokensPerFullSolve)} |`,
