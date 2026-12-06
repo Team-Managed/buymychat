@@ -49,7 +49,7 @@ export default function BenchmarksPage() {
         <ul className={styles.facts} aria-label="Benchmark coverage">
           <li><strong>{PACK_BENCHMARK.suiteRuns}</strong> task runs</li>
           <li><strong>{PACK_BENCHMARK.suiteTests}</strong> tests executed</li>
-          <li><strong>{PACK_BENCHMARK.suiteCategories}</strong> categories</li>
+          <li><strong>{PACK_BENCHMARK.suiteAreas}</strong> measurement areas</li>
         </ul>
       </header>
 
@@ -60,7 +60,7 @@ export default function BenchmarksPage() {
             <h2 id="results-title">Pack context benchmark</h2>
           </div>
           <p className={styles.scope}>
-            Featured token and time wins; suite scores cover {PACK_BENCHMARK.suiteRuns} task runs across {PACK_BENCHMARK.suiteCategories} categories.
+            Featured token and time wins; suite scores cover {PACK_BENCHMARK.suiteRuns} task runs across {PACK_BENCHMARK.suiteAreas} measurement areas.
           </p>
         </div>
 
@@ -115,7 +115,7 @@ export default function BenchmarksPage() {
                 </td>
               </tr>
               <tr>
-                <th scope="rowgroup" rowSpan={6} className={styles.category}>Quality &amp; reliability</th>
+                <th scope="rowgroup" rowSpan={2} className={styles.category}>Quality</th>
                 <th scope="row" className={styles.metric}>Core held-out checks</th>
                 <td className={styles.method}>Average share of required core acceptance checks passed across the suite.</td>
                 <td className={styles.value}>{PACK_BENCHMARK.suiteCorePassPct.cold.toFixed(1)}%</td>
@@ -135,6 +135,7 @@ export default function BenchmarksPage() {
                 </td>
               </tr>
               <tr>
+                <th scope="rowgroup" rowSpan={2} className={styles.category}>Reliability</th>
                 <th scope="row" className={styles.metric}>Reliability@1 · full solves</th>
                 <td className={styles.method}>Independent runs passing every held-out acceptance check; shown as solved runs / runs in that condition.</td>
                 <td className={styles.value}>{PACK_BENCHMARK.suiteStrictSolves.cold}/{PACK_BENCHMARK.suiteRunsPerCondition} · {coldSolvePct.toFixed(1)}%</td>
@@ -145,6 +146,16 @@ export default function BenchmarksPage() {
                 </td>
               </tr>
               <tr>
+                <th scope="row" className={styles.metric}>Merge-ready</th>
+                <td className={styles.method}>Solved, with typecheck and workspace tests passing and no skipped tests or prohibited suppressions.</td>
+                <td className={styles.value}>{PACK_BENCHMARK.suiteMergeReadyRuns.cold}/{PACK_BENCHMARK.suiteRunsPerCondition}</td>
+                <td className={`${styles.value} ${styles.packColumn} ${styles.winner}`}>
+                  <strong>{PACK_BENCHMARK.suiteMergeReadyRuns.pack}/{PACK_BENCHMARK.suiteRunsPerCondition}</strong>
+                  <span>more merge-ready runs</span>
+                </td>
+              </tr>
+              <tr>
+                <th scope="rowgroup" rowSpan={2} className={styles.category}>Repeatability</th>
                 <th scope="row" className={styles.metric}>Pass@3</th>
                 <td className={styles.method}>Estimated chance that at least one of three independent runs solves, averaged across the suite.</td>
                 <td className={styles.value}>{PACK_BENCHMARK.suitePassAtNPct.cold}%</td>
@@ -160,15 +171,6 @@ export default function BenchmarksPage() {
                 <td className={`${styles.value} ${styles.packColumn} ${styles.winner}`}>
                   <strong>{PACK_BENCHMARK.suitePassPowerNPct.pack.toFixed(1)}%</strong>
                   <span>+{passPowerGain.toFixed(1)} percentage points</span>
-                </td>
-              </tr>
-              <tr>
-                <th scope="row" className={styles.metric}>Merge-ready</th>
-                <td className={styles.method}>Solved, with typecheck and workspace tests passing and no skipped tests or prohibited suppressions.</td>
-                <td className={styles.value}>{PACK_BENCHMARK.suiteMergeReadyRuns.cold}/{PACK_BENCHMARK.suiteRunsPerCondition}</td>
-                <td className={`${styles.value} ${styles.packColumn} ${styles.winner}`}>
-                  <strong>{PACK_BENCHMARK.suiteMergeReadyRuns.pack}/{PACK_BENCHMARK.suiteRunsPerCondition}</strong>
-                  <span>more merge-ready runs</span>
                 </td>
               </tr>
               <tr>

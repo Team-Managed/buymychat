@@ -72,14 +72,14 @@
 .detailsGrid article { padding: 17px 20px 6px 0; }
 .detailsGrid h3 { margin: 0 0 7px; font-size: 14px; font-weight: 650; }
 .detailsGrid p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.65; }
-@media (max-width: 800px) {
+@media (max-width: 900px) {
   .sectionHeading { display: block; }
   .scope { margin-top: 10px; text-align: left; }
   .detailsGrid { grid-template-columns: 1fr; }
   .detailsGrid article { padding: 15px 0; border-bottom: 1px solid color-mix(in srgb, var(--foreground) 15%, transparent); }
 }
-@media (max-width: 600px) {
-  .page { padding: 38px 14px 64px; }
+@media (max-width: 700px) {
+  .page { padding: 38px 16px 64px; }
   .header { padding-bottom: 28px; }
   .results, .methodology { padding-top: 34px; }
 }

@@ -2,7 +2,7 @@ export const PACK_BENCHMARK = {
   date: "December 6, 2026",
   suiteRuns: 30,
   suiteTests: 386,
-  suiteCategories: 5,
+  suiteAreas: 5,
   suiteRunsPerCondition: 15,
   suitePackActivationPct: 100,
   suiteMeanWebSearches: {
