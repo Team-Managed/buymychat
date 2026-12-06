@@ -164,6 +164,23 @@ curl -i https://buymychat.vercel.app/api/l/x402-hedera-blocky402.kunal.buymychat
 
 Sign that payment with any x402 client for Hedera, pointed at the facilitator `https://api.testnet.blocky402.com`, and send the same request again with the `PAYMENT-SIGNATURE` header. Free routes need nothing: `curl "https://buymychat.vercel.app/api/listings?q=x402"`.
 
+## Economic model
+
+**Buyer to seller.** Every Ask, Pack and Chats sale is one x402 payment on Hedera testnet, in HBAR at the current USD rate, for the USD price in the listing's ENS records. It pays the seller in full, to the address `<seller>.buymychat.eth` resolves to. That address is set to the seller's wallet when they claim the name, and it's locked. There's no per-listing payout record, no shared team payout and no platform fee. Forks and royalty splits were dropped on Dec 5: forking can't be detected, so royalties would only reach sellers whose buyers choose to share. Blocky402 pays the Hedera transaction fee as the x402 facilitator.
+
+**Buyer to broker to listings.** The broker sells one cited answer for the price in `broker.buymychat.eth`'s ENS records (today $0.05). Before it takes the payment, it prices the best-matching listings and picks up to three Asks that fit in 70% of that price. It buys them over x402 like any outside agent, merges the answers with `gpt-6-luna`, and keeps the difference. If nothing can sell, the buyer isn't charged. If nothing answers, the buyer is paid back. The broker is paid the same way as a seller, at `broker.buymychat.eth`'s address, and it books every earning and spend to an HCS ledger topic.
+
+| One broker answer, at today's prices | From → to | USD |
+| --- | --- | ---: |
+| Buyer pays for an answer | buyer → broker | +0.050 |
+| Broker buys up to three Asks at $0.01 each | broker → each listing's seller | −0.030 |
+| Answer merge with `gpt-6-luna` (off-chain cost line in the ledger) | broker → inference | about −0.001 |
+| **Broker margin** | | **about +0.019** |
+
+**What we pay for.** The hosted model calls that redact and extract sellers' chats, capped per seller per day, the hosting, and the Sepolia gas for registering free names. Sellers pay Sepolia gas for their own listing records, from their own wallet.
+
+**Revenue so far is ours.** As of Dec 6, 13:30 IST, the live listing has five sales: four Asks and one Pack, 6.52 HBAR in total, made on Dec 5. All five are our own test buys, paid from our own pockets to our own seller name. There's no outside revenue yet, and the broker hasn't sold a paid answer yet.
+
 ## Status
 
 Work is tracked in Linear, in the BuyMyChat workspace (team `BMC`). Live demo, HashScan ledger, HCS topics, ENS names and the demo video will be linked here before submission.

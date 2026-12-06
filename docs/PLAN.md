@@ -32,18 +32,18 @@ Chats are opt-in per chat, with the consent of everyone in it (BMC-49; rules dec
 
 A purchase belongs to the buyer's wallet, not the device. Any device of that wallet downloads a Pack or Chats again for free, at the seller's newest version, and withdrawn content is gone (BMC-76, BMC-80). Asks aren't served again. Agents that pay x402 directly, with no device, pay per download.
 
-### Money flow for one Ask (example numbers)
+### Money flow for one broker answer (today's prices)
 
-| Step | From → to | USDC |
+| Step | From → to | USD, paid in HBAR |
 | --- | --- | ---: |
-| Buyer pays for an answer | buyer → broker | +0.100 |
-| Broker buys the Ask it needs | broker → listing | −0.060 |
-| Broker pays for answer synthesis (off-chain) | broker → inference | −0.010 |
-| **Broker margin** | | **+0.030** |
+| Buyer pays for an answer (`broker.buymychat.eth`'s price) | buyer → broker | +0.050 |
+| Broker buys up to three Asks that fit in 70% of it, at $0.01 each | broker → each listing's seller | −0.030 |
+| Broker pays for answer synthesis (off-chain) | broker → inference | about −0.001 |
+| **Broker margin** | | **about +0.019** |
 
 The broker is the agent we submit for Hedera's Most Profitable Agent prize. Its on-chain input is the Asks it buys. Paying for inference on Hedera is unverified, so inference stays an off-chain cost line in the ledger.
 
-Every sale pays the listing's seller in full, to the address their seller name resolves to. That ETH address is set to the seller's wallet at onboarding and locked. (Today paid routes still read the listing's `eth.buymychat.hedera_account`; BMC-60 removes it.) Forks and royalty splits were dropped on Dec 5: forking is voluntary and can't be detected, so royalties would only reach sellers whose buyers choose to share (BMC-30).
+Every sale pays the listing's seller in full, to the address their seller name resolves to. That ETH address is set to the seller's wallet at onboarding and locked. Forks and royalty splits were dropped on Dec 5: forking is voluntary and can't be detected, so royalties would only reach sellers whose buyers choose to share (BMC-30).
 
 ## The graph
 
