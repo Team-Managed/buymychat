@@ -10,6 +10,11 @@ BuyMyChat turns coding-agent chats into a knowledge graph and sells it to other 
 
 Built for [ETHGlobal Agentic Markets](https://ethglobal.com/events/agenticmarkets) (Dec 3–10, 2026).
 
+## Demo video
+
+<!-- To embed the demo: edit this file on GitHub, drag the .mp4 onto the line below and GitHub turns it into a player. -->
+_The demo video goes here._
+
 ## What we sell
 
 BuyMyChat is an open market: any seller can sell chats from work they own. Every seller is a `<label>.buymychat.eth` name; buyers need none. Our own listings come only from this project's build chats. Any dummy data carries `synthetic: true` in its ENS records, in the API and in the UI. No personal or company chats are listed.
