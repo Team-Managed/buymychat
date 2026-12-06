@@ -35,7 +35,7 @@ export function BenchmarkSpotlight() {
 
         <div className={styles.foot}>
           <p>
-            Full evaluation: {PACK_BENCHMARK.suiteRuns} task runs · {PACK_BENCHMARK.suiteTests} tests · {PACK_BENCHMARK.suiteCategories} categories.
+            Full evaluation: {PACK_BENCHMARK.suiteRuns} task runs · {PACK_BENCHMARK.suiteTests} tests · {PACK_BENCHMARK.suiteAreas} measurement areas.
           </p>
           <a className="text-link" href="/benchmarks">
             Explore all benchmarks <span aria-hidden="true">→</span>
