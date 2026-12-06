@@ -27,8 +27,8 @@ export const BROKER_ENS = "broker.buymychat.eth";
 export const MAX_ASKS = 3;
 /** How many title matches get priced, so listings that can't sell yet don't crowd out ones that can. */
 const MAX_CANDIDATES = 10;
-/** The most the broker spends on asks, as a share of what the buyer paid, so every answer keeps a margin. */
-const SPEND_PERCENT = 70n;
+/** What the broker spends on asks, as a share of what the buyer pays, so every answer keeps a 30% margin (BMC-93). */
+export const SPEND_PERCENT = 70n;
 /** ANSWER_MODEL (gpt-6-luna) per token, for the off-chain cost line (7.11). The broker merges with the same model. */
 const MODEL_USD_PER_TOKEN = { input: 0.1 / 1e6, output: 0.5 / 1e6 };
 /** Pricing an Ask is quick; buying one is bounded by the listing route's own 60 s; a slow merge falls back to the asks. */
@@ -104,7 +104,23 @@ type BoughtAsk = {
   synthetic: boolean;
 };
 
-type Priced = { listing: string; url: string; accepted: PaymentRequirements; resource: ResourceInfo };
+type Priced = { listing: string; url: string; accepted: PaymentRequirements; resource: ResourceInfo; priceUsd: string };
+
+/** USD in units of 10^-8, so sums never drift the way floats do. Prices are checked decimals by the time they get here. */
+const USD_UNITS = 100_000_000n;
+const toUnits = (usd: string) => BigInt(usd.split(".")[0]!) * USD_UNITS + BigInt((usd.split(".")[1] ?? "").padEnd(8, "0").slice(0, 8));
+const toUsd = (units: bigint) => `${units / USD_UNITS}${(units % USD_UNITS).toString().padStart(8, "0").replace(/0+$/, "").replace(/^(?=.)/, ".")}`;
+const overShare = (value: bigint) => (value * 100n + SPEND_PERCENT - 1n) / SPEND_PERCENT;
+
+/**
+ * The broker's price for the Asks it picked (BMC-93): their cost over its 70% share, rounded up, and never under its
+ * ENS price, the floor. In tinybars for the payment and in USD for the buyer and the spend cap; both sides compute it.
+ */
+export function brokerPrice(floor: { amount: bigint; priceUsd: string }, asks: Array<{ amount: bigint; priceUsd: string }>): { amount: bigint; priceUsd: string } {
+  const amount = overShare(asks.reduce((sum, ask) => sum + ask.amount, 0n));
+  const usd = overShare(asks.reduce((sum, ask) => sum + toUnits(ask.priceUsd), 0n));
+  return amount > floor.amount ? { amount, priceUsd: toUsd(usd > toUnits(floor.priceUsd) ? usd : toUnits(floor.priceUsd)) } : floor;
+}
 
 const postQuestion = (deps: BrokerDeps, url: string, question: string, timeoutMs: number, headers: Record<string, string> = {}) =>
   (deps.fetchFn ?? fetch)(url, {
@@ -126,7 +142,10 @@ function priceAsks(origin: string, question: string, listings: string[], deps: B
         const required = decodePaymentRequiredHeader(header);
         const accepted = required.accepts.find((a) => a.network === X402_NETWORK && a.asset === HBAR_ASSET);
         if (!accepted || !required.resource) throw new Error("no HBAR price");
-        return { listing, url, accepted, resource: required.resource };
+        // The listing route states its ENS price in its description, "… ($0.01)"; the buyer's client checks it against ENS.
+        const priceUsd = /\(\$(\d{1,9}(?:\.\d{1,8})?)\)$/.exec(required.resource.description ?? "")?.[1];
+        if (!priceUsd) throw new Error("no USD price");
+        return { listing, url, accepted, resource: required.resource, priceUsd };
       } catch (error) {
         console.error(`broker skipped listing=${listing}:`, error instanceof Error ? error.message : "unknown error");
         return null;
@@ -223,25 +242,25 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
     return { offer, question, listings, maxAsks };
   });
   if (quoted.status !== 200) return Response.json(quoted.body, { status: quoted.status });
-  const { offer, question, listings, maxAsks } = quoted.body as { offer: Offer; question: string; listings: string[]; maxAsks: number };
+  const { offer: floor, question, listings, maxAsks } = quoted.body as { offer: Offer; question: string; listings: string[]; maxAsks: number };
   const payer = deps.payer!;
-  const price = BigInt(offer.amount);
 
-  // Before taking the buyer's payment, price the matches and pick what fits the budget, best match first, so nobody
-  // pays when nothing can sell.
-  const picked: Priced[] = [];
-  if (request.headers.has("PAYMENT-SIGNATURE")) {
-    let left = (price * SPEND_PERCENT) / 100n;
-    for (const priced of await priceAsks(new URL(request.url).origin, question, listings, deps)) {
-      if (picked.length === maxAsks) break;
-      if (!priced || BigInt(priced.accepted.amount) > left) continue;
-      left -= BigInt(priced.accepted.amount);
-      picked.push(priced);
-    }
-    if (picked.length === 0) {
-      return Response.json({ error: "No listing can sell an answer right now. You were not charged; try again shortly." }, { status: 503 });
-    }
+  // The price follows the Asks it buys (BMC-93): on every request, paid or not, price the matches and pick the best
+  // ones, so the 402 carries the real price and a paid request rebuilds the same one (a changed price just gets a new
+  // 402). Nobody pays when nothing can sell.
+  const picked = (await priceAsks(new URL(request.url).origin, question, listings, deps)).filter((priced) => priced !== null).slice(0, maxAsks);
+  if (picked.length === 0) {
+    return Response.json({ error: "No listing can sell an answer right now. You were not charged; try again shortly." }, { status: 503 });
   }
+  const quotedPrice = brokerPrice({ amount: BigInt(floor.amount), priceUsd: floor.priceUsd }, picked.map((p) => ({ amount: BigInt(p.accepted.amount), priceUsd: p.priceUsd })));
+  const offer: Offer = { ...floor, amount: quotedPrice.amount.toString(), priceUsd: quotedPrice.priceUsd };
+  const price = quotedPrice.amount;
+  // What the buyer's client checks against ENS before it pays: each Ask's price, and the floor.
+  const extra = {
+    brokerAsks: picked.map((p) => ({ listing: p.listing, amount: p.accepted.amount, priceUsd: p.priceUsd })),
+    brokerFloorUsd: floor.priceUsd,
+    brokerSharePercent: Number(SPEND_PERCENT),
+  };
 
   const asks: BoughtAsk[] = [];
   let tokens = { input: 0, output: 0 };
@@ -280,7 +299,7 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
       return { answer, citations: cited, spent: asks.map((s) => ({ listing: s.listing, amount: hbar(s.amount), txId: s.txId })), synthetic };
     });
   // Upfront: the buyer's payment settles before any ask is bought, so a replayed or drained payment costs nothing.
-  const response = await sell(request, offer, deliver, deps, { upfront: true, kind: "broker" });
+  const response = await sell(request, offer, deliver, deps, { upfront: true, kind: "broker", extra });
 
   // Book what happened: every ask bought is a spend, and so is a refund.
   const ts = new Date().toISOString();

@@ -279,7 +279,7 @@ export async function sell(
   offer: Offer,
   deliver: (paid?: Paid) => Promise<HandlerResult>,
   { sql, seller, accountAlias }: Pick<PaidDeps, "sql" | "seller" | "accountAlias">,
-  options: { upfront?: boolean; kind?: SaleKind } = {},
+  options: { upfront?: boolean; kind?: SaleKind; extra?: Record<string, unknown> } = {},
 ): Promise<Response> {
   const url = new URL(request.url);
   const header = (name: string) => request.headers.get(name) ?? undefined;
@@ -301,7 +301,8 @@ export async function sell(
       payTo: offer.payTo,
       price: { asset: HBAR_ASSET_ID, amount: offer.amount },
       maxTimeoutSeconds: 120,
-      ...(options.upfront ? { extra: { paymentFlow: "upfront" } } : {}),
+      // extra carries what the buyer's client checks before it pays, such as the broker's Asks (BMC-93).
+      ...(options.upfront || options.extra ? { extra: { ...(options.upfront ? { paymentFlow: "upfront" } : {}), ...options.extra } } : {}),
     },
     description: `${{ ask: "One answer", pack: "The Pack", chats: "The Chats" }[offer.product]} from ${offer.listing} ($${offer.priceUsd})`,
     mimeType: "application/json",
