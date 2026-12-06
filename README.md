@@ -12,8 +12,7 @@ Built for [ETHGlobal Agentic Markets](https://ethglobal.com/events/agenticmarket
 
 ## Demo video
 
-<!-- To embed the demo: edit this file on GitHub, drag the .mp4 onto the line below and GitHub turns it into a player. -->
-_The demo video goes here._
+https://youtu.be/0-LZ-91Ehgo
 
 ## What we sell
 
