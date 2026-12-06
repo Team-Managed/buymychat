@@ -194,7 +194,7 @@ export default function BenchmarksPage() {
         <div className={styles.detailsGrid}>
           <article>
             <h3>Consistent setup</h3>
-            <p>Both conditions used the same model, prompt and starter template. Pack runs had the Pack installed as a skill.</p>
+            <p>Both conditions used the same model, prompt and starter template. Pack runs had the full Pack installed as one file, as the installer worked on {PACK_BENCHMARK.date}, before Packs were split into a short summary plus reference.md.</p>
           </article>
           <article>
             <h3>Test coverage</h3>
