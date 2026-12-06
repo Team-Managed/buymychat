@@ -74,6 +74,35 @@ test("login: the owner approves in the page, the API gets the approval, and the 
   assert.equal(readDevice({ dir })?.name, "kunal.buymychat.eth");
 });
 
+test("login without a name: no ENS check, the API's name for the wallet is kept, and finishing needs no pocket", async () => {
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bmc-login-")), "buymychat");
+  const registered: Array<Record<string, unknown>> = [];
+  const fetchFn = (async (url: string, init?: RequestInit) => {
+    registered.push(JSON.parse(String(init?.body)));
+    // The wallet already claimed a name, so the API names it.
+    return url === `${API}/api/devices` ? Response.json({ ok: true, name: "buyer.buymychat.eth" }) : new Response("no", { status: 500 });
+  }) as FetchFn;
+  let pageUrl = "";
+  const done = login({
+    apiUrl: API, dir, fetchFn, openBrowser: false,
+    resolveName: async () => { throw new Error("a login without a name never reads ENS"); },
+    log: (line) => { pageUrl ||= line.match(/http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]+/)?.[0] ?? ""; },
+  });
+  for (let i = 0; i < 50 && !pageUrl; i++) await new Promise((r) => setTimeout(r, 10));
+  const config = JSON.parse((await (await fetch(pageUrl)).text()).match(/const config = (.*);\n/)![1]!);
+  assert.equal(config.name, null);
+  const post = (route: string, body: unknown = {}) => fetch(`${pageUrl}/${route}`, { method: "POST", body: JSON.stringify(body) });
+  const signature = await OWNER.signTypedData({
+    domain: DEVICE_DOMAIN, types: DEVICE_TYPES, primaryType: "AuthorizeDevice",
+    message: { owner: OWNER.address, device: config.device, expiresAt: BigInt(config.typedData.message.expiresAt) },
+  });
+  const approved = await post("approval", { owner: OWNER.address, signature });
+  assert.equal((await approved.json()).name, "buyer.buymychat.eth");
+  assert.equal("name" in registered[0]!, false); // sent without a name
+  assert.equal((await post("done")).status, 200); // no pocket needed
+  assert.deepEqual(await done, { name: "buyer.buymychat.eth", device: config.device, owner: OWNER.address, pocket: null, recoveryTx: null });
+});
+
 test("login with claimLabel: the page signs ClaimName, the API registers the name, then the device is approved for it", async () => {
   const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bmc-claim-")), "buymychat");
   const claims: Array<Record<string, unknown>> = [];
