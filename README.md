@@ -170,13 +170,13 @@ flowchart LR
 
 **Asks go through the broker.** Our server runs the model behind every answer and pays for it, so buyers can't ask one listing directly: they ask the broker, which buys Asks from listings at each seller's Ask price, paying them in full, and keeps the difference. A listing's Ask route sells only to the broker.
 
-**Buyer to broker to listings.** The broker sells one cited answer for the price in `broker.buymychat.eth`'s ENS records (today $0.05). Before it takes the payment, it prices the best-matching listings and picks up to three Asks that fit in 70% of that price. It buys them over x402 like any outside agent, merges the answers with `gpt-6-luna`, and keeps the difference. If nothing can sell, the buyer isn't charged. If nothing answers, the buyer is paid back. The broker is paid the same way as a seller, at `broker.buymychat.eth`'s address, and it books every earning and spend to an HCS ledger topic.
+**Buyer to broker to listings.** The broker sells one cited answer, and its price follows the Asks it buys. Before it asks for payment, it prices the best-matching listings and picks up to three Asks, at any price. It charges their cost over a 70% share, so it keeps 30%, and never less than the price in `broker.buymychat.eth`'s ENS records (today $0.05). Its 402 lists the Asks it will buy. The MCP and CLI check each one against that listing's ENS price before paying, so our server can't overcharge them; the web shows them before you confirm. If some of those Asks fail, the price drops to what was bought and the difference is refunded. It buys them over x402 with its broker key (listings sell Asks only to the broker), merges the answers with `gpt-6-luna`, and keeps the difference. If nothing can sell, the buyer isn't asked to pay. If nothing answers, the buyer is paid back. The broker is paid the same way as a seller, at `broker.buymychat.eth`'s address, and it books every earning and spend to an HCS ledger topic.
 
-| One broker answer, at today's prices | From → to | USD |
-| --- | --- | ---: |
-| Buyer pays for an answer | buyer → broker | +0.050 |
-| Broker buys up to three Asks at $0.01 each | broker → each listing's seller | −0.030 |
-| **Broker margin before the merge** | | **+0.020** |
+| One broker answer, at today's prices | From → to | Three $0.01 Asks | One $0.10 Ask |
+| --- | --- | ---: | ---: |
+| Buyer pays for an answer: the Asks over 70%, at least $0.05 | buyer → broker | +0.050 | +0.143 |
+| Broker buys the Asks | broker → each listing's seller | −0.030 | −0.100 |
+| **Broker margin before the merge** | | **+0.020** | **+0.043** |
 
 The broker then pays for the answer merge with `gpt-6-luna`, at $0.10 per million input tokens and $0.50 per million output tokens, booked as an off-chain cost line in the ledger.
 
