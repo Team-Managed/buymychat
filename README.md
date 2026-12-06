@@ -218,3 +218,16 @@ Everything runs on testnets: Hedera testnet for payments, Sepolia for ENS.
 
 Both addresses above were checked against ENS on Sepolia, and both Hedera accounts against the mirror node, on Dec 6.
 
+## Credits
+
+### Reused
+
+- **Libraries:** [Next.js](https://nextjs.org) and React (the web app), [@xyflow/react](https://reactflow.dev) (the listing graph), [viem](https://viem.sh) (ENS reads and writes, signatures), [@hiero-ledger/sdk](https://github.com/hiero-ledger/hiero-sdk-js) (Hedera accounts and HCS), [@x402/core and @x402/hedera](https://github.com/coinbase/x402) (x402 payments), [@modelcontextprotocol/sdk](https://github.com/modelcontextprotocol/typescript-sdk) and zod (both MCP servers), [@neondatabase/serverless](https://github.com/neondatabase/serverless) (the store) with [PGlite](https://pglite.dev) in tests, [@clack/prompts](https://github.com/bombshell-dev/clack) (the CLI menu), esbuild (bundling the CLI and MCP), and [@bloxchain/sdk and contracts](https://github.com/PracticalParticle/Bloxchain-Protocol) (the ParticleCS demo in `packages/governed`).
+- **Services:** the [Blocky402](https://blocky402.com) x402 facilitator, Hedera testnet and its mirror node, ENS on Sepolia, the ERC-8004 IdentityRegistry already deployed on Hedera testnet, Neon Postgres, Vercel, and OpenAI `gpt-6-luna` for redaction, extraction and answers.
+- **Logos:** the Claude Code, Codex and Antigravity logos on the landing page, and the sponsor logos, belong to their owners and load from their sources.
+- **Generated:** only pnpm lockfile updates, each in its own commit marked `(generated)`. No starter kit, `create-next-app` scaffold or component generator was used.
+
+### New, written during the hackathon (Dec 3 to 6)
+
+Everything else in this repo: the chat import with one source adapter per coding agent, redaction and graph extraction (`packages/vault`), device keys, pockets and x402 payments (`packages/wallet`), the listing routes, broker, HCS ledger, ENS helpers and store (`packages/agents`), the `buymychat` CLI, both MCP servers, the web app with its UI kit, brand and pixel artwork, and the ParticleCS scripts.
+
