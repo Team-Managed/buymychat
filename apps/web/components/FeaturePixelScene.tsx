@@ -12,12 +12,19 @@ const LABELS: Record<Scene, string> = {
   payment: "A payment crosses a pixel bridge from the buyer to the seller",
   governance: "A vertical pixel graph branches from one connected device to several listing nodes",
 };
+const SCENE_VIEW: Record<Scene, { centerX: number; centerY: number; zoomX: number; zoomY: number }> = {
+  vault: { centerX: 189, centerY: 95, zoomX: 1.06, zoomY: 1.06 },
+  publish: { centerX: 200, centerY: 110, zoomX: 1, zoomY: 1 },
+  device: { centerX: 190, centerY: 110, zoomX: 1.08, zoomY: 1.08 },
+  payment: { centerX: 190, centerY: 128, zoomX: 1.42, zoomY: 1.42 },
+  governance: { centerX: 120, centerY: 105, zoomX: 1.55, zoomY: 1.12 },
+};
 const BRAND_MARKS = {
   ENS: "https://img.logo.dev/ens.domains?token=pk_BZOhereATUe11DHE7ILvBg&format=webp&retina=true",
   Neon: "https://img.logo.dev/neon.tech?token=pk_BZOhereATUe11DHE7ILvBg&format=webp&retina=true",
-  Hedera: "https://img.logo.dev/hedera.com?token=pk_BZOhereATUe11DHE7ILvBg&format=webp&retina=true",
-  Blocky402: "https://img.logo.dev/blocky402.com?token=pk_BZOhereATUe11DHE7ILvBg&format=webp&retina=true",
-  ParticleCS: "https://img.logo.dev/particlecs.com?token=pk_BZOhereATUe11DHE7ILvBg&format=webp&retina=true",
+  Hedera: "https://img.logo.dev/hedera.com?token=pk_BZOhereATUe11DHE7ILvBg&format=png&retina=true&theme=dark&trimpad=0",
+  Blocky402: "https://img.logo.dev/blocky402.com?token=pk_BZOhereATUe11DHE7ILvBg&format=png&retina=true&theme=dark&trimpad=0",
+  ParticleCS: "https://img.logo.dev/particlecs.com?token=pk_BZOhereATUe11DHE7ILvBg&format=png&retina=true&theme=dark&trimpad=0",
   Bloxchain: "https://img.logo.dev/bloxchain.app?token=pk_BZOhereATUe11DHE7ILvBg&format=webp&retina=true",
 };
 
@@ -31,15 +38,20 @@ export function FeaturePixelScene({ kind }: { kind: Scene }) {
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let stop = () => {};
-    let width = 0;
-    let height = 0;
+    const sceneWidth = 400;
+    const sceneHeight = 220;
+    let width = sceneWidth;
+    let height = sceneHeight;
+    let displayWidth = 0;
+    let displayHeight = 0;
+    let dpr = 1;
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      width = rect.width;
-      height = rect.height;
-      canvas.width = Math.max(1, Math.floor(width * dpr));
-      canvas.height = Math.max(1, Math.floor(height * dpr));
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      displayWidth = rect.width;
+      displayHeight = rect.height;
+      canvas.width = Math.max(1, Math.floor(displayWidth * dpr));
+      canvas.height = Math.max(1, Math.floor(displayHeight * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
 
@@ -71,8 +83,22 @@ export function FeaturePixelScene({ kind }: { kind: Scene }) {
 
     const draw = (timeMs: number) => {
       const time = timeMs * 0.001;
-      ctx.clearRect(0, 0, width, height);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, displayWidth, displayHeight);
+      const view = SCENE_VIEW[kind];
+      const baseScale = Math.min(displayWidth / sceneWidth, displayHeight / sceneHeight);
+      const scaleX = baseScale * view.zoomX;
+      const scaleY = baseScale * view.zoomY;
+      const offsetX = displayWidth / 2 - view.centerX * scaleX;
+      const offsetY = displayHeight / 2 - view.centerY * scaleY;
+      ctx.setTransform(dpr * scaleX, 0, 0, dpr * scaleY, dpr * offsetX, dpr * offsetY);
       ctx.imageSmoothingEnabled = false;
+      const clearDisplay = () => {
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, displayWidth, displayHeight);
+        ctx.restore();
+      };
       const cols = Math.ceil(width / step);
       const rows = Math.ceil(height / step);
       const middle = rows / 2;
@@ -110,13 +136,13 @@ export function FeaturePixelScene({ kind }: { kind: Scene }) {
           }
           ctx.globalAlpha = 1;
           const img = images[item.name];
-          if (img?.complete && img.naturalWidth) ctx.drawImage(img, x0 + 7, y + 8, 18, 18);
+          if (img?.complete && img.naturalWidth) ctx.drawImage(img, x0 + 5, y + 5, 24, 24);
           else {
             ctx.fillStyle = index === 0 ? "#D97757" : index === 1 ? "#7A9DFF" : "#00AFB9";
-            ctx.fillRect(x0 + 9, y + 8, 14, 14);
+            ctx.fillRect(x0 + 7, y + 6, 20, 20);
           }
-          drawText(item.label, x0 + 34, y + 11, "#FDFCDC", 2);
-          drawText(item.age, x0 + 132, y + 12, "#909c9e", 1.5);
+          drawText(item.label, x0 + 36, y + 10, "#FDFCDC", 2.6);
+          drawText(item.age, x0 + 132, y + 11, "#909c9e", 2);
           ctx.fillStyle = "#54c99b";
           ctx.fillRect(x0 + 154, y + 13, 7, 7);
         });
@@ -238,7 +264,7 @@ export function FeaturePixelScene({ kind }: { kind: Scene }) {
 
         const drawBrandNode = (name: keyof typeof BRAND_MARKS, x: number, y: number, label = name.toUpperCase(), labelSide: "left" | "right" = "right") => {
           const image = brandImages[name];
-          const iconSize = name === "ENS" ? 32 : 22;
+          const iconSize = name === "ENS" ? 38 : 30;
           const left = Math.max(2, Math.min(width - iconSize - 2, x - iconSize / 2));
           const top = Math.max(2, Math.min(height - iconSize - 2, y - iconSize / 2));
           ctx.globalAlpha = 1;
@@ -248,7 +274,7 @@ export function FeaturePixelScene({ kind }: { kind: Scene }) {
             ctx.fillRect(left + 5, top + 5, iconSize - 10, iconSize - 10);
           }
           ctx.fillStyle = "#FDFCDC";
-          ctx.font = "700 8px ui-monospace, SFMono-Regular, Consolas, monospace";
+          ctx.font = "700 10px ui-monospace, SFMono-Regular, Consolas, monospace";
           ctx.textAlign = labelSide;
           ctx.textBaseline = "middle";
           ctx.fillText(label, labelSide === "right" ? left + iconSize + 5 : left - 5, top + iconSize / 2);
@@ -290,7 +316,7 @@ export function FeaturePixelScene({ kind }: { kind: Scene }) {
             ctx.fillRect(ensX + 8, ensY + 8, ensSize - 16, ensSize - 16);
           }
         } else if (kind === "device") {
-          ctx.clearRect(0, 0, width, height);
+          clearDisplay();
           const drawPersonBranch = (fromX: number, fromY: number, toX: number, toY: number, color: string, seed: number) => {
             const count = Math.ceil(Math.abs(toX - fromX) / 7);
             const pulseIndex = (Math.floor(time * 3) + seed) % (count + 1);
@@ -358,7 +384,7 @@ export function FeaturePixelScene({ kind }: { kind: Scene }) {
           ctx.textAlign = "center";
           ctx.fillText("SHARED PROJECT", 192, 166);
         } else if (kind === "payment") {
-          ctx.clearRect(0, 0, width, height);
+          clearDisplay();
           ctx.save();
           ctx.translate(width / 2, height / 2);
           ctx.scale(1.16, 1.16);
@@ -401,7 +427,7 @@ export function FeaturePixelScene({ kind }: { kind: Scene }) {
           ctx.textBaseline = "middle";
           ctx.fillText("PAID TO THE SELLER", width / 2, 188);
         } else if (kind === "governance") {
-          ctx.clearRect(0, 0, width, height);
+          clearDisplay();
           const drawPixelPath = (points: Array<[number, number]>, color: string, seed: number) => {
             const totalCount = points.slice(0, -1).reduce((sum, [x1, y1], point) => {
               const [x2, y2] = points[point + 1];
