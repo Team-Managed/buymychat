@@ -4,10 +4,9 @@ import readline from "node:readline/promises";
 import { parseEnv } from "node:util";
 import { DEFAULT_GRAPH_DB_REL, getNodeById, openGraphDb } from "./db.ts";
 import {
-  discoverClaudeCodeChats,
-  discoverAntigravityChats,
-  type DiscoveredChat,
 } from "./discover.ts";
+import { discoverChats, type SourcedChat } from "./sources.ts";
+import type { SourceId } from "./sources-core.ts";
 import { sellerCredentials, postToApi } from "./api.ts";
 import { importChat } from "./extract-node.ts";
 import { parseChatFileWithMeta } from "./parse.ts";
@@ -39,7 +38,6 @@ import type {
   NodeType,
   RedactionKind,
   RedactionSpan,
-  ChatMetadata,
   Turn,
 } from "./types.ts";
 
@@ -53,7 +51,8 @@ export type CliRuntimeOptions = {
 
 type CliOptions = {
   command: CliCommand;
-  source: ChatMetadata["source"];
+  /** Unset: Claude Code and Codex, each file's agent read from the file. */
+  source?: SourceId;
   repoRoot: string;
   dbPath: string;
   projectId?: string;
@@ -104,7 +103,6 @@ type RedactionSettings = {
 function parseCliArgs(argv: string[]): CliOptions {
   const opts: CliOptions = {
     command: "import",
-    source: "claude-code",
     repoRoot: process.cwd(),
     dbPath: DEFAULT_GRAPH_DB_REL,
     conversationIds: [],
@@ -156,9 +154,9 @@ function parseCliArgs(argv: string[]): CliOptions {
     } else if (arg === "--consent" && argv[i + 1]) {
       opts.consent.push(...argv[++i]!.split(","));
     } else if (arg === "--source" && argv[i + 1]) {
-      const source = argv[++i];
-      if (source !== "claude-code" && source !== "local-agent") {
-        throw new Error(`Unknown --source ${source}; use claude-code or local-agent`);
+      const source = argv[++i] === "local-agent" ? "antigravity" : argv[i]; // local-agent: Antigravity's old name
+      if (source !== "claude-code" && source !== "codex" && source !== "antigravity") {
+        throw new Error(`Unknown --source ${source}; use claude-code, codex or antigravity, or leave it out to detect`);
       }
       opts.source = source;
     } else if (arg === "--repo" && argv[i + 1]) {
@@ -236,7 +234,7 @@ function loadRepoEnv(repoRoot: string): void {
   }
 }
 
-function parseDiscoveredChat(chat: DiscoveredChat, opts: CliOptions) {
+function parseDiscoveredChat(chat: SourcedChat, opts: CliOptions) {
   return parseChatFileWithMeta(chat.transcriptPath, {
     sessionId: chat.sessionId,
     projectId: chat.projectId,
@@ -250,12 +248,12 @@ function parseDiscoveredChat(chat: DiscoveredChat, opts: CliOptions) {
     ...(chat.rootConversationId ? { rootConversationId: chat.rootConversationId } : {}),
     repoRoot: opts.repoRoot,
     synthetic: false,
-    source: opts.source,
+    source: chat.source,
   });
 }
 
 async function prepareRedactedChat(
-  chat: DiscoveredChat,
+  chat: SourcedChat,
   opts: CliOptions,
   settings: RedactionSettings,
   fetchFn?: typeof fetch,
@@ -534,14 +532,12 @@ export async function runCli(givenArgv: string[], runtime: CliRuntimeOptions = {
     ...(opts.conversationIds.length > 0 ? { conversationIds: opts.conversationIds } : {}),
     ...(opts.files.length > 0 ? { files: opts.files } : {}),
   };
-  const discovery =
-    opts.source === "claude-code"
-      ? discoverClaudeCodeChats({ repoRoot: opts.repoRoot, ...explicit })
-      : await discoverAntigravityChats({
-          repoRoot: opts.repoRoot,
-          ...(opts.projectId ? { projectId: opts.projectId } : {}),
-          ...explicit,
-        });
+  const discovery = await discoverChats({
+    repoRoot: opts.repoRoot,
+    ...(opts.source ? { source: opts.source } : {}),
+    ...(opts.projectId ? { projectId: opts.projectId } : {}),
+    ...explicit,
+  });
 
   const targetChats = opts.limit
     ? discovery.chats.slice(0, opts.limit)

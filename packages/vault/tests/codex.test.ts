@@ -11,6 +11,7 @@ import { discoverCodexChats, NEEDS_ZSTD, readCodexFile } from "../src/codex.ts";
 import { codexWorkingFolder, parseCodexLines } from "../src/codex-core.ts";
 import { chatHash, detectSource } from "../src/parse-core.ts";
 import { parseChatFileWithMeta } from "../src/parse.ts";
+import { discoverChats } from "../src/sources.ts";
 import { codexSource } from "../src/sources-core.ts";
 
 // Codex (BMC-78). The fixture is synthetic: a made-up rollout in Codex's record format.
@@ -127,4 +128,20 @@ test("on Node without zstd (before 22.15), .zst chats are skipped with one clear
   assert.deepEqual(found.chats.map((c) => c.sessionId), ["ours-2"], "the plain .jsonl chat still imports");
   assert.deepEqual(found.skipped, [{ id: "5 .jsonl.zst file(s)", reason: NEEDS_ZSTD }]);
   assert.throws(() => readCodexFile(ours), new RegExp(NEEDS_ZSTD));
+});
+
+test("without a source, import finds Codex chats even in a repo with no Claude Code chats, and names each one's agent", async (t) => {
+  const { repo, codexDir, ours } = fakeCodex(t);
+  const saved = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = path.join(codexDir, "no-claude-here");
+  t.after(() => {
+    if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = saved;
+  });
+  const found = await discoverChats({ repoRoot: repo, codexDir });
+  assert.equal(found.source, "detect");
+  assert.deepEqual(found.chats.map((c) => [c.sessionId, c.source]).sort(), [["ours-1", "codex"], ["ours-2", "codex"]]);
+  const named = await discoverChats({ repoRoot: repo, codexDir, files: [ours] });
+  assert.deepEqual([named.source, named.chats.map((c) => c.sessionId)], ["explicit", ["ours-1"]]);
+  await assert.rejects(discoverChats({ repoRoot: repo, codexDir, source: "claude-code" }), /No Claude Code chats/);
 });
