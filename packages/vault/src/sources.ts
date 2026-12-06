@@ -41,8 +41,8 @@ export async function discoverChats(options: DiscoverOptions & { source?: Source
     try {
       fromClaudeCode = tag(discoverClaudeCodeChats({ ...claudeCode, ...(claudeFiles.length ? { files: claudeFiles } : {}) }), "claude-code");
     } catch (error) {
-      // No Claude Code folder for this repo is fine when Codex has its chats.
-      if (!fromCodex?.chats.length) throw error;
+      // No Claude Code folder for this repo is fine when Codex has its chats, unless the user named Claude Code files.
+      if (explicit || !fromCodex?.chats.length) throw error;
     }
   }
   return {

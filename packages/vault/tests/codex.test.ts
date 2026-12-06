@@ -144,4 +144,6 @@ test("without a source, import finds Codex chats even in a repo with no Claude C
   const named = await discoverChats({ repoRoot: repo, codexDir, files: [ours] });
   assert.deepEqual([named.source, named.chats.map((c) => c.sessionId)], ["explicit", ["ours-1"]]);
   await assert.rejects(discoverChats({ repoRoot: repo, codexDir, source: "claude-code" }), /No Claude Code chats/);
+  // A named Claude Code file is never dropped quietly, even when a named Codex file is found.
+  await assert.rejects(discoverChats({ repoRoot: repo, codexDir, files: [ours, path.join(repo, "s1.jsonl")] }), /No Claude Code chats/);
 });

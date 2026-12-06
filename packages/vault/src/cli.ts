@@ -3,8 +3,6 @@ import path from "node:path";
 import readline from "node:readline/promises";
 import { parseEnv } from "node:util";
 import { DEFAULT_GRAPH_DB_REL, getNodeById, openGraphDb } from "./db.ts";
-import {
-} from "./discover.ts";
 import { discoverChats, type SourcedChat } from "./sources.ts";
 import type { SourceId } from "./sources-core.ts";
 import { sellerCredentials, postToApi } from "./api.ts";
