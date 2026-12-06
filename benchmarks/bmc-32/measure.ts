@@ -73,6 +73,7 @@ export type RunMetrics = {
     webSearches: number;
     fileChanges: number;
     packReadCount: number;
+    repoReads: number;
     dependencyChurnCount: number;
     deadEndsTotal: number;
     errorSamples: string[];
@@ -393,6 +394,7 @@ function parseCodexTelemetry(entry: ManifestEntry): TelemetrySummary {
   let eventErrors = 0;
   let webSearches = 0;
   let fileChanges = 0;
+  let repoReads = 0;
   let exploreRead = 0;
   let editPatch = 0;
   let verifyTest = 0;
@@ -423,6 +425,9 @@ function parseCodexTelemetry(entry: ManifestEntry): TelemetrySummary {
         commandsRun += 1;
         const cmd = String(item.command ?? "");
         if (/\.buymychat[\\/]+packs/i.test(cmd) && packReadCount === 0) packReadCount += 1;
+        // shortcut: a text match on commands; it misses paths built at run time, and catches an agent walking into the repo or the evals.
+        const outsideCmd = cmd.split(entry.dir).join("");
+        if (outsideCmd.includes(REPO_ROOT) || /eval-task\d|bmc-32[\\/]+evals|\.\.[\\/]+\.\.[\\/]/.test(outsideCmd)) repoReads += 1;
         const phase = classifyCommandPhase(cmd);
         if (phase === "verifyTest") {
           verifyTest += 1;
@@ -534,6 +539,7 @@ function parseCodexTelemetry(entry: ManifestEntry): TelemetrySummary {
       webSearches,
       fileChanges,
       packReadCount,
+      repoReads,
       dependencyChurnCount: churnedPkgs.length,
       deadEndsTotal: commandErrors + patchFailures + churnedPkgs.length,
       errorSamples,
@@ -946,6 +952,10 @@ function measureRun(entry: ManifestEntry): RunMetrics {
   const tele = parseCodexTelemetry(entry);
   const workspace = measureWorkspace(entry);
   const acceptance = runAcceptanceEval(entry);
+  if (tele.activity.repoReads > 0) {
+    workspace.isolationIssues.push(`${tele.activity.repoReads} command(s) reached outside the run folder, into the repo or the evals`);
+    workspace.isolationOk = false;
+  }
   const coreSolved = acceptance.corePassed === acceptance.coreTotal;
   const solved = acceptance.passed === acceptance.total;
   const testsPass =

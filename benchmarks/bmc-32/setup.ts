@@ -2,9 +2,9 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { installPack } from "../../packages/vault/src/pack-install.ts";
-import { TASKS, type Condition, type ManifestEntry, type TaskId } from "./tasks.ts";
+import { RUNS_DIR, TASKS, type Condition, type ManifestEntry, type TaskId } from "./tasks.ts";
 
-// Prepares isolated Cold and Pack workspaces for BMC-32 across Tasks 1-3 and replicates.
+// Prepares isolated Cold and Pack workspaces for BMC-32 in RUNS_DIR (outside the repo; set BMC32_RUNS_DIR to move it).
 // Preserves existing run directories unless --force is passed so finished telemetry is never overwritten.
 
 type BoughtPack = {
@@ -18,7 +18,6 @@ type BoughtPack = {
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 const PACK_JSON_PATH = path.join(REPO_ROOT, "data", "bmc-32", "pack.json");
 const DATA_DIR = path.join(REPO_ROOT, "data", "bmc-32");
-const DEFAULT_RUNS_DIR = path.join(REPO_ROOT, "benchmarks", "bmc-32", "runs");
 const NPM = process.platform === "win32" ? "npm.cmd" : "npm";
 
 function run(cmd: string, args: string[], cwd: string): void {
@@ -95,9 +94,8 @@ function prepareWorkspace(
   return { created: true, packSlug };
 }
 
-function parseFlags(): { outRoot: string; tasks: TaskId[]; reps: number; force: boolean } {
+function parseFlags(): { tasks: TaskId[]; reps: number; force: boolean } {
   const args = process.argv.slice(2);
-  let outRoot = DEFAULT_RUNS_DIR;
   let tasks: TaskId[] = Object.keys(TASKS) as TaskId[];
   let reps = 3;
   let force = false;
@@ -110,15 +108,13 @@ function parseFlags(): { outRoot: string; tasks: TaskId[]; reps: number; force: 
       reps = Math.max(1, Number(args[++i]) || 1);
     } else if (a === "--force") {
       force = true;
-    } else if (!a.startsWith("--")) {
-      outRoot = path.resolve(a);
     }
   }
-  return { outRoot, tasks, reps, force };
+  return { tasks, reps, force };
 }
 
 function main(): void {
-  const { outRoot, tasks, reps, force } = parseFlags();
+  const { tasks, reps, force } = parseFlags();
   const pack = readPack();
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.writeFileSync(path.join(DATA_DIR, "prompts.json"), JSON.stringify(TASKS, null, 2));
@@ -128,10 +124,7 @@ function main(): void {
   for (const taskId of tasks) {
     const spec = TASKS[taskId];
     const starterDir = path.join(REPO_ROOT, spec.starterRelDir);
-    const templateDir =
-      taskId === "task1"
-        ? path.join(outRoot, "_template")
-        : path.join(outRoot, `_template-${taskId}`);
+    const templateDir = spec.templateDir;
 
     if (force || !fs.existsSync(path.join(templateDir, "node_modules"))) {
       fs.rmSync(templateDir, { recursive: true, force: true });
@@ -147,7 +140,7 @@ function main(): void {
     for (let rep = 1; rep <= reps; rep++) {
       for (const condition of ["cold", "pack"] as const) {
         const name = runDirName(taskId, condition, rep);
-        const dir = path.join(outRoot, name);
+        const dir = path.join(RUNS_DIR, name);
         const prep = prepareWorkspace(starterDir, dir, templateModules, pack, condition === "pack", force);
         console.log(`${prep.created ? "Ready" : "Preserved"}: ${dir}`);
         manifest.push({
