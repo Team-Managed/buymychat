@@ -10,7 +10,7 @@ Built for [ETHGlobal Agentic Markets](https://ethglobal.com/events/agenticmarket
 
 ## What we sell
 
-BuyMyChat is an open market: any seller can sell chats from work they own. This week our own listings are only this project's build chats, starting with the chat that planned it. Where the demo needs more (a third seller, the Review Panel personas), we use dummy chats, and every one of them is marked **synthetic** in its ENS records and in the UI. No personal or company chats are listed.
+BuyMyChat is an open market: any seller can sell chats from work they own. Every buyer and seller is a `<label>.buymychat.eth` name. Our own listings come only from this project's build chats. Any dummy data carries `synthetic: true` in its ENS records, in the API and in the UI. No personal or company chats are listed.
 
 | Product | What the buyer gets |
 | --- | --- |
@@ -18,9 +18,11 @@ BuyMyChat is an open market: any seller can sell chats from work they own. This 
 | Pack | One listing's approved nodes, their links and short quotes, as JSON and as a Markdown skill |
 | Chats | The redacted full chats behind a listing, as JSONL for training coding agents. Each one is strictly redacted, reviewed in full and approved by the seller, and the listing comes with a free datasheet. Sold under the [licence](docs/licence/buymychat-chats-v1.md) (`buymychat-chats-v1`) |
 
-Each listing sells up to these three products, priced in USD in its ENS records: `eth.buymychat.ask_price`, `pack_price` and `chats_price`. A missing price means that product isn't for sale. (Today the Ask price is still `eth.buymychat.price`; BMC-49 and BMC-60 switch it.) A purchase belongs to the buyer's wallet, so any device of that wallet can download a Pack or Chats again for free, at the seller's newest version (BMC-76).
+Each listing sells up to these three products, priced in USD in its ENS records: `eth.buymychat.ask_price`, `pack_price` and `chats_price`. A missing price means that product isn't for sale. A purchase belongs to the buyer's wallet, so any device of that wallet can download a Pack or Chats again for free, at the seller's newest version. A seller can withdraw a listing, or one chat from it, and withdrawn content is gone for everyone, buyers included.
 
-A seller imports chats into a listing, and import extracts its nodes: decisions, dead ends, fixes and more. Each node belongs to exactly one listing and quotes the chat messages it came from. One chat can feed several listings. A listing can also name a project, one codebase's group of listings with its own ENS name. Only the project's members (owners included) can publish into it, and each listing still pays its own seller.
+A seller imports chats into a listing, and import extracts its nodes: decisions, dead ends, fixes and more. Each node belongs to exactly one listing and quotes the chat messages it came from. A chat is imported once, and the seller moves its nodes to the right listing during review. A listing's scope is the seller's choice: one feature, one fix or a whole small project. It may name a project, one codebase's group of listings with its own ENS name. Then its seller must be a member, listed in the project's `eth.buymychat.members` (owners add themselves too), and each listing still pays its own seller.
+
+A bought Pack installs into the buyer's coding agent: a Claude Code skill (`.claude/skills/<name>/SKILL.md`, a short summary that starts with key facts, with the full notes in `reference.md` beside it), or a Markdown file with one pointer line in `AGENTS.md` for Codex and Antigravity.
 
 ## How it works
 
