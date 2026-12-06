@@ -115,6 +115,12 @@ function usdPriceFromDescription(description: string) {
   return match ? Number(match[1]) : Number.NaN;
 }
 
+/** The listings a Broker offer buys from, with their Ask prices (BMC-93); empty when it lists none. */
+function brokerAsks(requirement: PaymentRequirements): string {
+  const asks: unknown = requirement.extra?.brokerAsks;
+  return Array.isArray(asks) ? asks.map((ask: { listing?: unknown; priceUsd?: unknown }) => `${String(ask.listing)} ($${String(ask.priceUsd)})`).join(", ") : "";
+}
+
 function downloadText(filename: string, content: string, type: string) {
   const url = URL.createObjectURL(new Blob([content], { type }));
   const link = document.createElement("a");
@@ -519,6 +525,7 @@ export default function BrowserPurchaseActions({
             <p className={styles.kicker}>CONFIRM ONE PAYMENT</p>
             <h3 id="payment-title">{`Buy this ${PRODUCT_NAMES[pending.mode]}?`}</h3>
             <p>{pending.description}</p>
+            {brokerAsks(pending.requirement) ? <p className={styles.finePrint}>Buys answers from {brokerAsks(pending.requirement)}.</p> : null}
             {pending.mode === "chats" && licenceText ? (
               <details className={styles.licence}>
                 <summary>Read the Chats licence before you buy</summary>

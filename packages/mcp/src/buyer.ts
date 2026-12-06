@@ -91,12 +91,39 @@ export function usdToTinybars(usd: string, rate: HbarRate): bigint {
   return (numerator + denominator - 1n) / denominator;
 }
 
+/** The Broker keeps 30%: its price is the Asks it buys over 70%, rounded up, never under its ENS price (BMC-93). */
+const BROKER_SHARE_PERCENT = 70n;
+const overShare = (value: bigint) => (value * 100n + BROKER_SHARE_PERCENT - 1n) / BROKER_SHARE_PERCENT;
+
+/** The Asks a Broker offer lists in its 402, or null when it lists none (a server from before BMC-93). */
+/** The most Asks the broker buys for one question (MAX_ASKS in the server's broker.ts). */
+const MAX_BROKER_ASKS = 3;
+
+function brokerAsks(accepted: PaymentRequirements): Array<{ listing: string; priceUsd: string }> | null {
+  const asks: unknown = accepted.extra?.brokerAsks;
+  if (asks === undefined) return null;
+  const ok = (a: unknown): a is { listing: string; priceUsd: string } =>
+    typeof (a as { listing?: unknown })?.listing === "string" && typeof (a as { priceUsd?: unknown })?.priceUsd === "string" && USD.test((a as { priceUsd: string }).priceUsd);
+  if (!Array.isArray(asks) || asks.length === 0 || !asks.every(ok)) throw new Error("Not paid: the Broker's offer lists its Asks in a form this client can't check.");
+  // The broker buys at most three Asks, each from a different listing; more, or one listed twice, would inflate the price.
+  if (asks.length > MAX_BROKER_ASKS || new Set(asks.map((a) => listingName(a.listing))).size !== asks.length) {
+    throw new Error(`Not paid: the Broker's offer lists ${asks.length} Asks, with a listing twice or more than ${MAX_BROKER_ASKS}, so its price can't be checked.`);
+  }
+  return asks;
+}
+
 const hbar = (tinybars: bigint) => Number(tinybars) / 1e8;
 
 /** USD in units of 10^-8, so sums never drift the way floats do. */
 function usdUnits(usd: string): bigint | null {
   const match = USD.exec(usd.trim());
   return match ? BigInt(match[1]! + (match[2] ?? "").padEnd(8, "0")) : null;
+}
+
+/** Units of 10^-8 USD back to a decimal string, exactly (the spend cap reads it back). */
+function unitsUsd(units: bigint): string {
+  const fraction = (units % 100_000_000n).toString().padStart(8, "0").replace(/0+$/, "");
+  return `${units / 100_000_000n}${fraction ? `.${fraction}` : ""}`;
 }
 
 /**
@@ -250,19 +277,39 @@ export function createBuyer(deps: Deps) {
     return (await deps.ens.text(name, "eth.buymychat.hedera_account")) === payTo;
   }
 
-  /** Refuses a 402 that asks more than the ENS price, or pays anyone but the seller's name. Returns the USD price. */
+  /**
+   * Refuses a 402 that asks more than the ENS price, or pays anyone but the seller's name. Returns the USD price.
+   * The Broker's price follows the Asks it buys (BMC-93): each Ask it lists must match that listing's ENS price, and it
+   * may charge their cost over its 70% share, never less than its own ENS price. So our server still can't overcharge.
+   */
   async function checkOffer(accepted: PaymentRequirements, sale: Sale): Promise<string> {
     if (accepted.network !== X402_NETWORK || accepted.asset !== HBAR_ASSET) throw new Error(`${sale.name} asks for ${accepted.asset} on ${accepted.network}; the pocket pays HBAR on ${X402_NETWORK} only.`);
     const [usd, current] = await Promise.all([prices(sale.name).then((p) => p[sale.product]), rate()]);
     if (!usd) throw new Error(`${sale.name} has no ${sale.product} price in ENS, so it isn't for sale.`);
-    const expected = usdToTinybars(usd, current);
+    let price = usd;
+    let expected = usdToTinybars(usd, current);
+    const asks = sale.name === BROKER ? brokerAsks(accepted) : null;
+    if (asks) {
+      const listed = await Promise.all(asks.map(async (ask) => ({ name: listingName(ask.listing), offered: ask.priceUsd, ens: (await prices(listingName(ask.listing))).ask })));
+      for (const { name, offered, ens } of listed) {
+        if (ens !== offered) throw new Error(`Not paid: the Broker would buy ${name}'s Ask at $${offered}, but its ENS price is ${ens ? `$${ens}` : "not set"}.`);
+      }
+      const share = overShare(listed.reduce((sum, ask) => sum + usdToTinybars(ask.ens!, current), 0n));
+      if (share > expected) {
+        expected = share;
+        // As the server does: never under the floor in USD either, however the tinybars rounded.
+        const units = overShare(listed.reduce((sum, ask) => sum + usdUnits(ask.ens!)!, 0n));
+        price = unitsUsd(units > usdUnits(usd)! ? units : usdUnits(usd)!);
+      }
+    }
     const amount = BigInt(accepted.amount);
     // 1% covers a 402 priced at the previous hourly rate.
     if (amount * 100n > expected * 101n) {
-      throw new Error(`Not paid: ${sale.name} asks ${hbar(amount)} HBAR, but its ENS price is $${usd}, ${hbar(expected)} HBAR at Hedera's rate. Try again in a minute.`);
+      const rule = asks ? `the Asks it lists over its 70% share (at least its ENS price, $${usd}) come to` : `its ENS price is $${usd},`;
+      throw new Error(`Not paid: ${sale.name} asks ${hbar(amount)} HBAR, but ${rule} ${hbar(expected)} HBAR at Hedera's rate. Try again in a minute.`);
     }
     if (!(await paysPayee(accepted.payTo, sale))) throw new Error(`Not paid: ${sale.name} would pay ${accepted.payTo}, which isn't ${sale.payee}'s address in ENS.`);
-    return usd;
+    return price;
   }
 
   function connected(): DeviceFile & { pocket: string } {

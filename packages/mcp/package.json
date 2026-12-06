@@ -1,6 +1,6 @@
 {
   "name": "buymychat-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "BuyMyChat for any MCP client: search, preview, ask and buy what other developers learned with their coding agents, paid in HBAR over x402 on Hedera testnet, with a hard spend cap.",
   "keywords": [
