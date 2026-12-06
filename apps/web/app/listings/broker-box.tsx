@@ -18,8 +18,9 @@ export default function BrokerBox({ price, maxSpendUsd, ledgerTopic }: { price: 
           listing={BROKER}
           askUrl="/api/broker/ask"
           title="Ask across every listing"
-          askLabel="Ask the Broker"
-          askPrice={usdLabel(price)}
+          // Its price follows the Asks it buys (BMC-93); ENS holds the floor, and the exact price shows before paying.
+          askLabel={`Ask the Broker · from $${usdLabel(price)}`}
+          askPrice=""
           packPrice={null}
           maxSpendUsd={maxSpendUsd}
         />
