@@ -2,6 +2,16 @@
 
 BuyMyChat for any MCP client. Sellers turn their coding-agent chats into listings: decisions, dead ends and fixes, each citing the chat it came from. This server lets your agent do both sides without leaving the chat: sell (import your chats, review what was extracted, publish) and buy (find listings, preview them for free, ask them questions and buy them, paid in HBAR over x402 on Hedera testnet). Prices and payouts are read from ENS on Sepolia.
 
+## Just browsing? No install
+
+The hosted MCP finds and previews listings with nothing to install:
+
+```sh
+claude mcp add --transport http buymychat https://buymychat.vercel.app/api/mcp
+```
+
+Its tools are free and read-only: `search({ q, seller?, project? })`, `preview({ listing })`, `listing({ listing })` (live ENS records, the seller name every sale pays, the Chats datasheet) and `how_to_buy({ listing, product })`. It never holds a key, never pays and never sees a chat. To buy or sell, install this package instead: it does everything the hosted one does, plus paying and selling from your own machine.
+
 ## Install
 
 ```sh
