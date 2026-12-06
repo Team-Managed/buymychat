@@ -25,3 +25,17 @@
 @media (max-height: 620px) {
   .art { top: 18vh; opacity: .3; }
 }
+@media (max-width: 1279px) {
+  .art {
+    display: block;
+    --art-width: 96px;
+    top: clamp(82px, 16vh, 132px);
+    opacity: .28;
+  }
+  /* Only the 16px page gutter shows: the art is drawn above the page, so it must never reach the text. */
+  .left { left: calc(16px - var(--art-width)); }
+  .right { right: calc(16px - var(--art-width)); }
+}
+@media (max-width: 430px) {
+  .art { --art-width: 104px; }
+}

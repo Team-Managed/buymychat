@@ -25,4 +25,4 @@
 .ui-tab[aria-selected=true] { color:var(--foreground); }
 .ui-tab[aria-selected=true]::after { position:absolute; right:8px; bottom:-1px; left:8px; height:2px; background:var(--accent); content:''; }
 .ui-tab-panel { padding:18px; }
-@media (max-width:600px) { .ui-card{padding:16px} }
+@media (max-width:700px) { .ui-card{padding:16px} }

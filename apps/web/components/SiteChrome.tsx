@@ -10,6 +10,7 @@ export function SiteNav() {
         </a>
         <nav aria-label="Main navigation">
           <a href="/listings">Listings</a>
+          <a href="/benchmarks">Benchmarks</a>
           <a href="/sell">Sell</a>
           <WalletButton />
         </nav>
@@ -35,6 +36,7 @@ export function SiteFooter() {
               <span className="footer-col-title">Product</span>
               <a href="/sell">Sell</a>
               <a href="/listings">Listings</a>
+              <a href="/benchmarks">Benchmarks</a>
             </div>
             <div className="footer-col">
               <span className="footer-col-title">Ecosystem</span>

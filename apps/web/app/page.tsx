@@ -7,6 +7,7 @@ import { CopyCommand } from "../components/ui/copy-command";
 import { EmptyState, StatTile } from "../components/ui/utility";
 import { SyntheticBadge, TxLink } from "../components/ui/domain";
 import { EnsName } from "../components/ui/ens-name";
+import { BenchmarkSpotlight } from "../components/BenchmarkSpotlight";
 import { countSales, getSql, handleListings, handleSales } from "@buymychat/agents";
 import "./home.css";
 import "./home-palette.css";
@@ -86,7 +87,6 @@ export default async function HomePage() {
           </div>
           <HeroPixelBridge side="right" />
         </div>
-        <div className="hero-index"><span>01 / 04</span><span>Knowledge that compounds</span><span>↓</span></div>
       </section>
 
       <section className="built-on" aria-label="Built on">
@@ -97,6 +97,8 @@ export default async function HomePage() {
           <ul>{CHATS_FROM.map((p) => <li key={p.name}><PartnerLogo name={p.name} size={18} decorative />{p.label}</li>)}</ul>
         </div>
       </section>
+
+      <BenchmarkSpotlight />
 
       <section className="creator-section" id="features">
         <div className="wrap features-branch-section">

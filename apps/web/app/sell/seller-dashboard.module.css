@@ -103,13 +103,13 @@
 .errorState { display: grid; gap: 5px; padding: 16px; border: 1px solid color-mix(in srgb, var(--danger) 50%, transparent); color: var(--danger); font-size: 13px; line-height: 1.5; }
 .errorState span { color: var(--muted); }
 
-@media (max-width: 850px) {
+@media (max-width: 900px) {
   .profileCard { position: static; }
   .header { align-items: start; flex-direction: column; }
 }
 
-@media (max-width: 640px) {
-  .page { padding: 38px 14px 64px; }
+@media (max-width: 700px) {
+  .page { padding: 38px 16px 64px; }
   .identityRow { grid-template-columns: 30px minmax(0, 1fr); gap: 9px; padding: 17px 0; }
   .rowCopy h2 { font-size: 19px; }
   .metrics { grid-template-columns: 1fr; gap: 8px; }
