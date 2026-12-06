@@ -90,7 +90,8 @@
 .winner { background: color-mix(in srgb, var(--mint) 8%, var(--surface)); color: var(--mint-pale); }
 .winner strong { display: block; color: var(--mint-pale); font-size: 17px; font-weight: 700; line-height: 1.25; }
 .winner span { display: block; margin-top: 4px; color: var(--mint); font-size: 13px; line-height: 1.4; font-weight: 600; }
-.winner span + span { margin-top: 2px; color: var(--muted); font-size: 12px; font-weight: 500; }
+.cost strong { display: block; color: var(--foreground); font-size: 17px; font-weight: 700; line-height: 1.25; }
+.cost span { display: block; margin-top: 4px; color: var(--muted); font-size: 13px; line-height: 1.4; font-weight: 600; }
 .table tbody tr:last-child .packColumn { border-bottom: 2px solid var(--mint); }
 .detailsGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid color-mix(in srgb, var(--foreground) 24%, transparent); }
 .detailsGrid article { padding: 17px 20px 6px 0; }

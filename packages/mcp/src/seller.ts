@@ -364,7 +364,8 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
 
   /**
    * Changes a listing's prices, and its GitHub repo or links, on ENS: the MetaMask link, and nothing else (no payout:
-   * sales pay the seller's name). A price that isn't given keeps its current value; "" takes that product off sale.
+   * sales pay the seller's name). A price that isn't given, or equals its current value, isn't written; "" takes that
+   * product off sale. With nothing to change it refuses, so the seller never pays gas for a no-op.
    */
   async function price(input: { listing: string } & Prices & Extras) {
     checkPrices(input);
@@ -374,16 +375,17 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
       throw new Error("Give at least one price (askPrice, packPrice, chatsPrice), github or links.");
     }
     const current = await buyer.prices(listing);
-    const calls = await priceCalls(
-      listing,
-      { askPriceUsd: input.askPrice ?? current.ask, packPriceUsd: input.packPrice ?? current.pack, chatsPriceUsd: input.chatsPrice ?? current.chats },
-      { client: ensClient },
-    );
+    // undefined leaves a record as it is (priceCalls), so only real changes are sent.
+    const changed = (given: string | undefined, now: string | undefined) =>
+      given === undefined || (given === "" ? !now : now !== undefined && Number(given) === Number(now)) ? undefined : given;
+    const prices = { askPriceUsd: changed(input.askPrice, current.ask), packPriceUsd: changed(input.packPrice, current.pack), chatsPriceUsd: changed(input.chatsPrice, current.chats) };
+    const calls = Object.values(prices).some((usd) => usd !== undefined) ? await priceCalls(listing, prices, { client: ensClient }) : [];
     const extras = {
       ...(input.github !== undefined ? { [RECORD_KEYS.github]: checkGithub(input.github) } : {}),
       ...(input.links !== undefined ? { [RECORD_KEYS.links]: checkLinks(input.links) } : {}),
     };
     if (Object.keys(extras).length > 0) calls.push(setTextsCall((await locateName(ensClient, listing)).resolver, listing, extras));
+    if (calls.length === 0) throw new Error(`Nothing to change: ${listing} already has these prices. No transaction was built.`);
     return signingLink(`Change ${listing}'s prices`, calls, wallet);
   }
 

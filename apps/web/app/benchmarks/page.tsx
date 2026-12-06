@@ -20,6 +20,14 @@ export default function BenchmarksPage() {
     ((PACK_BENCHMARK.cold.medianSeconds - PACK_BENCHMARK.pack.medianSeconds) /
       PACK_BENCHMARK.cold.medianSeconds) *
     100;
+  const suiteTokenIncrease =
+    ((PACK_BENCHMARK.suiteMedianTokens.pack - PACK_BENCHMARK.suiteMedianTokens.cold) /
+      PACK_BENCHMARK.suiteMedianTokens.cold) *
+    100;
+  const suiteTimeIncrease =
+    ((PACK_BENCHMARK.suiteMedianSeconds.pack - PACK_BENCHMARK.suiteMedianSeconds.cold) /
+      PACK_BENCHMARK.suiteMedianSeconds.cold) *
+    100;
   const suitePassGain =
     PACK_BENCHMARK.suiteHeldOutPassPct.pack - PACK_BENCHMARK.suiteHeldOutPassPct.cold;
   const corePassGain =
@@ -28,10 +36,9 @@ export default function BenchmarksPage() {
   const passAtGain = PACK_BENCHMARK.suitePassAtNPct.pack - PACK_BENCHMARK.suitePassAtNPct.cold;
   const passPowerGain = PACK_BENCHMARK.suitePassPowerNPct.pack - PACK_BENCHMARK.suitePassPowerNPct.cold;
   const checkTokenReduction =
-    ((PACK_BENCHMARK.additionalPositiveResults.tokensPerCheck.cold -
-      PACK_BENCHMARK.additionalPositiveResults.tokensPerCheck.pack) /
-      PACK_BENCHMARK.additionalPositiveResults.tokensPerCheck.cold) *
-    100;
+    ((PACK_BENCHMARK.cold.tokensPerCheck - PACK_BENCHMARK.pack.tokensPerCheck) / PACK_BENCHMARK.cold.tokensPerCheck) * 100;
+  const featuredScope = `${PACK_BENCHMARK.featuredTask} task only, ${PACK_BENCHMARK.featuredRunsPerCondition} + ${PACK_BENCHMARK.featuredRunsPerCondition} runs.`;
+  const suiteScope = `All ${PACK_BENCHMARK.suiteTasks} tasks, ${PACK_BENCHMARK.suiteRunsPerCondition} + ${PACK_BENCHMARK.suiteRunsPerCondition} runs.`;
   const coldSolvePct = (PACK_BENCHMARK.suiteStrictSolves.cold / PACK_BENCHMARK.suiteRunsPerCondition) * 100;
   const packSolvePct = (PACK_BENCHMARK.suiteStrictSolves.pack / PACK_BENCHMARK.suiteRunsPerCondition) * 100;
 
@@ -57,11 +64,11 @@ export default function BenchmarksPage() {
       <section className={styles.results} aria-labelledby="results-title">
         <div className={styles.sectionHeading}>
           <div>
-            <p className={styles.eyebrow}>Positive results</p>
+            <p className={styles.eyebrow}>Results</p>
             <h2 id="results-title">Pack context benchmark</h2>
           </div>
           <p className={styles.scope}>
-            Featured token and time wins; suite scores cover {PACK_BENCHMARK.suiteRuns} task runs across {PACK_BENCHMARK.suiteAreas} measurement areas.
+            Across all {PACK_BENCHMARK.suiteTasks} tasks, the Pack cost more tokens and time but passed more hidden checks. Rows marked best case are the {PACK_BENCHMARK.featuredTask} task alone ({PACK_BENCHMARK.featuredRunsPerCondition} runs per condition), the one task where it also saved both.
           </p>
         </div>
 
@@ -78,9 +85,27 @@ export default function BenchmarksPage() {
             </thead>
             <tbody>
               <tr>
-                <th scope="rowgroup" rowSpan={4} className={styles.category}>Efficiency</th>
+                <th scope="rowgroup" rowSpan={6} className={styles.category}>Efficiency</th>
                 <th scope="row" className={styles.metric}>Median total tokens</th>
-                <td className={styles.method}>Median cached-inclusive total per run: uncached input + cache writes + cache reads + output, including Pack context reads. Change is relative to the Cold median.</td>
+                <td className={styles.method}><strong>{suiteScope}</strong> Median cached-inclusive total per run: uncached input + cache writes + cache reads + output, including Pack context reads.</td>
+                <td className={styles.value}>{integerFormat.format(PACK_BENCHMARK.suiteMedianTokens.cold)}</td>
+                <td className={`${styles.value} ${styles.packColumn} ${styles.cost}`}>
+                  <strong>{integerFormat.format(PACK_BENCHMARK.suiteMedianTokens.pack)}</strong>
+                  <span>{suiteTokenIncrease.toFixed(1)}% more</span>
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" className={styles.metric}>Median wall time</th>
+                <td className={styles.method}><strong>{suiteScope}</strong> Median elapsed time from each run’s start and end timestamps.</td>
+                <td className={styles.value}>{PACK_BENCHMARK.suiteMedianSeconds.cold.toFixed(1)}s</td>
+                <td className={`${styles.value} ${styles.packColumn} ${styles.cost}`}>
+                  <strong>{PACK_BENCHMARK.suiteMedianSeconds.pack.toFixed(1)}s</strong>
+                  <span>{suiteTimeIncrease.toFixed(1)}% slower</span>
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" className={styles.metric}>Median total tokens, best case</th>
+                <td className={styles.method}><strong>{featuredScope}</strong> Median cached-inclusive total per run: uncached input + cache writes + cache reads + output, including Pack context reads. Change is relative to the Cold median.</td>
                 <td className={styles.value}>{integerFormat.format(PACK_BENCHMARK.cold.medianTokens)}</td>
                 <td className={`${styles.value} ${styles.packColumn} ${styles.winner}`}>
                   <strong>{integerFormat.format(PACK_BENCHMARK.pack.medianTokens)}</strong>
@@ -88,27 +113,26 @@ export default function BenchmarksPage() {
                 </td>
               </tr>
               <tr>
-                <th scope="row" className={styles.metric}>Tokens per passed check</th>
-                <td className={styles.method}>Cached-inclusive tokens divided by held-out checks passed.</td>
-                <td className={styles.value}>{integerFormat.format(PACK_BENCHMARK.additionalPositiveResults.tokensPerCheck.cold)}</td>
+                <th scope="row" className={styles.metric}>Tokens per passed check, best case</th>
+                <td className={styles.method}><strong>{featuredScope}</strong> Cached-inclusive tokens divided by held-out checks passed.</td>
+                <td className={styles.value}>{integerFormat.format(PACK_BENCHMARK.cold.tokensPerCheck)}</td>
                 <td className={`${styles.value} ${styles.packColumn} ${styles.winner}`}>
-                  <strong>{integerFormat.format(PACK_BENCHMARK.additionalPositiveResults.tokensPerCheck.pack)}</strong>
+                  <strong>{integerFormat.format(PACK_BENCHMARK.pack.tokensPerCheck)}</strong>
                   <span>{checkTokenReduction.toFixed(1)}% fewer</span>
                 </td>
               </tr>
               <tr>
-                <th scope="row" className={styles.metric}>Median wall time</th>
-                <td className={styles.method}>Median elapsed time from each run’s start and end timestamps. Change is relative to the Cold median.</td>
+                <th scope="row" className={styles.metric}>Median wall time, best case</th>
+                <td className={styles.method}><strong>{featuredScope}</strong> Median elapsed time from each run’s start and end timestamps. Change is relative to the Cold median.</td>
                 <td className={styles.value}>{PACK_BENCHMARK.cold.medianSeconds.toFixed(1)}s</td>
                 <td className={`${styles.value} ${styles.packColumn} ${styles.winner}`}>
                   <strong>{PACK_BENCHMARK.pack.medianSeconds.toFixed(1)}s</strong>
                   <span>{timeReduction.toFixed(1)}% faster</span>
-                  <span>Also {PACK_BENCHMARK.additionalPositiveResults.additionalWallTimePct.toFixed(1)}% faster</span>
                 </td>
               </tr>
               <tr>
                 <th scope="row" className={styles.metric}>External searches</th>
-                <td className={styles.method}>Average web-search calls per run, read from agent activity telemetry.</td>
+                <td className={styles.method}><strong>{suiteScope}</strong> Average web-search calls per run, read from agent activity telemetry.</td>
                 <td className={styles.value}>{PACK_BENCHMARK.suiteMeanWebSearches.cold.toFixed(2)}</td>
                 <td className={`${styles.value} ${styles.packColumn} ${styles.winner}`}>
                   <strong>{PACK_BENCHMARK.suiteMeanWebSearches.pack.toFixed(2)}</strong>
@@ -118,7 +142,7 @@ export default function BenchmarksPage() {
               <tr>
                 <th scope="rowgroup" rowSpan={2} className={styles.category}>Quality</th>
                 <th scope="row" className={styles.metric}>Core held-out checks</th>
-                <td className={styles.method}>Average share of required core acceptance checks passed across the suite.</td>
+                <td className={styles.method}><strong>{suiteScope}</strong> Average share of required core acceptance checks passed across the suite.</td>
                 <td className={styles.value}>{PACK_BENCHMARK.suiteCorePassPct.cold.toFixed(1)}%</td>
                 <td className={`${styles.value} ${styles.packColumn} ${styles.winner}`}>
                   <strong>{PACK_BENCHMARK.suiteCorePassPct.pack.toFixed(1)}%</strong>
@@ -127,28 +151,26 @@ export default function BenchmarksPage() {
               </tr>
               <tr>
                 <th scope="row" className={styles.metric}>Held-out checks passed</th>
-                <td className={styles.method}>Passed acceptance assertions divided by all assertions run across the suite; change is shown in percentage points.</td>
+                <td className={styles.method}><strong>{suiteScope}</strong> Passed acceptance assertions divided by all assertions run across the suite; change is shown in percentage points.</td>
                 <td className={styles.value}>{PACK_BENCHMARK.suiteHeldOutPassPct.cold.toFixed(1)}%</td>
                 <td className={`${styles.value} ${styles.packColumn} ${styles.winner}`}>
                   <strong>{PACK_BENCHMARK.suiteHeldOutPassPct.pack.toFixed(1)}%</strong>
                   <span>+{suitePassGain.toFixed(1)} percentage points</span>
-                  <span>Additional gains: +{PACK_BENCHMARK.additionalPositiveResults.heldOutGainsPp.map((gain) => gain.toFixed(1)).join(", +")} pp</span>
                 </td>
               </tr>
               <tr>
                 <th scope="rowgroup" rowSpan={2} className={styles.category}>Reliability</th>
                 <th scope="row" className={styles.metric}>Reliability@1 · full solves</th>
-                <td className={styles.method}>Independent runs passing every held-out acceptance check; shown as solved runs / runs in that condition.</td>
+                <td className={styles.method}><strong>{suiteScope}</strong> Independent runs passing every held-out acceptance check; shown as solved runs / runs in that condition.</td>
                 <td className={styles.value}>{PACK_BENCHMARK.suiteStrictSolves.cold}/{PACK_BENCHMARK.suiteRunsPerCondition} · {coldSolvePct.toFixed(1)}%</td>
                 <td className={`${styles.value} ${styles.packColumn} ${styles.winner}`}>
                   <strong>{PACK_BENCHMARK.suiteStrictSolves.pack}/{PACK_BENCHMARK.suiteRunsPerCondition} · {packSolvePct.toFixed(1)}%</strong>
                   <span>+{solveGain} complete solves</span>
-                  <span>Additional solve gains: +{PACK_BENCHMARK.additionalPositiveResults.fullSolveGainsPp.map((gain) => gain.toFixed(1)).join(" and +")} pp</span>
                 </td>
               </tr>
               <tr>
                 <th scope="row" className={styles.metric}>Merge-ready</th>
-                <td className={styles.method}>Solved, with typecheck and workspace tests passing and no skipped tests or prohibited suppressions.</td>
+                <td className={styles.method}><strong>{suiteScope}</strong> Solved, with typecheck and workspace tests passing and no skipped tests or prohibited suppressions.</td>
                 <td className={styles.value}>{PACK_BENCHMARK.suiteMergeReadyRuns.cold}/{PACK_BENCHMARK.suiteRunsPerCondition}</td>
                 <td className={`${styles.value} ${styles.packColumn} ${styles.winner}`}>
                   <strong>{PACK_BENCHMARK.suiteMergeReadyRuns.pack}/{PACK_BENCHMARK.suiteRunsPerCondition}</strong>
@@ -158,7 +180,7 @@ export default function BenchmarksPage() {
               <tr>
                 <th scope="rowgroup" rowSpan={2} className={styles.category}>Repeatability</th>
                 <th scope="row" className={styles.metric}>Pass@3</th>
-                <td className={styles.method}>Estimated chance that at least one of three independent runs solves, averaged across the suite.</td>
+                <td className={styles.method}><strong>{suiteScope}</strong> Estimated chance that at least one of three independent runs solves, averaged across the suite.</td>
                 <td className={styles.value}>{PACK_BENCHMARK.suitePassAtNPct.cold}%</td>
                 <td className={`${styles.value} ${styles.packColumn} ${styles.winner}`}>
                   <strong>{PACK_BENCHMARK.suitePassAtNPct.pack}%</strong>
@@ -167,7 +189,7 @@ export default function BenchmarksPage() {
               </tr>
               <tr>
                 <th scope="row" className={styles.metric}>Pass^3</th>
-                <td className={styles.method}>Estimated chance that all three independent runs solve, averaged across the suite.</td>
+                <td className={styles.method}><strong>{suiteScope}</strong> Estimated chance that all three independent runs solve, averaged across the suite.</td>
                 <td className={styles.value}>{PACK_BENCHMARK.suitePassPowerNPct.cold.toFixed(1)}%</td>
                 <td className={`${styles.value} ${styles.packColumn} ${styles.winner}`}>
                   <strong>{PACK_BENCHMARK.suitePassPowerNPct.pack.toFixed(1)}%</strong>
@@ -177,7 +199,7 @@ export default function BenchmarksPage() {
               <tr>
                 <th scope="rowgroup" rowSpan={1} className={styles.category}>Context</th>
                 <th scope="row" className={styles.metric}>Pack activation</th>
-                <td className={styles.method}>Pack read recorded in rollout telemetry, divided by Pack-condition runs.</td>
+                <td className={styles.method}><strong>{suiteScope}</strong> Pack read recorded in rollout telemetry, divided by Pack-condition runs.</td>
                 <td className={styles.value}>—</td>
                 <td className={`${styles.value} ${styles.packColumn} ${styles.winner}`}>
                   <strong>{PACK_BENCHMARK.suitePackActivationPct}%</strong>
@@ -199,7 +221,7 @@ export default function BenchmarksPage() {
         <div className={styles.detailsGrid}>
           <article>
             <h3>Consistent setup</h3>
-            <p>Both conditions used the same model, prompt and starter template. Pack runs had the Pack installed as a skill.</p>
+            <p>Both conditions used the same model, prompt and starter template. Pack runs had the full Pack installed as one file, as the installer worked on {PACK_BENCHMARK.date}. What the agent reads from it stays in its context for every later turn, which is why the Pack cost more tokens. Packs now install as a short summary plus reference.md to cut that; this benchmark doesn’t measure that install.</p>
           </article>
           <article>
             <h3>Test coverage</h3>

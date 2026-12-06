@@ -32,11 +32,10 @@
     top: clamp(82px, 16vh, 132px);
     opacity: .28;
   }
-  .left { left: -48px; }
-  .right { right: -48px; }
+  /* Only the 16px page gutter shows: the art is drawn above the page, so it must never reach the text. */
+  .left { left: calc(16px - var(--art-width)); }
+  .right { right: calc(16px - var(--art-width)); }
 }
 @media (max-width: 430px) {
   .art { --art-width: 104px; }
-  .left { left: -52px; }
-  .right { right: -52px; }
 }

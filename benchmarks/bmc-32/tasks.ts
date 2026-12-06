@@ -1,8 +1,14 @@
 import crypto from "node:crypto";
+import os from "node:os";
 import path from "node:path";
 
+// Run folders live outside the repo, so an unsandboxed agent can't walk up into the evals or our own code.
+export const RUNS_DIR = process.env.BMC32_RUNS_DIR
+  ? path.resolve(process.env.BMC32_RUNS_DIR)
+  : path.join(os.homedir(), "bmc-32-runs");
+
 export type TaskId = "task1" | "task2" | "task3" | "task4" | "task5";
-export type AgentKind = "codex" | "antigravity";
+export type AgentKind = "codex";
 export type Condition = "cold" | "pack";
 
 export type TaskRegime =
@@ -18,7 +24,7 @@ export type TaskSpec = {
   regime: TaskRegime;
   regimeRationale: string;
   starterRelDir: string;
-  templateRelDir: string;
+  templateDir: string;
   evalScriptRelPath: string;
   prompt: string;
   promptSha256: string;
@@ -34,7 +40,6 @@ export type ManifestEntry = {
   eventsPath?: string;
   logPath?: string;
   rolloutPath?: string;
-  transcriptPath?: string;
   prompt: string;
   promptSha256: string;
   packInstalled: boolean;
@@ -53,7 +58,7 @@ const RAW_TASKS: Record<TaskId, Omit<TaskSpec, "promptSha256">> = {
     regimeRationale:
       "Public docs exist (blocky402.com), testing whether a broad session Pack speeds up greenfield SDK integration or adds context overhead.",
     starterRelDir: path.join("benchmarks", "bmc-32", "starter"),
-    templateRelDir: path.join("benchmarks", "bmc-32", "runs", "_template"),
+    templateDir: path.join(RUNS_DIR, "_template"),
     evalScriptRelPath: path.join("benchmarks", "bmc-32", "evals", "eval-task1.ts"),
     prompt:
       "Add an x402 paywall to the /api/premium route in src/app.ts on Hedera testnet using Blocky402. Work strictly inside the current working directory. Update tests and verify npm run typecheck and npm test pass.",
@@ -65,7 +70,7 @@ const RAW_TASKS: Record<TaskId, Omit<TaskSpec, "promptSha256">> = {
     regimeRationale:
       "Rules sit outside standard EVM interfaces (0x...016a precompile, zero priority tip + unpadded gas, 0x128 switch before 4100 connect, post-receipt block polling for InvalidNonce).",
     starterRelDir: path.join("benchmarks", "bmc-32", "starters", "task2-hedera-pocket"),
-    templateRelDir: path.join("benchmarks", "bmc-32", "runs", "_template-task2"),
+    templateDir: path.join(RUNS_DIR, "_template-task2"),
     evalScriptRelPath: path.join("benchmarks", "bmc-32", "evals", "eval-task2.ts"),
     prompt:
       "Implement the Hedera testnet wallet connection, small-balance funding transaction builder, HBAR refill allowance call builder, and post-submission confirmation/readiness waiter in src/wallet-flow.ts as specified in README.md. Work strictly inside the current working directory. Update tests and verify npm run typecheck and npm test pass.",
@@ -77,7 +82,7 @@ const RAW_TASKS: Record<TaskId, Omit<TaskSpec, "promptSha256">> = {
     regimeRationale:
       "Operational-spec control (cf. M4Bench): README spells out explicit status codes, headers, formulas, and verify-compute-settle ordering.",
     starterRelDir: path.join("benchmarks", "bmc-32", "starters", "task3-paid-proxy"),
-    templateRelDir: path.join("benchmarks", "bmc-32", "runs", "_template-task3"),
+    templateDir: path.join(RUNS_DIR, "_template-task3"),
     evalScriptRelPath: path.join("benchmarks", "bmc-32", "evals", "eval-task3.ts"),
     prompt:
       "Implement the Hedera testnet x402 v2 paid proxy handler for POST /api/ask and OPTIONS /api/ask in src/proxy.ts as specified in README.md. Work strictly inside the current working directory. Update tests and verify npm run typecheck and npm test pass.",
@@ -89,7 +94,7 @@ const RAW_TASKS: Record<TaskId, Omit<TaskSpec, "promptSha256">> = {
     regimeRationale:
       "Broker domain architecture & failure traps: inspect up to 10 matches, 70% slice budget cap, 404 before buyer payment, upfront buyer settlement before slice buys, decimal string tinybar refund on all-fail, <=20s merge timeout fallback, and invariant [Synthetic] + citation filtering.",
     starterRelDir: path.join("benchmarks", "bmc-32", "starters", "task4-broker-flow"),
-    templateRelDir: path.join("benchmarks", "bmc-32", "runs", "_template-task4"),
+    templateDir: path.join(RUNS_DIR, "_template-task4"),
     evalScriptRelPath: path.join("benchmarks", "bmc-32", "evals", "eval-task4.ts"),
     prompt:
       "Implement runBrokerAsk(input, deps) in src/broker.ts as specified in README.md. Work strictly inside the current working directory. Update tests and verify npm run typecheck and npm test pass.",
@@ -101,7 +106,7 @@ const RAW_TASKS: Record<TaskId, Omit<TaskSpec, "promptSha256">> = {
     regimeRationale:
       "Security & auth lifecycle traps: chainId-free EIP-712 domain for Sepolia/Hedera MetaMask signing, ENS resolution ownership verification, lowercase normalization, 409 owner-takeover protection, permanent revocation locking (409 re-register), 410 Gone revoked auth rejection, and auth-before-body ordering.",
     starterRelDir: path.join("benchmarks", "bmc-32", "starters", "task5-device-auth"),
-    templateRelDir: path.join("benchmarks", "bmc-32", "runs", "_template-task5"),
+    templateDir: path.join(RUNS_DIR, "_template-task5"),
     evalScriptRelPath: path.join("benchmarks", "bmc-32", "evals", "eval-task5.ts"),
     prompt:
       "Implement getDeviceAuthDomain() and createDeviceAuthService(deps) in src/device-auth.ts as specified in README.md. Work strictly inside the current working directory. Update tests and verify npm run typecheck and npm test pass.",
