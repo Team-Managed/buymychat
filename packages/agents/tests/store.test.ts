@@ -31,7 +31,7 @@ test("free helpers return titles only; bodies and quotes come only from getNodes
 
   const listings = await listListings(sql);
   assert.deepEqual(listings, [
-    { listing: "x402.kunal.buymychat.eth", seller: "kunal.buymychat.eth", label: "f-x402", project: "buymychat.kunal.buymychat.eth", title: "x402 on Hedera", synthetic: false, nodeCount: 3, publishedAt: at },
+    { listing: "x402.kunal.buymychat.eth", seller: "kunal.buymychat.eth", label: "f-x402", project: "buymychat.kunal.buymychat.eth", title: "x402 on Hedera", synthetic: false, nodeCount: 3, publishedAt: at, agents: [] },
   ]);
   const preview = await getPreview(sql, "x402.kunal.buymychat.eth");
   assert.deepEqual(preview?.nodes.map((n) => n.id), ["d1", "f-x402", "x1"]);
@@ -91,4 +91,15 @@ test("a listing with no project is stored without one (migration 009)", async (t
   const [listing] = await listListings(sql);
   assert.equal(listing?.project, null);
   assert.deepEqual(await listListings(sql, { project: "buymychat.kunal.buymychat.eth" }), []);
+});
+
+test("a listing names the coding agents its chats came from, known ones only, with Antigravity's old id mapped (BMC-94)", async (t) => {
+  const sql = await testSql();
+  t.after(() => sql.close());
+  const chat = (id: string, source: unknown) => ({ id, type: "chat", title: `Chat ${id}`, body: "", data: { chatHash: id, source }, createdAt: at });
+  const base = feature();
+  await replaceListing(sql, { ...base, nodes: [...base.nodes, chat("c1", "codex"), chat("c2", "claude-code"), chat("c3", "claude-code"), chat("c4", "local-agent"), chat("c5", "made-up"), chat("c6", null)] }, new Date(at));
+  const [listing] = await listListings(sql);
+  assert.deepEqual(listing?.agents, ["antigravity", "claude-code", "codex"]);
+  assert.deepEqual((await getPreview(sql, "x402.kunal.buymychat.eth"))?.listing.agents, ["antigravity", "claude-code", "codex"]);
 });

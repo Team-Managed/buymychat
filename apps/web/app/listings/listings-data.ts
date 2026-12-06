@@ -22,6 +22,8 @@ export type ListingCard = {
   seller: string;
   project: string | null;
   nodeCount: number;
+  /** The coding agents whose chats the listing quotes (BMC-94). */
+  agents: string[];
   synthetic: boolean;
   prices: { ask: number | null; pack: number | null };
   github: GithubRef | null;
@@ -70,6 +72,7 @@ async function toCard(summary: ListingSummary): Promise<ListingCard> {
     seller: summary.seller,
     project,
     nodeCount: summary.nodeCount,
+    agents: summary.agents ?? [],
     // Synthetic shows if either ENS or the store says so: the label must never be hidden.
     synthetic: summary.synthetic || texts?.["eth.buymychat.synthetic"]?.toLowerCase() === "true",
     prices: { ask: usdPrice(askPriceFrom(texts ?? {})), pack: usdPrice(texts?.["eth.buymychat.pack_price"]) },
