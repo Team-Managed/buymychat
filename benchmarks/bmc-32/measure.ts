@@ -840,25 +840,36 @@ function buildWebsiteSummary(runs: RunMetrics[], comparisons: ComparisonRow[]) {
     tokenAccountingRule: "Cached-inclusive (input_tokens + cached/cache_read + cache_write + output_tokens)",
     positiveFilterRule: POSITIVE_FILTER_RULE,
     totals: computeEvaluationCounts(runs),
-    suiteTokens: suiteTokenSummary(runs),
+    suite: suiteSummary(runs),
     positiveTasks: summaryTasks.filter((t) => t.isPositiveBenchmark),
     allTasks: summaryTasks,
   };
 }
 
 // Every task has the same number of runs per condition, so pooling all runs weighs each task equally.
-function suiteTokenSummary(runs: RunMetrics[]) {
-  const cold = stats(runs.filter((r) => r.condition === "cold").map((r) => r.tokens.total));
-  const pack = stats(runs.filter((r) => r.condition === "pack").map((r) => r.tokens.total));
+function suiteSummary(runs: RunMetrics[]) {
+  const side = (condition: Condition) => {
+    const rs = runs.filter((r) => r.condition === condition);
+    const checks = rs.reduce((n, r) => n + r.acceptance.total, 0);
+    const passed = rs.reduce((n, r) => n + r.acceptance.passed, 0);
+    return {
+      runs: rs.length,
+      tokens: stats(rs.map((r) => r.tokens.total)),
+      wallSeconds: stats(rs.map((r) => r.wallSeconds ?? 0)),
+      heldOutPassPct: checks > 0 ? Number(((passed / checks) * 100).toFixed(1)) : 0,
+      solved: rs.filter((r) => r.grading.solved).length,
+      mergeReady: rs.filter((r) => r.grading.mergeReady).length,
+      meanWebSearches: stats(rs.map((r) => r.activity.webSearches)).mean,
+    };
+  };
+  const cold = side("cold");
+  const pack = side("pack");
   return {
-    nCold: cold.n,
-    nPack: pack.n,
-    coldMean: Math.round(cold.mean),
-    packMean: Math.round(pack.mean),
-    meanDeltaPct: pctDelta(pack.mean, cold.mean),
-    coldMedian: Math.round(cold.median),
-    packMedian: Math.round(pack.median),
-    medianDeltaPct: pctDelta(pack.median, cold.median),
+    cold,
+    pack,
+    tokensMedianDeltaPct: pctDelta(pack.tokens.median, cold.tokens.median),
+    tokensMeanDeltaPct: pctDelta(pack.tokens.mean, cold.tokens.mean),
+    wallSecondsMedianDeltaPct: pctDelta(pack.wallSeconds.median, cold.wallSeconds.median),
   };
 }
 
@@ -917,7 +928,8 @@ function renderMarkdown(runs: RunMetrics[], comparisons: ComparisonRow[]): strin
   const featuredTasks = new Set(featuredComparisons.map((c) => c.task));
   const featuredRuns = runs.filter((r) => featuredTasks.has(r.task));
   const featCounts = computeEvaluationCounts(featuredRuns);
-  const suite = suiteTokenSummary(runs);
+  const suite = suiteSummary(runs);
+  const int = (v: number) => Math.round(v).toLocaleString("en-US");
   const fmtPct = (v: number | null) => (v === null ? "n/a" : `${v > 0 ? "+" : ""}${v}%`);
 
   const lines: string[] = [];
@@ -931,7 +943,7 @@ function renderMarkdown(runs: RunMetrics[], comparisons: ComparisonRow[]): strin
     `- **Full benchmark suite evaluated:** ${totalCounts.tasksCount} tasks across ${regimeCount} regimes · ${totalCounts.completedRuns} runs (${totalCounts.coldRuns} Cold / ${totalCounts.packRuns} Pack) · ${totalCounts.totalTestsExecuted} tests executed (${totalCounts.heldOutChecksExecuted} held-out assertions + ${totalCounts.agentTestsExecuted} workspace unit tests; per-task summary in \`benchmarks/bmc-32/results.json\`)`,
   );
   lines.push(
-    `- **All tasks, tokens per run:** Cold mean ${suite.coldMean.toLocaleString("en-US")} → Pack mean ${suite.packMean.toLocaleString("en-US")} (${fmtPct(suite.meanDeltaPct)}); median ${suite.coldMedian.toLocaleString("en-US")} → ${suite.packMedian.toLocaleString("en-US")} (${fmtPct(suite.medianDeltaPct)})`,
+    `- **All tasks, Cold → Pack (${suite.cold.runs} + ${suite.pack.runs} runs):** tokens per run median ${int(suite.cold.tokens.median)} → ${int(suite.pack.tokens.median)} (${fmtPct(suite.tokensMedianDeltaPct)}), mean ${int(suite.cold.tokens.mean)} → ${int(suite.pack.tokens.mean)} (${fmtPct(suite.tokensMeanDeltaPct)}) · time per run median ${suite.cold.wallSeconds.median}s → ${suite.pack.wallSeconds.median}s (${fmtPct(suite.wallSecondsMedianDeltaPct)}) · held-out checks passed ${suite.cold.heldOutPassPct}% → ${suite.pack.heldOutPassPct}% · full solves ${suite.cold.solved} → ${suite.pack.solved} · web searches per run ${suite.cold.meanWebSearches} → ${suite.pack.meanWebSearches}`,
   );
   lines.push("");
   lines.push(
