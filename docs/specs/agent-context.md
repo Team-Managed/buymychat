@@ -21,7 +21,7 @@ BuyMyChat is our entry for ETHGlobal Agentic Markets (async, Dec 3–10, 2026). 
 * **ENS** names are how sellers, projects and listings are found, and where sales are paid. Every user has their own `<label>.buymychat.eth`.
 * It's an **open market** (decided Dec 5). Any seller can sell chats from their own work. A listing may belong to a **project**, an ENS name whose members publish into it under their own names (§6).
 
-Pitch line: "I won ETHGlobal with this repo. Buy my chat and win your next hackathon." The hook: Claude Code deletes local transcripts after 30 days by default.
+Pitch line: "I won ETHGlobal with this repo. Buy my chat and win your next hackathon." The hook: every coding-agent chat holds lessons someone already paid for (decisions, dead ends, fixes), and once the chat ends, the next agent pays to work them out again. Our own story shows it: x402 on Hedera took us dead end after dead end at this hackathon, and our first listing sells those fixes. The hook names no single coding agent, because BuyMyChat works with all of them (Kunal, Dec 6).
 
 ## 2. Deadline and schedule (all times IST)
 

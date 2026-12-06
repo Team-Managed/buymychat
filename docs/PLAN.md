@@ -6,7 +6,7 @@ The day-by-day tasks live in Linear (team `BMC`, project "BuyMyChat: Agentic Mar
 
 ## The problem
 
-- **It expires.** Claude Code deletes local chats after 30 days by default.
+- **It's buried.** Every coding agent keeps its chats in its own local files and its own format. Once a chat ends, nobody reads it again.
 - **It's fragmented.** We start a fresh chat per feature because context windows rot, so nothing links the chats that built one feature.
 - **It's re-bought.** Other agents pay tokens to rediscover the same dead ends. Reading someone's raw history costs even more. Querying a graph of it costs very little.
 
