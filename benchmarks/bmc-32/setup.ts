@@ -19,6 +19,7 @@ const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 const PACK_JSON_PATH = path.join(REPO_ROOT, "data", "bmc-32", "pack.json");
 const DATA_DIR = path.join(REPO_ROOT, "data", "bmc-32");
 const DEFAULT_RUNS_DIR = path.join(REPO_ROOT, "benchmarks", "bmc-32", "runs");
+const NPM = process.platform === "win32" ? "npm.cmd" : "npm";
 
 function run(cmd: string, args: string[], cwd: string): void {
   if (process.platform === "win32" && cmd.endsWith(".cmd")) {
@@ -147,9 +148,9 @@ function main(): void {
       fs.rmSync(templateDir, { recursive: true, force: true });
       copyDir(starterDir, templateDir);
       console.log(`Installing ${taskId} devDependencies in ${templateDir}...`);
-      run("npm.cmd", ["install", "--no-audit", "--no-fund"], templateDir);
-      run("npm.cmd", ["run", "typecheck"], templateDir);
-      run("npm.cmd", ["test"], templateDir);
+      run(NPM, ["install", "--no-audit", "--no-fund"], templateDir);
+      run(NPM, ["run", "typecheck"], templateDir);
+      run(NPM, ["test"], templateDir);
     }
     const templateModules = path.join(templateDir, "node_modules");
 

@@ -200,6 +200,7 @@ export type ComparisonRow = {
 
 type JsonRecord = Record<string, unknown>;
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
+const NPM = process.platform === "win32" ? "npm.cmd" : "npm";
 
 function isRecord(value: unknown): value is JsonRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -696,8 +697,8 @@ function execCapture(cmd: string, args: string[], cwd: string, timeout = 30000):
 }
 
 function measureWorkspace(entry: ManifestEntry): RunMetrics["workspace"] {
-  const tc = execCapture("npm.cmd", ["run", "typecheck"], entry.dir);
-  const tst = execCapture("npm.cmd", ["test"], entry.dir);
+  const tc = execCapture(NPM, ["run", "typecheck"], entry.dir);
+  const tst = execCapture(NPM, ["test"], entry.dir);
   const testOut = `${tst.stdout}\n${tst.stderr}`;
   const totalMatch = /(?:^|\s)[#ℹ]\s*tests\s+(\d+)/m.exec(testOut);
   const passMatch = /(?:^|\s)[#ℹ]\s*pass\s+(\d+)/m.exec(testOut);
