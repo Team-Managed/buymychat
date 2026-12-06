@@ -1,4 +1,5 @@
 import { sha256, toBytes } from "viem";
+import { parseCodexLines } from "./codex-core.ts";
 import type { ChatMetadata, Turn, TurnUsage } from "./types.ts";
 
 export type ParseOptions = {
@@ -36,12 +37,12 @@ type RawRecord = {
   tool_calls?: unknown;
 };
 
-// The source id each format hashes with. Antigravity's chats are `local-agent` in ChatMetadata until the import
-// switches to the adapters (BMC-78); its adapter's id, `antigravity`, is what it already hashes with.
-const SOURCE_IDS: Record<ChatMetadata["source"] | "codex", string> = { "claude-code": "claude-code", "local-agent": "antigravity", codex: "codex" };
+// The source id each format hashes with. Antigravity's chats are `local-agent` in ChatMetadata (and in published
+// Chats records); its adapter's id, `antigravity`, is what it hashes with.
+const SOURCE_IDS: Record<ChatMetadata["source"], string> = { "claude-code": "claude-code", "local-agent": "antigravity", codex: "codex" };
 
 /** A chat's id: a hash of the source agent plus that agent's own session id (Agent context §9). */
-export function chatHash(source: ChatMetadata["source"] | "codex", sessionId: string): string {
+export function chatHash(source: ChatMetadata["source"], sessionId: string): string {
   return sha256(toBytes(`${SOURCE_IDS[source]}:${sessionId}`)).slice(2, 18);
 }
 
@@ -425,7 +426,20 @@ export function parseClaudeCodeLines(
   return { turns, ...(title ? { title } : {}), sessionId };
 }
 
-/** The turns, the title and the source agent's own session id (read inside a Claude Code file). */
+/**
+ * Which agent wrote a chat file, for an import that wasn't told: Codex's files start with its `session_meta` record,
+ * anything else is read as Claude Code's. Antigravity's can't be told apart, so its import always names it.
+ */
+export function detectSource(text: string): "claude-code" | "codex" {
+  const first = text.split("\n", 1)[0]!;
+  try {
+    return (JSON.parse(first) as { type?: unknown }).type === "session_meta" ? "codex" : "claude-code";
+  } catch {
+    return "claude-code";
+  }
+}
+
+/** The turns, the title and the source agent's own session id (read inside a Claude Code or Codex file). */
 export function parseChatTextWithMeta(
   text: string,
   options: ParseOptions = {},
@@ -435,6 +449,7 @@ export function parseChatTextWithMeta(
   if (source === "claude-code") {
     return parseClaudeCodeLines(lines, options);
   }
+  if (source === "codex") return parseCodexLines(lines, options);
   return { turns: parseAntigravityLines(lines, options), sessionId: options.sessionId! };
 }
 
