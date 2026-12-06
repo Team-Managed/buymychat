@@ -840,9 +840,25 @@ function buildWebsiteSummary(runs: RunMetrics[], comparisons: ComparisonRow[]) {
     tokenAccountingRule: "Cached-inclusive (input_tokens + cached/cache_read + cache_write + output_tokens)",
     positiveFilterRule: POSITIVE_FILTER_RULE,
     totals: computeEvaluationCounts(runs),
+    suiteTokens: suiteTokenSummary(runs),
     positiveTasks: summaryTasks.filter((t) => t.isPositiveBenchmark),
     allTasks: summaryTasks,
-    tasks: summaryTasks,
+  };
+}
+
+// Every task has the same number of runs per condition, so pooling all runs weighs each task equally.
+function suiteTokenSummary(runs: RunMetrics[]) {
+  const cold = stats(runs.filter((r) => r.condition === "cold").map((r) => r.tokens.total));
+  const pack = stats(runs.filter((r) => r.condition === "pack").map((r) => r.tokens.total));
+  return {
+    nCold: cold.n,
+    nPack: pack.n,
+    coldMean: Math.round(cold.mean),
+    packMean: Math.round(pack.mean),
+    meanDeltaPct: pctDelta(pack.mean, cold.mean),
+    coldMedian: Math.round(cold.median),
+    packMedian: Math.round(pack.median),
+    medianDeltaPct: pctDelta(pack.median, cold.median),
   };
 }
 
@@ -896,6 +912,8 @@ function renderMarkdown(runs: RunMetrics[], comparisons: ComparisonRow[]): strin
   const featuredTasks = new Set(featuredComparisons.map((c) => c.task));
   const featuredRuns = runs.filter((r) => featuredTasks.has(r.task));
   const featCounts = computeEvaluationCounts(featuredRuns);
+  const suite = suiteTokenSummary(runs);
+  const fmtPct = (v: number | null) => (v === null ? "n/a" : `${v > 0 ? "+" : ""}${v}%`);
 
   const lines: string[] = [];
   lines.push("# BMC-32 Benchmark Report: Cold vs. Bought Pack");
@@ -905,7 +923,10 @@ function renderMarkdown(runs: RunMetrics[], comparisons: ComparisonRow[]): strin
     `- **Featured benchmark:** ${featuredComparisons.map((c) => `${TASKS[c.task].title} (\`${c.regime}\`)`).join(", ") || "none"} · ${featCounts.completedRuns} runs (${featCounts.coldRuns} Cold / ${featCounts.packRuns} Pack) · ${featCounts.totalTestsExecuted} tests executed (${featCounts.heldOutChecksExecuted} held-out assertions across ${featCounts.uniqueHeldOutChecks} unique assertions [${featCounts.heldOutChecksPassed} passed] + ${featCounts.agentTestsExecuted} workspace unit tests [${featCounts.agentTestsPassed} passed])`,
   );
   lines.push(
-    `- **Full benchmark suite evaluated:** ${totalCounts.tasksCount} tasks across ${regimeCount} regimes · ${totalCounts.completedRuns} runs (${totalCounts.coldRuns} Cold / ${totalCounts.packRuns} Pack) · ${totalCounts.totalTestsExecuted} tests executed (${totalCounts.heldOutChecksExecuted} held-out assertions + ${totalCounts.agentTestsExecuted} workspace unit tests; full dataset in \`data/bmc-32/metrics-report.json\`)`,
+    `- **Full benchmark suite evaluated:** ${totalCounts.tasksCount} tasks across ${regimeCount} regimes · ${totalCounts.completedRuns} runs (${totalCounts.coldRuns} Cold / ${totalCounts.packRuns} Pack) · ${totalCounts.totalTestsExecuted} tests executed (${totalCounts.heldOutChecksExecuted} held-out assertions + ${totalCounts.agentTestsExecuted} workspace unit tests; per-task summary in \`benchmarks/bmc-32/results.json\`)`,
+  );
+  lines.push(
+    `- **All tasks, tokens per run:** Cold mean ${suite.coldMean.toLocaleString("en-US")} → Pack mean ${suite.packMean.toLocaleString("en-US")} (${fmtPct(suite.meanDeltaPct)}); median ${suite.coldMedian.toLocaleString("en-US")} → ${suite.packMedian.toLocaleString("en-US")} (${fmtPct(suite.medianDeltaPct)})`,
   );
   lines.push("");
   lines.push(
@@ -913,17 +934,17 @@ function renderMarkdown(runs: RunMetrics[], comparisons: ComparisonRow[]): strin
   );
   lines.push("");
 
-  lines.push("## Summary Comparison (Cold vs. Pack)");
+  lines.push("## Summary Comparison (Cold vs. Pack), every task");
   lines.push("");
-  if (featuredComparisons.length > 0) {
-    lines.push(...formatComparisonRows(featuredComparisons));
+  if (comparisons.length > 0) {
+    lines.push(...formatComparisonRows(comparisons));
     lines.push("");
 
     lines.push("## Paired Discordance & Pack Activation");
     lines.push("");
     lines.push("| Benchmark | Agent | Pack Activation π | Paired Gains/Ties/Losses (Accept) | Paired Gains/Ties/Losses (Strict Solve) | WebSearch C→P Mean | CmdErr/DeadEnds C→P Mean | Trustworthy C→P |");
     lines.push("| --- | --- | ---: | :---: | :---: | ---: | ---: | ---: |");
-    for (const c of featuredComparisons) {
+    for (const c of comparisons) {
       const d = c.pairedStats.discordance;
       lines.push(
         `| ${TASKS[c.task].title} | ${c.agent} | ${c.pack.activationRatePct}% (${c.pack.packReadsTotal}/${c.pack.n}) | +${d.acceptGains} / =${d.acceptTies} / -${d.acceptLosses} | +${d.solvedGains} / =${d.solvedTies} / -${d.solvedLosses} | ${c.cold.webSearches.mean}→${c.pack.webSearches.mean} | ${c.cold.commandErrors.mean}/${c.cold.deadEndsTotal.mean}→${c.pack.commandErrors.mean}/${c.pack.deadEndsTotal.mean} | ${c.cold.trustworthyRatePct}%→${c.pack.trustworthyRatePct}% |`,
@@ -931,18 +952,22 @@ function renderMarkdown(runs: RunMetrics[], comparisons: ComparisonRow[]): strin
     }
     lines.push("");
   } else {
-    lines.push("_No benchmark comparisons matched the selection threshold._");
+    lines.push("_No completed Cold/Pack pairs yet._");
     lines.push("");
   }
 
   lines.push("## Individual Run Audit");
-  lines.push("");
-  lines.push("| Cond | Model | Total Tokens (Uncached / Cached / Out) | Wall s | Turns | Explore% | WebSearch | PackRead | CmdErr/Dead | Core | Accept | Solved/MR/Trust |");
-  lines.push("| --- | --- | ---: | ---: | ---: | ---: | ---: | :---: | :---: | :---: | :---: | :---: |");
-  for (const r of featuredRuns) {
-    lines.push(
-      `| ${r.condition} | ${r.model ?? "?"} | ${r.tokens.total.toLocaleString("en-US")} (${r.tokens.inputUncached.toLocaleString("en-US")} / ${r.tokens.inputCached.toLocaleString("en-US")} / ${r.tokens.output.toLocaleString("en-US")}) | ${r.wallSeconds ?? "n/a"} | ${r.inferenceTurns} | ${r.trajectory.exploreSharePct}% | ${r.activity.webSearches} | ${r.activity.packReadCount > 0 ? "yes" : "no"} | ${r.activity.commandErrors}/${r.activity.deadEndsTotal} | ${r.acceptance.corePassed}/${r.acceptance.coreTotal} | ${r.acceptance.passed}/${r.acceptance.total} (${Math.round(r.acceptance.passRate * 100)}%) | ${r.grading.solved ? "Y" : "N"}/${r.grading.mergeReady ? "Y" : "N"}/${r.grading.trustworthy ? "Y" : "N"} |`,
-    );
+  for (const taskId of totalCounts.taskIds) {
+    lines.push("");
+    lines.push(`### ${TASKS[taskId].title}`);
+    lines.push("");
+    lines.push("| Cond | Model | Total Tokens (Uncached / Cached / Out) | Wall s | Turns | Explore% | WebSearch | PackRead | CmdErr/Dead | Core | Accept | Solved/MR/Trust |");
+    lines.push("| --- | --- | ---: | ---: | ---: | ---: | ---: | :---: | :---: | :---: | :---: | :---: |");
+    for (const r of runs.filter((run) => run.task === taskId)) {
+      lines.push(
+        `| ${r.condition} | ${r.model ?? "?"} | ${r.tokens.total.toLocaleString("en-US")} (${r.tokens.inputUncached.toLocaleString("en-US")} / ${r.tokens.inputCached.toLocaleString("en-US")} / ${r.tokens.output.toLocaleString("en-US")}) | ${r.wallSeconds ?? "n/a"} | ${r.inferenceTurns} | ${r.trajectory.exploreSharePct}% | ${r.activity.webSearches} | ${r.activity.packReadCount > 0 ? "yes" : "no"} | ${r.activity.commandErrors}/${r.activity.deadEndsTotal} | ${r.acceptance.corePassed}/${r.acceptance.coreTotal} | ${r.acceptance.passed}/${r.acceptance.total} (${Math.round(r.acceptance.passRate * 100)}%) | ${r.grading.solved ? "Y" : "N"}/${r.grading.mergeReady ? "Y" : "N"}/${r.grading.trustworthy ? "Y" : "N"} |`,
+      );
+    }
   }
   lines.push("");
   return lines.join("\n");
@@ -1053,7 +1078,10 @@ function buildPairedStats(coldRuns: RunMetrics[], packRuns: RunMetrics[]): Compa
   };
 }
 
-export function runMeasurement(options?: { manifestPath?: string; outJson?: string; outMd?: string }): {
+// The committed per-task summary: no paths, logs or prompts, so anyone can check the published numbers.
+const RESULTS_PATH = path.join(import.meta.dirname, "results.json");
+
+export function runMeasurement(options?: { manifestPath?: string; outJson?: string; outMd?: string; outResults?: string }): {
   completedCount: number;
   pendingIds: string[];
   comparisons: ComparisonRow[];
@@ -1130,10 +1158,11 @@ export function runMeasurement(options?: { manifestPath?: string; outJson?: stri
     ),
   );
   fs.writeFileSync(outMd, md);
+  fs.writeFileSync(options?.outResults ?? RESULTS_PATH, `${JSON.stringify(websiteSummary, null, 2)}\n`);
   return { completedCount: runs.length, pendingIds: pending, comparisons, runs, markdown: md };
 }
 
-function refreshReportsFromJson(options?: { outJson?: string; outMd?: string }): { markdown: string } {
+function refreshReportsFromJson(options?: { outJson?: string; outMd?: string; outResults?: string }): { markdown: string } {
   const outJson = options?.outJson ?? path.join(REPO_ROOT, "data", "bmc-32", "metrics-report.json");
   const outMd = options?.outMd ?? path.join(import.meta.dirname, "metrics-report.md");
   const existing = JSON.parse(fs.readFileSync(outJson, "utf8")) as {
@@ -1161,6 +1190,7 @@ function refreshReportsFromJson(options?: { outJson?: string; outMd?: string }):
     ),
   );
   fs.writeFileSync(outMd, markdown);
+  fs.writeFileSync(options?.outResults ?? RESULTS_PATH, `${JSON.stringify(websiteSummary, null, 2)}\n`);
   return { markdown };
 }
 
@@ -1169,22 +1199,24 @@ function main(): void {
   let manifestPath: string | undefined;
   let outJson: string | undefined;
   let outMd: string | undefined;
+  let outResults: string | undefined;
   let fromJson = false;
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--manifest" && args[i + 1]) manifestPath = path.resolve(args[++i]!);
     else if (args[i] === "--out-json" && args[i + 1]) outJson = path.resolve(args[++i]!);
     else if (args[i] === "--out-md" && args[i + 1]) outMd = path.resolve(args[++i]!);
+    else if (args[i] === "--out-results" && args[i + 1]) outResults = path.resolve(args[++i]!);
     else if (args[i] === "--from-json") fromJson = true;
   }
 
   if (fromJson) {
-    const res = refreshReportsFromJson({ outJson, outMd });
+    const res = refreshReportsFromJson({ outJson, outMd, outResults });
     console.log(res.markdown);
     return;
   }
 
-  const res = runMeasurement({ manifestPath, outJson, outMd });
+  const res = runMeasurement({ manifestPath, outJson, outMd, outResults });
   console.log(res.markdown);
   if (res.pendingIds.length > 0) {
     console.log(`Pending runs (${res.pendingIds.length}): ${res.pendingIds.join(", ")}`);
