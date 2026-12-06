@@ -20,6 +20,8 @@ import { budgetCall } from "./owner-calls.ts";
 export const APPROVAL_DAYS = 30;
 /** Creating the pocket's recovery allowance costs about 1.1 testnet HBAR, so less than this leaves little to spend. */
 export const MIN_FUND_HBAR = 2;
+/** What the page offers to fund: an Ask (~1 HBAR) and a Pack (~5 HBAR) with room to spare, after the ~1 HBAR allowance. */
+export const DEFAULT_FUND_HBAR = 10;
 
 export type LoginOptions = SetupOptions & {
   /**
@@ -228,7 +230,7 @@ export function login(options: LoginOptions): Promise<LoginResult> {
       if (pathToken !== token) return send(404, { error: "Not found" });
       try {
         if (request.method === "GET" && !route) {
-          return send(200, loginPage({ name, claim: Boolean(options.claimLabel), device: device.address, code, fundHbar: options.fundHbar ?? MIN_FUND_HBAR, minFundHbar: MIN_FUND_HBAR, typedData }), "text/html; charset=utf-8");
+          return send(200, loginPage({ name, claim: Boolean(options.claimLabel), device: device.address, code, fundHbar: options.fundHbar ?? DEFAULT_FUND_HBAR, minFundHbar: MIN_FUND_HBAR, typedData }), "text/html; charset=utf-8");
         }
         const handler = request.method === "POST" && route ? routes[route] : undefined;
         if (!handler) return send(404, { error: "Not found" });
