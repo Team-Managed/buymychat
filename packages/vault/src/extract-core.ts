@@ -75,10 +75,6 @@ export type ExtractOptions = OpenAiClientOptions & {
   listing?: string;
   /** Creates the listing's top node with this title when the label names no node yet. An existing node is never renamed. */
   listingTitle?: string;
-  /** @deprecated Use listing; kept until the BMC-63, BMC-64 and BMC-65 branches merge main. */
-  featureId?: string;
-  /** @deprecated Use listingTitle; kept until the BMC-63, BMC-64 and BMC-65 branches merge main. */
-  featureTitle?: string;
   maxTurnsPerChunk?: number;
   maxCharsPerChunk?: number;
   /** Browser clients supply the signed model route; the Node wrapper supplies the CLI model client. */
@@ -586,7 +582,7 @@ export async function extractChatCore(
   }
 
   const { meta, turns } = chat;
-  const scopeId = options.listing ?? options.featureId ?? meta.chatHash;
+  const scopeId = options.listing ?? meta.chatHash;
   const chatNodeId = deterministicNodeId("chat", meta.chatHash, meta.chatHash);
   const firstTimestamp = turns[0]?.timestamp ?? meta.createTime ?? new Date().toISOString();
   const gitBranch = turns.find((t) => Boolean(t.gitBranch))?.gitBranch;
@@ -627,7 +623,7 @@ export async function extractChatCore(
 
   const accMap = new Map<string, NodeAccumulator>();
   const turnTimestampById = new Map<string, string>(turns.map((t) => [t.id, t.timestamp]));
-  const decisionTarget = options.listing ?? options.featureId ?? chatNodeId;
+  const decisionTarget = options.listing ?? chatNodeId;
   const graphOf = (map: Map<string, NodeAccumulator>, chunkUsage: ExtractionUsage) =>
     buildGraph(map, chatNode, turns[0], decisionTarget, meta, chunkUsage);
 

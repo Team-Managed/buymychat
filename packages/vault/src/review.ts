@@ -8,8 +8,6 @@ import type { GraphNode, NodeStatus, ProvenanceRow, Turn } from "./types.ts";
 // functions, so no prompt code lives here.
 
 export type ListingReviewCounts = { label: string; title: string; synthetic: boolean } & Record<NodeStatus, number>;
-/** @deprecated Use ListingReviewCounts; kept until the BMC-63, BMC-64 and BMC-65 branches merge main. */
-export type FeatureReviewCounts = ListingReviewCounts;
 
 /** A proposed node with the quotes that get published with it, the redaction marks in each quote, and what the leak scanner finds. */
 export type ReviewItem = { node: GraphNode; quotes: Array<ProvenanceRow & { marks: string[] }>; leaks: string[] };
@@ -39,9 +37,6 @@ export function listListingReviews(db: DatabaseSync): ListingReviewCounts[] {
     return counts;
   });
 }
-
-/** @deprecated Use listListingReviews; kept until the BMC-63, BMC-64 and BMC-65 branches merge main. */
-export const listFeatureReviews = listListingReviews;
 
 function requireListing(db: DatabaseSync, label: string): void {
   if (getNodeById(db, label)?.type !== "listing") {

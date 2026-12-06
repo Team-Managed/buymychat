@@ -197,3 +197,12 @@ test("sales show the product and HashScan link, never the amount", async () => {
   assert.equal(reply.count, 1);
   assert.deepEqual(Object.keys(reply.sales[0]!).sort(), ["at", "hashscan", "listing", "product"]);
 });
+
+test("a bad price is reported before the connection check, so an agent that isn't connected still learns it", async () => {
+  const ens: Ens = { text: async () => null, address: async () => null };
+  const deps = { ens, fetchFn: (async () => Response.json({})) as typeof fetch, env: { BUYMYCHAT_API_URL: API }, device: () => null, log: () => {} };
+  const seller = createSeller(deps, createBuyer(deps));
+  await assert.rejects(seller.price({ listing: "demo", askPrice: "free" }), /The Ask price "free" must be a positive USD amount/);
+  await assert.rejects(seller.publish({ listing: "demo", packPrice: "0" }), /The Pack price "0" must be a positive USD amount/);
+  await assert.rejects(seller.price({ listing: "demo", askPrice: "0.05" }), /isn't connected yet/);
+});
