@@ -1,5 +1,6 @@
 'use client';
 import { useRef, useState } from 'react';
+import { tokens } from '@/lib/highlight';
 
 export function CopyCommand({ command }: { command: string }) {
   const [status, setStatus] = useState<'idle' | 'copied' | 'select'>('idle');
@@ -22,5 +23,5 @@ export function CopyCommand({ command }: { command: string }) {
     window.setTimeout(() => setStatus('idle'), 1800);
   }
 
-  return <div className="ui-command"><code ref={commandRef}>{command}</code><button type="button" className="ui-button ui-button--quiet ui-button--sm" onClick={copy}>{status === 'copied' ? 'Copied' : status === 'select' ? 'Selected' : 'Copy'}</button><span className="sr-only" aria-live="polite">{status === 'copied' ? 'Command copied' : status === 'select' ? 'Command selected. Press Control C to copy.' : ''}</span></div>;
+  return <div className="ui-command"><code ref={commandRef}>{tokens(command).map((part, index) => (part.kind ? <span key={index} className={`tok-${part.kind}`}>{part.text}</span> : part.text))}</code><button type="button" className="ui-button ui-button--quiet ui-button--sm" onClick={copy}>{status === 'copied' ? 'Copied' : status === 'select' ? 'Selected' : 'Copy'}</button><span className="sr-only" aria-live="polite">{status === 'copied' ? 'Command copied' : status === 'select' ? 'Command selected. Press Control C to copy.' : ''}</span></div>;
 }

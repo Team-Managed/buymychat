@@ -35,3 +35,10 @@
 .listings-section .listing-grid{grid-template-columns:repeat(auto-fit,minmax(0,568px));justify-content:center}
 .built-on{border-block:1px solid var(--home-line);background:color-mix(in srgb,var(--surface) 75%,transparent)}.built-on-row{min-height:72px;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:14px 22px}.built-on ul{margin:0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:10px 22px}.built-on li{display:inline-flex;align-items:center;gap:8px;color:var(--muted);font-size:14px;font-weight:600}
 .built-on-row{gap:12px 16px}.built-on ul{gap:8px 16px}.built-on li{gap:7px;font-size:13px}
+/* The code boxes in the access cards (BMC-94): more room between cards, and commands left-aligned on their own lines, lightly coloured, with Copy pinned top-right. */
+@media(min-width:701px){.access-grid{gap:30px}}
+.access-grid--wide{max-width:1060px}
+.access-card .ui-command{position:relative;align-items:flex-start;padding:10px 10px 10px 14px}
+.access-card .ui-command code{padding:0 52px 2px 0;text-align:left;font-size:12px;white-space:pre;overflow-x:auto;overflow-wrap:normal}
+.access-card .ui-command button{position:absolute;top:6px;right:6px}
+.ui-command .tok-cmd{color:var(--mint)}.ui-command .tok-flag{color:var(--crimson)}.ui-command .tok-str{color:var(--brand-red)}

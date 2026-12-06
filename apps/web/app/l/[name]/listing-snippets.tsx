@@ -10,15 +10,15 @@ import "../../home.css";
 export default function ListingSnippets({ listing, prices }: { listing: string; prices: Prices }) {
   const products = (["pack", "chats"] as const).filter((product) => prices[product]);
   // Questions go to the broker (BMC-92) through the page's "Ask the broker" link, so these show the listing's own products.
-  const curl = products[0] ? `curl -i ${publicApiBase}/api/l/${listing}/${products[0]}` : null;
-  if (!curl) return null;
+  const route = products[0] ? `${publicApiBase}/api/l/${listing}/${products[0]}` : null;
+  if (!route) return null;
   return (
     <section className="access-section" aria-labelledby="anywhere-title">
       <div className="access-heading">
         <p className="eyebrow">Every client</p>
         <h2 id="anywhere-title">Use it from <em>anywhere.</em></h2>
       </div>
-      <div className="access-grid">
+      <div className="access-grid access-grid--wide">
         <article className="access-card access-card--web">
           <span className="access-card-index">01 / WEB</span>
           <h3>Web</h3>
@@ -27,19 +27,19 @@ export default function ListingSnippets({ listing, prices }: { listing: string; 
         <article className="access-card access-card--cli">
           <span className="access-card-index">02 / CLI</span>
           <h3>CLI</h3>
-          {products.map((product) => <CopyCommand key={product} command={`buymychat buy ${listing} ${product}`} />)}
+          {products.map((product) => <CopyCommand key={product} command={`buymychat buy \\\n  ${listing} \\\n  ${product}`} />)}
         </article>
         <article className="access-card access-card--mcp">
           <span className="access-card-index">03 / MCP</span>
           <h3>MCP</h3>
-          {products.map((product) => <CopyCommand key={product} command={`buy({ listing: "${listing}", product: "${product}" })`} />)}
+          {products.map((product) => <CopyCommand key={product} command={`buy({\n  listing: "${listing}",\n  product: "${product}",\n})`} />)}
         </article>
         <article className="access-card access-card--x402">
           <span className="access-card-index">04 / X402</span>
           <h3><PartnerLogo name="x402" decorative /> Any x402 agent</h3>
           <p>The first call answers 402 with the price in its PAYMENT-REQUIRED header. Pay it, then send the same call again with the signed payment.</p>
-          <CopyCommand command={curl} />
-          <CopyCommand command={curl.replace("curl -i", `curl -H "PAYMENT-SIGNATURE: <signed payment>"`)} />
+          <CopyCommand command={`curl -i \\\n  ${route}`} />
+          <CopyCommand command={`curl -i \\\n  -H "PAYMENT-SIGNATURE: <signed payment>" \\\n  ${route}`} />
         </article>
       </div>
     </section>
