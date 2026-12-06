@@ -14,6 +14,9 @@ export type LoginPageConfig = {
   typedData: unknown;
 };
 
+/** The brand mark, from apps/web/public/brand/favicon.svg. */
+const LOGO = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true"><g transform="translate(-9.6 -8.8) scale(1.6)" fill="none" stroke="#00AFB9" stroke-width="6" stroke-linecap="square"><path d="M12 14h14v14h14v14H26V28H12z"/><path d="M26 42h14" stroke="#F07167"/><path d="M12 14V9h14" stroke="#FDFCDC"/></g></svg>`;
+
 export function loginPage(config: LoginPageConfig): string {
   // Escape "<" so a name can never close the script tag.
   const json = JSON.stringify(config).replace(/</g, "\\u003c");
@@ -22,41 +25,58 @@ export function loginPage(config: LoginPageConfig): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Approve Device</title>
+<title>Approve Device · BuyMyChat</title>
+<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(LOGO)}">
 <style>
-  :root { --bg:#fafaf7; --fg:#1d1d1b; --muted:#6b6b66; --ok:#1f7a3a; --bad:#b3261e; --line:#e4e3dc; --btn:#1d1d1b; --btnfg:#fff; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#151513; --fg:#ecebe6; --muted:#a3a29b; --ok:#6fd08c; --bad:#ff8a80; --line:#2c2b27; --btn:#ecebe6; --btnfg:#151513; } }
-  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; }
-  main { max-width:640px; margin:0 auto; padding:24px 16px 64px; }
-  h1 { font-size:22px; margin:0 0 4px; } p { margin:0 0 12px; } .muted { color:var(--muted); }
-  code, .mono { font:13px/1.4 ui-monospace, monospace; word-break:break-all; }
-  .code { font:600 22px ui-monospace, monospace; letter-spacing:.15em; }
-  ol { padding-left:20px; } li { margin:0 0 14px; padding-bottom:14px; border-bottom:1px solid var(--line); }
-  button { background:var(--btn); color:var(--btnfg); border:0; border-radius:6px; padding:7px 12px; font:inherit; cursor:pointer; margin-top:6px; }
-  button.link { background:none; color:var(--fg); text-decoration:underline; padding:7px 4px; }
-  button:disabled { opacity:.4; cursor:default; }
-  input { font:inherit; width:6em; padding:4px 6px; border:1px solid var(--line); border-radius:4px; background:transparent; color:inherit; }
-  .out { display:block; margin-top:6px; white-space:pre-wrap; } .ok { color:var(--ok); } .bad { color:var(--bad); }
-  a { color:inherit; }
+  /* The web app's tokens (apps/web/app/globals.css), so this page looks like buymychat.vercel.app. */
+  :root { color-scheme:dark; --bg:#040d11; --surface:#07161d; --raised:#0b212b; --fg:#FDFCDC; --muted:#c7c4ba; --line:#0f3a4a; --line-strong:#0081A7; --accent:#00AFB9; --accent-fg:#040d11; --peach:#FED9B7; --red:#F07167; --radius-sm:.4rem; --radius-md:.75rem; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:radial-gradient(1200px 500px at 50% -200px, #0b212b 0%, var(--bg) 70%); color:var(--fg); font:16px/1.6 'Helvetica Neue', Helvetica, Arial, sans-serif; }
+  main { max-width:680px; margin:0 auto; padding:32px 16px 64px; }
+  .brand { display:flex; align-items:center; gap:10px; font-weight:700; letter-spacing:.01em; margin-bottom:28px; }
+  .brand svg { width:28px; height:28px; }
+  .eyebrow { color:var(--accent); font-size:12px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; margin:0 0 6px; }
+  h1 { font:400 36px/1.15 Georgia, 'Times New Roman', serif; margin:0 0 10px; }
+  p { margin:0 0 12px; } .muted { color:var(--muted); }
+  code, .mono { font:13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; word-break:break-all; }
+  .check { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; margin:20px 0 24px; padding:14px 16px; border:1px solid var(--line); border-radius:var(--radius-md); background:var(--surface); }
+  .code { font:700 24px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing:.18em; color:var(--peach); }
+  ol { list-style:none; padding:0; margin:0; counter-reset:step; display:grid; gap:12px; }
+  li { counter-increment:step; position:relative; padding:18px 18px 18px 64px; border:1px solid var(--line); border-radius:var(--radius-md); background:var(--surface); box-shadow:0 1px 3px rgb(0 0 0 / 24%); }
+  li::before { content:counter(step); position:absolute; left:18px; top:16px; width:30px; height:30px; display:grid; place-items:center; border:1px solid var(--line-strong); border-radius:999px; color:var(--accent); font-weight:700; font-size:14px; }
+  li:has(.ok)::before { content:"✓"; background:var(--accent); border-color:var(--accent); color:var(--accent-fg); }
+  .actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  button { min-height:40px; padding:0 16px; border:1px solid transparent; border-radius:var(--radius-sm); background:var(--accent); color:var(--accent-fg); font-family:inherit; font-size:14px; font-weight:650; line-height:1; cursor:pointer; transition:transform .15s ease, filter .15s ease; }
+  button:hover:not(:disabled) { transform:translateY(-1px); filter:brightness(.94); }
+  button.link { background:transparent; border-color:var(--line-strong); color:var(--fg); }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  input { font:inherit; width:6em; padding:4px 8px; margin:0 4px; border:1px solid var(--line-strong); border-radius:var(--radius-sm); background:var(--raised); color:var(--fg); }
+  :focus-visible { outline:3px solid var(--fg); outline-offset:3px; }
+  .out { display:block; margin-top:10px; white-space:pre-wrap; font-size:14px; color:var(--muted); } .out:empty { display:none; }
+  .ok { color:var(--accent); } .bad { color:var(--red); }
+  a { color:var(--accent); }
+  footer { margin-top:28px; font-size:13px; color:var(--muted); }
 </style>
 </head>
 <body>
 <main>
+  <div class="brand">${LOGO}<span>BuyMyChat</span></div>
+  <p class="eyebrow">Connect a device</p>
   <h1>Allow this device?</h1>
   <p class="muted" id="intro-named">BuyMyChat on this computer (the CLI or an MCP) wants to publish and pay for <b id="name"></b>. Hedera testnet only.</p>
   <p class="muted" id="intro-unnamed" hidden>BuyMyChat on this computer (the CLI or an MCP) wants to pay for your wallet. Hedera testnet only.</p>
-  <p>Check that your terminal or agent shows this code: <span class="code" id="code"></span></p>
-  <p class="muted">Device <span class="mono" id="device"></span></p>
+  <div class="check"><span>Check that your terminal or agent shows this code</span><span class="code" id="code"></span><span class="muted">Device <span class="mono" id="device"></span></span></div>
   <ol>
-    <li>Connect MetaMask on Hedera testnet.<br><button id="connect">Connect</button><span class="out" id="connect-out"></span></li>
-    <li id="claim-step">Claim <b id="claim-name"></b> for free. MetaMask asks you to sign; there's no fee. Its ETH address is set to the account you sign with and locked: nobody can change it, and every sale you make pays it.<br><button id="claim" disabled>Claim</button><span class="out" id="claim-out"></span></li>
-    <li>Approve the device. MetaMask asks you to sign a message; there's no fee.<br><button id="approve" disabled>Approve</button><span class="out" id="approve-out"></span></li>
-    <li>Fund its pocket with <input id="fund" type="number" step="0.1"> HBAR, to buy. You can take it back at any time.<br>
-      <button id="send" disabled>Fund the pocket</button><button class="link" id="skip" disabled>It's already funded</button><button class="link" id="no-fund" disabled>Skip: I'm only selling</button><span class="out" id="fund-out"></span></li>
-    <li>Optional: let the device top itself up by up to <input id="budget" type="number" step="0.1" value="1"> HBAR from your wallet. Each budget change costs about 1.5 testnet HBAR, so you can also just fund the pocket again later.<br>
-      <button id="set-budget" disabled>Set a refill budget</button><span class="out" id="budget-out"></span></li>
-    <li>Finish, and go back to your terminal.<br><button id="finish" disabled>Finish</button><span class="out" id="finish-out"></span></li>
+    <li>Connect MetaMask on Hedera testnet.<div class="actions"><button id="connect">Connect</button></div><span class="out" id="connect-out"></span></li>
+    <li id="claim-step">Claim <b id="claim-name"></b> for free. MetaMask asks you to sign; there's no fee. Its ETH address is set to the account you sign with and locked: nobody can change it, and every sale you make pays it.<div class="actions"><button id="claim" disabled>Claim</button></div><span class="out" id="claim-out"></span></li>
+    <li>Approve the device. MetaMask asks you to sign a message; there's no fee.<div class="actions"><button id="approve" disabled>Approve</button></div><span class="out" id="approve-out"></span></li>
+    <li>Fund its pocket with <input id="fund" type="number" step="0.1"> HBAR, to buy. You can take it back at any time.
+      <div class="actions"><button id="send" disabled>Fund the pocket</button><button class="link" id="skip" disabled>It's already funded</button><button class="link" id="no-fund" disabled>Skip: I'm only selling</button></div><span class="out" id="fund-out"></span></li>
+    <li>Optional: let the device top itself up by up to <input id="budget" type="number" step="0.1" value="1"> HBAR from your wallet. Each budget change costs about 1.5 testnet HBAR, so you can also just fund the pocket again later.
+      <div class="actions"><button class="link" id="set-budget" disabled>Set a refill budget</button></div><span class="out" id="budget-out"></span></li>
+    <li>Finish, and go back to your terminal.<div class="actions"><button id="finish" disabled>Finish</button></div><span class="out" id="finish-out"></span></li>
   </ol>
+  <footer>Everything is signed in MetaMask. No key is ever typed here.</footer>
 </main>
 <script>
 const config = ${json};
