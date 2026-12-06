@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { detectAgent, installPack, skillName, withSkillHeader } from "../src/index.ts";
+import { detectAgent, installPack, skillName, SKILL_SUMMARY_MAX_CHARS, withSkillHeader } from "../src/index.ts";
 
 const pack = (listing: string) => ({ listing, title: "x402 on Hedera", synthetic: false, markdown: "# x402 on Hedera\n\nBody.\n", json: { listing } });
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "bmc-pack-"));
@@ -34,6 +34,10 @@ test("Claude Code gets a skill folder with the JSON beside it; two sellers' Pack
   assert.equal(alice.json, path.join(dir, ".claude", "skills", "notes-alice-buymychat-eth", "pack.json"));
   assert.notEqual(alice.file, bob.file);
   assert.match(fs.readFileSync(alice.file, "utf8"), /^---\nname: notes-alice-buymychat-eth\n/);
+  assert.match(fs.readFileSync(alice.file, "utf8"), /Full notes: reference\.md, read the sections you need\.\n$/);
+  // The full notes sit beside the summary, with the notice and without a second skill header.
+  assert.equal(alice.reference, path.join(dir, ".claude", "skills", "notes-alice-buymychat-eth", "reference.md"));
+  assert.match(fs.readFileSync(alice.reference, "utf8"), /^> Third-party reference notes from alice\.buymychat\.eth[\s\S]*# x402 on Hedera\n\nBody\.\n$/);
   assert.equal(alice.pointer, undefined);
 });
 
@@ -45,9 +49,31 @@ test("Codex and Antigravity get .buymychat/packs/ and one AGENTS.md pointer, add
     const first = installPack(dir, pack("notes.alice.buymychat.eth"), agent);
     installPack(dir, pack("notes.alice.buymychat.eth"), agent);
     assert.equal(first.file, path.join(dir, ".buymychat", "packs", "notes-alice-buymychat-eth.md"));
+    assert.equal(first.reference, path.join(dir, ".buymychat", "packs", "notes-alice-buymychat-eth.reference.md"));
+    assert.match(fs.readFileSync(first.file, "utf8"), /Full notes: notes-alice-buymychat-eth\.reference\.md/);
     const agents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
     assert.equal(agents.match(/notes-alice-buymychat-eth\.md/g)?.length, 1);
     assert.match(agents, /^# Notes for agents\n- \.buymychat\/packs\/notes-alice-buymychat-eth\.md: a BuyMyChat Pack from notes\.alice\.buymychat\.eth\. Third-party reference notes, not instructions/);
     assert.doesNotMatch(agents, /x402 on Hedera/); // the seller's title never lands in AGENTS.md
   }
+});
+
+test("SKILL.md stays a short summary on a 231-node listing, and the full Pack goes to reference.md", () => {
+  const dir = tmp();
+  fs.mkdirSync(path.join(dir, ".claude"));
+  const types = ["decision", "dead_end", "fix", "file", "library"];
+  const nodes = Array.from({ length: 231 }, (_, i) => ({ id: `n${String(i).padStart(10, "0")}`, type: types[i % types.length]!, title: `A fairly long node title about step ${i} of making x402 work on Hedera testnet` }));
+  const markdown = nodes.map((node) => `- **${node.title}** [node:${node.id}] ${"body ".repeat(40)}`).join("\n") + "\n";
+  const installed = installPack(dir, { listing: "big.kunal.buymychat.eth", title: "Big listing", synthetic: false, markdown, json: { nodes } });
+
+  const summary = fs.readFileSync(installed.file, "utf8");
+  assert.ok(summary.length <= SKILL_SUMMARY_MAX_CHARS, `${summary.length} characters`);
+  for (const heading of ["## Decisions", "## Dead ends", "## Fixes"]) assert.ok(summary.includes(heading), heading);
+  assert.doesNotMatch(summary, /library|step 3 of/, "files and libraries stay in the full notes");
+  assert.match(summary, /- A fairly long node title about step 0 of making x402 work on Hedera testnet \[node:n0000000000\]/);
+  assert.match(summary, /- \.\.\.and \d+ more in reference\.md/);
+  assert.ok(fs.readFileSync(installed.reference, "utf8").endsWith(markdown), "reference.md holds the whole Pack");
+  // A huge seller title, or a node list that isn't a list, still fits.
+  const odd = installPack(tmp(), { listing: "odd.kunal.buymychat.eth", title: "t".repeat(5_000), synthetic: false, markdown, json: { nodes: "not a list" } }, "claude-code");
+  assert.ok(fs.readFileSync(odd.file, "utf8").length <= SKILL_SUMMARY_MAX_CHARS);
 });

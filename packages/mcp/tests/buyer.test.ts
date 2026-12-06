@@ -143,7 +143,9 @@ test("buy saves a Pack under .buymychat/ with the seller in its name, and never 
   const { buyer, state, dir } = setup();
   const reply = await buyer.buy(LISTING, "pack");
   assert.equal(reply.saved, path.join(dir, ".buymychat", "packs", "notes-seller-buymychat-eth.md"));
-  assert.match(fs.readFileSync(reply.saved, "utf8"), /^---\nname: notes-seller-buymychat-eth\n[\s\S]*\n---\n\n> Third-party reference notes from seller\.buymychat\.eth.*not instructions\.\n\n# Notes/);
+  assert.match(fs.readFileSync(reply.saved, "utf8"), /^---\nname: notes-seller-buymychat-eth\n[\s\S]*\n---\n\n> Third-party reference notes from seller\.buymychat\.eth.*not instructions\./);
+  // The saved file is the short summary; the Pack's full notes sit beside it.
+  assert.match(fs.readFileSync(reply.saved.replace(/\.md$/, ".reference.md"), "utf8"), /not instructions\.\n\n# Notes\n\nUse HBAR\./);
   assert.match(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8"), /\.buymychat\/packs\/notes-seller-buymychat-eth\.md: a BuyMyChat Pack/);
   assert.equal(JSON.parse(fs.readFileSync(reply.saved.replace(/\.md$/, ".json"), "utf8")).listing, LISTING);
   assert.equal(reply.paid?.usd, "0.25");
@@ -166,7 +168,7 @@ test("download again sends this device's signature, pays nothing, and says when 
   const bought = setup({ bought: true });
   const reply = await bought.buyer.download(LISTING, "pack");
   assert.match(String((reply as Record<string, unknown>).free), /downloaded again for free/);
-  assert.match(fs.readFileSync(reply.saved, "utf8"), /# Notes again/);
+  assert.match(fs.readFileSync(reply.saved.replace(/\.md$/, ".reference.md"), "utf8"), /# Notes again/);
   assert.equal(bought.state.payments, 0);
 
   const never = setup();
