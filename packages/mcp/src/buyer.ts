@@ -1,4 +1,4 @@
-import { accountOf, createPayment, pocketStatus, HASHSCAN_URL, HBAR_ASSET, login, MIRROR_URL, readDevice, saveDevice, X402_NETWORK, type DeviceFile } from "@buymychat/wallet";
+import { accountOf, createPayment, pocketStatus, HASHSCAN_URL, HBAR_ASSET, login, MIRROR_URL, readDevice, saveDevice, walletName, X402_NETWORK, type DeviceFile } from "@buymychat/wallet";
 import { chatsJsonl, installPack, signDownload, type ChatsRecord, type CodingAgent } from "@buymychat/vault";
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import type { PaymentRequirements } from "@x402/core/types";
@@ -264,12 +264,9 @@ export function createBuyer(deps: Deps) {
   async function refreshName(): Promise<DeviceFile | null> {
     const file = device();
     if (!file?.approval || file.name) return file;
-    const reply = await deps
-      .fetchFn(`${await api()}/api/devices`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(file.approval), signal: AbortSignal.timeout(30_000) })
-      .then((response) => (response.ok ? (response.json() as Promise<{ name?: string | null }>) : null))
-      .catch(() => null);
-    if (!reply?.name) return file;
-    const named = { ...file, name: reply.name };
+    const name = await walletName(file.approval, await api(), deps.fetchFn);
+    if (!name) return file;
+    const named = { ...file, name };
     (deps.save ?? ((next: DeviceFile) => saveDevice(next, { device: DEVICE })))(named);
     return named;
   }
@@ -365,7 +362,7 @@ export function createBuyer(deps: Deps) {
     if (!name && !claimLabel && file?.approval && file.pocket) {
       return file.name
         ? `Connected as ${file.name} (device ${file.address}, pocket ${file.pocket}).`
-        : `Connected for the wallet ${file.approval.owner} (device ${file.address}, pocket ${file.pocket}), with no name yet: buying works. To sell, call connect with claimLabel to claim a free <label>.buymychat.eth.`;
+        : `Connected for the wallet ${file.approval.owner} (device ${file.address}, pocket ${file.pocket}), with no name yet: buying works. To sell, call connect with claimLabel to claim a free <label>.buymychat.eth, or with name if the user already has one.`;
     }
     return openPage(name, claimLabel);
   }
@@ -506,7 +503,7 @@ export function createBuyer(deps: Deps) {
     const expired = file.approval.expiresAt * 1000 <= Date.now();
     return {
       name: file.name ?? null,
-      ...(file.name ? {} : { noName: "No <label>.buymychat.eth name yet: buying works. To sell, call connect with claimLabel to claim one for free." }),
+      ...(file.name ? {} : { noName: "No <label>.buymychat.eth name yet: buying works. To sell, call connect with claimLabel to claim one for free, or with name if the user already has one." }),
       wallet: file.approval.owner,
       approvedUntil: new Date(file.approval.expiresAt * 1000).toISOString(),
       ...(expired ? { expired: "This device's approval has expired. Call connect with your name to approve it again." } : {}),

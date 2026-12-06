@@ -362,6 +362,8 @@ export function render(command: string, reply: Row): string[] {
 export function cliWords(message: string): string {
   return message
     .replace(/This MCP isn't connected yet\.[^\n]*?(?=$|\n)/, "Not connected yet. Run: buymychat connect")
+    // The CLI's topup draws on the budget only, so an unfunded pocket is funded on the connect page (BMC-90).
+    .replace("Call topup to fund it in MetaMask.", "Run: buymychat connect, and fund it on the page.")
     .replace("Buy it with buy.", "Buy it with buymychat buy.")
     .replace("Restart the MCP with a higher BUYMYCHAT_MAX_SPEND", "Run again with a higher BUYMYCHAT_MAX_SPEND")
     .replace("use search to find one", "use buymychat search to find one");

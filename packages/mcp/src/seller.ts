@@ -119,7 +119,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
   async function seller() {
     const file = await buyer.refreshName();
     if (!file?.approval) throw new Error("This MCP isn't connected yet. Call connect first. Selling needs your <label>.buymychat.eth name: pass claimLabel to claim one for free, or name if you have one.");
-    if (!file.name) throw new Error("Selling needs your own <label>.buymychat.eth name, and this wallet has none yet. Ask the user for a label, then call connect with claimLabel to claim one for free (one signature). Buying works without it.");
+    if (!file.name) throw new Error("Selling needs your own <label>.buymychat.eth name, and this device has none yet. Ask the user: if they already have one, call connect with name; otherwise ask for a label and call connect with claimLabel to claim one for free (one signature). Buying works without it.");
     if (file.approval.expiresAt * 1000 <= Date.now()) throw new Error("This device's approval has expired. Call connect with your name to approve it again.");
     // wallet: the MetaMask account that holds the seller's name and signs its ENS records.
     return { name: file.name, account: privateKeyToAccount(file.privateKey), wallet: file.approval.owner };
