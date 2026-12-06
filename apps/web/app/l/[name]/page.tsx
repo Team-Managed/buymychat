@@ -35,10 +35,10 @@ export async function generateMetadata({ params }: { params: Promise<{ name: str
   if (listing.state !== "published") return { title: "Listing · BuyMyChat" };
   const prices = [["Ask", listing.prices.ask], ["Pack", listing.prices.pack], ["Chats", listing.prices.chats]]
     .flatMap(([label, usd]) => (usd ? [`${label} $${usdLabel(usd as number)}`] : []));
-  return {
-    title: `${listing.title} · BuyMyChat`,
-    description: [`${listing.name}, sold by ${listing.seller}.`, `${listing.nodeCount} nodes from build chats.`, prices.length ? `${prices.join(", ")}.` : ""].join(" ").trim(),
-  };
+  const title = `${listing.title} · BuyMyChat`;
+  const description = [`${listing.name}, sold by ${listing.seller}.`, `${listing.nodeCount} nodes from build chats.`, prices.length ? `${prices.join(", ")}.` : ""].join(" ").trim();
+  // Link previews read og:title and og:description, which Next.js doesn't copy from the page's own title.
+  return { title, description, openGraph: { title, description }, twitter: { card: "summary_large_image", title, description } };
 }
 
 export default async function ListingPurchasePage({ params }: { params: Promise<{ name: string }> }) {
