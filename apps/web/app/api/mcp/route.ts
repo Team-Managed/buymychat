@@ -42,17 +42,17 @@ function refusal(page: Exclude<ListingPage, { state: "published" }>, name: strin
 
 /** One listing's USD prices from its ENS records. A missing price means that product isn't for sale. */
 async function prices(listing: string) {
-  const records = await readRawRecords(listing, ["eth.buymychat.ask_price", "eth.buymychat.price", "eth.buymychat.pack_price", "eth.buymychat.chats_price"]).catch(() => null);
+  const records = await readRawRecords(listing, ["eth.buymychat.ask_price", "eth.buymychat.price", "eth.buymychat.pack_price", "eth.buymychat.chats_price"], { useCache: true }).catch(() => null);
   if (!records) return null; // ENS couldn't be read: nothing is shown as for sale
   return { ask: usdPrice(askPriceFrom(records.texts)), pack: usdPrice(records.texts["eth.buymychat.pack_price"]), chats: usdPrice(records.texts["eth.buymychat.chats_price"]) };
 }
 
 /**
- * The paid route for one product: an Ask is a POST with the question, a Pack or Chats a GET. It hangs off the
- * listing's own ENS url record, the endpoint buyers' clients use, or this server's origin when that record is missing.
+ * The paid route for one product on our own API: an Ask is a POST with the question, a Pack or Chats a GET. Never the
+ * listing's ENS url record, which the seller writes freely and could point anywhere.
  */
-function paidRoute(endpoint: string, product: "ask" | "pack" | "chats") {
-  const url = `${endpoint}/${product}`;
+function paidRoute(origin: string, listing: string, product: "ask" | "pack" | "chats") {
+  const url = `${origin}/api/l/${listing}/${product}`;
   return product === "ask" ? { method: "POST", url, body: { question: "<your question>" } } : { method: "GET", url };
 }
 
@@ -155,8 +155,7 @@ function server(origin: string): McpServer {
       if (!page.ens) return { isError: true, content: [{ type: "text" as const, text: "ENS couldn't be read just now, so the price isn't known. Try again." }] };
       const usd = page.prices[product];
       if (usd === null) return { isError: true, content: [{ type: "text" as const, text: `${page.name} doesn't sell ${product === "ask" ? "Asks" : product === "pack" ? "a Pack" : "Chats"} right now. Call listing to see what it sells.` }] };
-      const record = page.ens.texts.url?.trim();
-      const route = paidRoute(record?.startsWith("https://") ? record.replace(/\/+$/, "") : `${origin}/api/l/${page.name}`, product);
+      const route = paidRoute(origin, page.name, product);
       return reply({
         listing: page.name,
         title: titled(page.title, page.synthetic),
