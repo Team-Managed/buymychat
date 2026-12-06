@@ -24,57 +24,6 @@ A seller imports chats into a listing, and import extracts its nodes: decisions,
 
 A bought Pack installs into the buyer's coding agent: a Claude Code skill (`.claude/skills/<name>/SKILL.md`, a short summary that starts with key facts, with the full notes in `reference.md` beside it), or a Markdown file with one pointer line in `AGENTS.md` for Codex and Antigravity.
 
-## How it works
-
-```mermaid
-flowchart LR
-  subgraph S["Seller's device: laptop (CLI, MCP) or browser (web import)"]
-    T["Coding-agent chats"] --> V["Vault: import, redact, extract"]
-    V --> G[("Working graph: SQLite or IndexedDB")]
-    G --> R{"Seller approves"}
-    R --> P["publish, signed by the device key"]
-  end
-  subgraph C["Vercel: one Next.js app"]
-    M["/api/model: gpt-6-luna"]
-    A["Listing routes /api/l/name"]
-    K["Broker /api/broker"]
-  end
-  V -. "rule-redacted text, not stored" .-> M
-  P -- "POST /api/publish: approved nodes, edges, quotes" --> D[("Neon Postgres")]
-  D --> A
-  P -. "listing records" .-> E["ENS subnames"]
-  B["Buyers: web, CLI, MCP or any x402 agent"] -- "question, x402 payment" --> K
-  B -- "Ask, Pack or Chats, x402" --> A
-  K -- "find listings" --> E
-  K -- "buy Asks, x402" --> A
-  K -- "earn and spend entries" --> L[("HCS ledger topic")]
-```
-
-- **Vault** (the `@buymychat/vault` package) imports chats from Claude Code, Codex and Antigravity, through one source adapter per coding agent. Only the adapter knows that agent's file format. It strips account IDs, paths and secrets, and extracts decisions, dead ends and fixes into a graph. Every node keeps a link to the message it came from. Nothing is listed until the seller approves it, and publishing sends only approved content, signed by the seller's device key. Model calls for redaction and extraction go through our API (BMC-47), so sellers don't need their own API key.
-- **Listings** answer Asks and sell Packs and Chats behind x402 from the hosted API, which reads published content from Neon. Every sale pays the seller's name, meaning the address it resolves to. A listing stays buyable when the seller's laptop is off. Raw chats never leave the seller's own device, whether that's a laptop or a browser. Only chats the seller approves for Chats are uploaded, in their strictly redacted form.
-- **Broker agent** takes a buyer's question, buys only the Asks it needs from listings, and returns one cited answer. It has its own Hedera account and books every earning and spend to an HCS topic. It runs in the same hosted app.
-- **ENS**: every user, buyer or seller, claims a free `<label>.buymychat.eth` (BMC-59). Its ETH address is set to their wallet and locked, and every sale goes there. Each listing is a subname of its seller's name, `<label>.<seller>`, with its endpoint and prices in text records. A project is an ENS name too, with its members in `eth.buymychat.members`.
-- **Agent identity** (BMC-29): the broker and the live listing are registered in the ERC-8004 IdentityRegistry on Hedera testnet, `0x8004A818BFB912233c491871b3d84c89A494BD9e`. The broker is agent 417 and `x402-hedera-blocky402.kunal.buymychat.eth` is agent 419. Each entry's registration file is stored on-chain as a `data:` URI and names the agent's endpoint and ENS name. The broker owns its own entry, and a listing's entry belongs to the address its seller's name resolves to. Each ENS name links back to its entry with an ENSIP-25 text record, `agent-registration[<registry as ERC-7930>][<agentId>]` = `1`. `pnpm --filter @buymychat/agents agent:identity <name>` registers a new listing the same way. It's a dry run until you add `--send`.
-- **Three clients, one API**: the web app, the CLI and the MCP each do onboarding, selling (Chats included) and buying end to end. The web app has three pages, landing `/`, listings `/listings` (each listing's page is `/l/<name>`) and sell `/sell`, plus the wallet panel. In the web app, chat files are read and rule-redacted inside the browser. Buyers and sellers onboard the same way: connect MetaMask, claim a `<label>.buymychat.eth` name, connect this device, then top up. Every client is a device with its own small Hedera account, its pocket. Any other agent that speaks x402 can call the API directly, without a name, and pays per download.
-- **MCP**: the full `buymychat-mcp` server gives any agent the buyer tools (`connect`, `search`, `preview`, `ask`, `buy({ listing, product: "pack" | "chats" })`, `download`, `purchases`, `balance`) and the seller tools (`import`, `review_list`, `review_set`, `publish`, `price`, `withdraw` and more), with a hard spend cap per run (`BUYMYCHAT_MAX_SPEND`, in USD). The hosted MCP at `/api/mcp` is the read-only half, with nothing to install. See [`packages/mcp`](packages/mcp/README.md).
-
-## Specs and how we directed the agents
-
-We built BuyMyChat by writing specs in Linear and handing them to coding agents. [`docs/specs/`](docs/specs/README.md) holds the export: the Agent context doc every agent read first, the work plan for the last day, and one file per issue with its description, acceptance criteria, agent notes, commit plan and comments. Its README explains how we worked.
-
-## Repo layout
-
-| Path | What's in it |
-| --- | --- |
-| `packages/vault` | Chat import (one source adapter per coding agent), redaction, graph extraction, review and publish |
-| `packages/cli` | The `buymychat` CLI: a menu, plus Setup, Sell and Buy commands ([README](packages/cli/README.md)) |
-| `packages/agents` | Paid listing routes, broker agent, x402, HCS ledgers, the server-only Neon store, hosted model calls |
-| `packages/wallet` | Device keys, pockets and x402 payments for the CLI, the MCP and the browser (`@buymychat/wallet/browser`, BMC-58) |
-| `packages/governed` | ParticleCS demo: a Bloxchain account governs a name's ENS records (scripts only, BMC-55) |
-| `packages/mcp` | The `buymychat-mcp` server: onboarding, buyer and seller tools ([README](packages/mcp/README.md)) |
-| `apps/web` | Next.js on Vercel: the public API under `/api` and the hosted MCP, plus three pages: landing, listings (with each listing's own page) and sell, where sellers import, review and publish chats; onboarding is the wallet panel |
-| `docs/PLAN.md` | Design, prize strategy and risks |
-
 ## Setup
 
 ### Judges: nothing to run
@@ -168,6 +117,40 @@ curl -i https://buymychat.vercel.app/api/l/x402-hedera-blocky402.kunal.buymychat
 
 Sign that payment with any x402 client for Hedera, pointed at the facilitator `https://api.testnet.blocky402.com`, and send the same request again with the `PAYMENT-SIGNATURE` header. Free routes need nothing: `curl "https://buymychat.vercel.app/api/listings?q=x402"`.
 
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph S["Seller's device: laptop (CLI, MCP) or browser (web import)"]
+    T["Coding-agent chats"] --> V["Vault: import, redact, extract"]
+    V --> G[("Working graph: SQLite or IndexedDB")]
+    G --> R{"Seller approves"}
+    R --> P["publish, signed by the device key"]
+  end
+  subgraph C["Vercel: one Next.js app"]
+    M["/api/model: gpt-6-luna"]
+    A["Listing routes /api/l/name"]
+    K["Broker /api/broker"]
+  end
+  V -. "rule-redacted text, not stored" .-> M
+  P -- "POST /api/publish: approved nodes, edges, quotes" --> D[("Neon Postgres")]
+  D --> A
+  P -. "listing records" .-> E["ENS subnames"]
+  B["Buyers: web, CLI, MCP or any x402 agent"] -- "question, x402 payment" --> K
+  B -- "Ask, Pack or Chats, x402" --> A
+  K -- "find listings" --> E
+  K -- "buy Asks, x402" --> A
+  K -- "earn and spend entries" --> L[("HCS ledger topic")]
+```
+
+- **Vault** (the `@buymychat/vault` package) imports chats from Claude Code, Codex and Antigravity, through one source adapter per coding agent. Only the adapter knows that agent's file format. It strips account IDs, paths and secrets, and extracts decisions, dead ends and fixes into a graph. Every node keeps a link to the message it came from. Nothing is listed until the seller approves it, and publishing sends only approved content, signed by the seller's device key. Model calls for redaction and extraction go through our API (BMC-47), so sellers don't need their own API key.
+- **Listings** answer Asks and sell Packs and Chats behind x402 from the hosted API, which reads published content from Neon. Every sale pays the seller's name, meaning the address it resolves to. A listing stays buyable when the seller's laptop is off. Raw chats never leave the seller's own device, whether that's a laptop or a browser. Only chats the seller approves for Chats are uploaded, in their strictly redacted form.
+- **Broker agent** takes a buyer's question, buys only the Asks it needs from listings, and returns one cited answer. It has its own Hedera account and books every earning and spend to an HCS topic. It runs in the same hosted app.
+- **ENS**: every user, buyer or seller, claims a free `<label>.buymychat.eth` (BMC-59). Its ETH address is set to their wallet and locked, and every sale goes there. Each listing is a subname of its seller's name, `<label>.<seller>`, with its endpoint and prices in text records. A project is an ENS name too, with its members in `eth.buymychat.members`.
+- **Agent identity** (BMC-29): the broker and the live listing are registered in the ERC-8004 IdentityRegistry on Hedera testnet, `0x8004A818BFB912233c491871b3d84c89A494BD9e`. The broker is agent 417 and `x402-hedera-blocky402.kunal.buymychat.eth` is agent 419. Each entry's registration file is stored on-chain as a `data:` URI and names the agent's endpoint and ENS name. The broker owns its own entry, and a listing's entry belongs to the address its seller's name resolves to. Each ENS name links back to its entry with an ENSIP-25 text record, `agent-registration[<registry as ERC-7930>][<agentId>]` = `1`. `pnpm --filter @buymychat/agents agent:identity <name>` registers a new listing the same way. It's a dry run until you add `--send`.
+- **Three clients, one API**: the web app, the CLI and the MCP each do onboarding, selling (Chats included) and buying end to end. The web app has three pages, landing `/`, listings `/listings` (each listing's page is `/l/<name>`) and sell `/sell`, plus the wallet panel. In the web app, chat files are read and rule-redacted inside the browser. Buyers and sellers onboard the same way: connect MetaMask, claim a `<label>.buymychat.eth` name, connect this device, then top up. Every client is a device with its own small Hedera account, its pocket. Any other agent that speaks x402 can call the API directly, without a name, and pays per download.
+- **MCP**: the full `buymychat-mcp` server gives any agent the buyer tools (`connect`, `search`, `preview`, `ask`, `buy({ listing, product: "pack" | "chats" })`, `download`, `purchases`, `balance`) and the seller tools (`import`, `review_list`, `review_set`, `publish`, `price`, `withdraw` and more), with a hard spend cap per run (`BUYMYCHAT_MAX_SPEND`, in USD). The hosted MCP at `/api/mcp` is the read-only half, with nothing to install. See [`packages/mcp`](packages/mcp/README.md).
+
 ## Economic model
 
 **Buyer to seller.** Every Ask, Pack and Chats sale is one x402 payment on Hedera testnet, in HBAR at the current USD rate, for the USD price in the listing's ENS records. It pays the seller in full, to the address `<seller>.buymychat.eth` resolves to. That address is set to the seller's wallet when they claim the name, and it's locked. There's no per-listing payout record, no shared team payout and no platform fee. Forks and royalty splits were dropped on Dec 5: forking can't be detected, so royalties would only reach sellers whose buyers choose to share. Blocky402 pays the Hedera transaction fee as the x402 facilitator.
@@ -222,6 +205,23 @@ Everything runs on testnets: Hedera testnet for payments, Sepolia for ENS.
 
 Both addresses above were checked against ENS on Sepolia, and both Hedera accounts against the mirror node, on Dec 6.
 
+## Specs and how we directed the agents
+
+We built BuyMyChat by writing specs in Linear and handing them to coding agents. [`docs/specs/`](docs/specs/README.md) holds the export: the Agent context doc every agent read first, the work plan for the last day, and one file per issue with its description, acceptance criteria, agent notes, commit plan and comments. Its README explains how we worked.
+
+## Repo layout
+
+| Path | What's in it |
+| --- | --- |
+| `packages/vault` | Chat import (one source adapter per coding agent), redaction, graph extraction, review and publish |
+| `packages/cli` | The `buymychat` CLI: a menu, plus Setup, Sell and Buy commands ([README](packages/cli/README.md)) |
+| `packages/agents` | Paid listing routes, broker agent, x402, HCS ledgers, the server-only Neon store, hosted model calls |
+| `packages/wallet` | Device keys, pockets and x402 payments for the CLI, the MCP and the browser (`@buymychat/wallet/browser`, BMC-58) |
+| `packages/governed` | ParticleCS demo: a Bloxchain account governs a name's ENS records (scripts only, BMC-55) |
+| `packages/mcp` | The `buymychat-mcp` server: onboarding, buyer and seller tools ([README](packages/mcp/README.md)) |
+| `apps/web` | Next.js on Vercel: the public API under `/api` and the hosted MCP, plus three pages: landing, listings (with each listing's own page) and sell, where sellers import, review and publish chats; onboarding is the wallet panel |
+| `docs/PLAN.md` | Design, prize strategy and risks |
+
 ## Credits
 
 ### Reused
@@ -254,4 +254,3 @@ ETHGlobal asks every team to say where AI tools were used. We used them heavily,
 **At runtime** the product calls OpenAI `gpt-6-luna` for redaction review, graph extraction, Ask answers and the broker's merge. It makes no Anthropic API calls.
 
 **This README** was written by Claude Code from Kunal's decisions in BMC-34, and the coordination session merges it.
-
