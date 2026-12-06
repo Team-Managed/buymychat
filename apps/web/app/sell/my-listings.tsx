@@ -9,7 +9,7 @@ import { EmptyState } from "@/components/ui/utility";
 import { Price, SyntheticBadge, TxLink } from "@/components/ui/domain";
 import { PartnerLogo } from "@/components/PartnerLogo";
 import type { BrowserDevice } from "@buymychat/wallet/browser";
-import { readAskPrice } from "@/lib/listing-ens";
+import { changedPrice, readAskPrice } from "@/lib/listing-ens";
 import { publicApiBase, publicApiUrl } from "@/lib/public-api";
 import { shortenAddress } from "@/lib/format-address";
 import { getEthereumProvider } from "@/lib/browser-wallet";
@@ -186,10 +186,15 @@ function ListingEditor({ listing, seller, onDone }: { listing: ListingRow; selle
   async function save() {
     setBusy(true);
     try {
+      // Prices alone: priceCalls writes only the prices that changed (BMC-89). Repo or links too: every record.
+      const changed = { askPriceUsd: changedPrice(askPrice, listing.askPrice), packPriceUsd: changedPrice(packPrice, listing.packPrice), chatsPriceUsd: changedPrice(chatsPrice, listing.chatsPrice) };
+      if (onlyPrices && Object.values(changed).every((usd) => usd === undefined)) {
+        onDone(`Nothing to change: ${listing.listing} already has these prices.`, false);
+        return;
+      }
       const chain = await sepoliaChain(await walletAccount());
-      // Prices alone: BMC-60's priceCalls rewrites only the three price records. Repo or links too: every record.
       const calls = onlyPrices
-        ? await priceCalls(listing.listing, { askPriceUsd: askPrice, packPriceUsd: packPrice, chatsPriceUsd: chatsPrice }, { client: chain.client })
+        ? await priceCalls(listing.listing, changed, { client: chain.client })
         : (await listingRecordCalls(input, { client: chain.client, wallet: chain.account })).calls;
       await sendEnsCalls(chain, calls);
       onDone(`${listing.listing}'s records are updated.`, true);

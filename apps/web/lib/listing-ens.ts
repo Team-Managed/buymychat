@@ -27,3 +27,12 @@ export function usdPrice(raw: string | null | undefined): number | null {
 export function usdLabel(usd: number | null): string | null {
   return usd === null ? null : usd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 8 });
 }
+
+/**
+ * What Change price writes for one product (BMC-89): undefined when the form still shows the live price, so priceCalls
+ * leaves that record alone; "" takes it off sale only if it's on sale now; anything else is the new price.
+ */
+export function changedPrice(form: string, live: number | null): string | undefined {
+  if (form === "") return live === null ? undefined : "";
+  return live !== null && Number(form) === live ? undefined : form;
+}
