@@ -47,7 +47,13 @@ async function prices(listing: string) {
   return { ask: usdPrice(askPriceFrom(records.texts)), pack: usdPrice(records.texts["eth.buymychat.pack_price"]), chats: usdPrice(records.texts["eth.buymychat.chats_price"]) };
 }
 
-function server(): McpServer {
+/** The paid route for one product: an Ask is a POST with the question, a Pack or Chats a GET. */
+function paidRoute(origin: string, name: string, product: "ask" | "pack" | "chats") {
+  const url = `${origin}/api/l/${name}/${product}`;
+  return product === "ask" ? { method: "POST", url, body: { question: "<your question>" } } : { method: "GET", url };
+}
+
+function server(origin: string): McpServer {
   const mcp = new McpServer({ name: "buymychat-hosted", version: "0.1.0" });
   const listing = z.string().max(255).describe("The listing's ENS name, like x402-hedera-blocky402.kunal.buymychat.eth");
 
@@ -105,13 +111,87 @@ function server(): McpServer {
     },
   );
 
+  mcp.registerTool(
+    "listing",
+    {
+      description: `A listing's live ENS records on Sepolia: its USD prices, the seller name every sale pays and that name's address, GitHub, links, tags and synthetic flag, plus the free Chats datasheet when Chats is on sale. ${FREE}`,
+      inputSchema: { listing },
+    },
+    async ({ listing: name }) => {
+      const page = await loadListing(name);
+      if (page.state !== "published") return refusal(page, name.trim().toLowerCase());
+      return reply({
+        listing: page.name,
+        title: titled(page.title, page.synthetic),
+        synthetic: page.synthetic,
+        // Every sale pays the seller's name: its ETH address, locked at onboarding (Agent context 7.8).
+        payTo: { name: page.seller, address: page.sellerAddress },
+        ...(page.project ? { project: page.project } : {}),
+        tags: page.tags,
+        pricesUsd: page.ens ? page.prices : null,
+        github: page.repos.map((repo) => repo.url),
+        links: page.links.map(({ label, url }) => ({ label, url })),
+        ens: page.ens
+          ? { resolver: page.ens.resolver, records: Object.fromEntries(Object.entries(page.ens.texts).filter(([, value]) => value)) }
+          : "ENS couldn't be read just now, so nothing shows as for sale. Try again.",
+        ...(page.chats ? { chats: page.chats } : {}),
+        note: FREE,
+      });
+    },
+  );
+
+  mcp.registerTool(
+    "how_to_buy",
+    {
+      description: `How to buy one product of a listing: its paid route, its USD price, and three ways to pay (the buymychat-mcp package, the buymychat CLI, or x402 directly). It never pays. Ask is one answered question, Pack all the nodes as one file, Chats the redacted full chats. ${FREE}`,
+      inputSchema: { listing, product: z.enum(["ask", "pack", "chats"]) },
+    },
+    async ({ listing: name, product }) => {
+      const page = await loadListing(name);
+      if (page.state !== "published") return refusal(page, name.trim().toLowerCase());
+      if (!page.ens) return { isError: true, content: [{ type: "text" as const, text: "ENS couldn't be read just now, so the price isn't known. Try again." }] };
+      const usd = page.prices[product];
+      if (usd === null) return { isError: true, content: [{ type: "text" as const, text: `${page.name} doesn't sell ${product === "ask" ? "Asks" : product === "pack" ? "a Pack" : "Chats"} right now. Call listing to see what it sells.` }] };
+      const route = paidRoute(origin, page.name, product);
+      return reply({
+        listing: page.name,
+        title: titled(page.title, page.synthetic),
+        synthetic: page.synthetic,
+        product,
+        priceUsd: usd,
+        route,
+        ways: [
+          {
+            way: "buymychat-mcp, for any MCP client",
+            install: "claude mcp add buymychat -- npx -y buymychat-mcp",
+            then: product === "ask" ? `ask({ listing: "${page.name}", question })` : `buy({ listing: "${page.name}", product: "${product}" })`,
+            note: "Connect once with MetaMask (a free <label>.buymychat.eth name and a small Hedera pocket); it then pays from the pocket under a spend cap, and checks the price against ENS first.",
+          },
+          {
+            way: "buymychat CLI",
+            command: product === "ask" ? `npx -y buymychat ask ${page.name} "<question>"` : `npx -y buymychat buy ${page.name} ${product}`,
+          },
+          {
+            way: "x402 directly, for an agent with its own Hedera account",
+            steps: [
+              `${route.method} ${route.url} answers 402 with a PAYMENT-REQUIRED header (x402 v2: HBAR on hedera:testnet, paying ${page.seller}'s address).`,
+              "Sign that payment with an x402 client (for example @x402/core with @x402/hedera).",
+              "Send the same request again with the PAYMENT-SIGNATURE header. The reply is the product, and PAYMENT-RESPONSE holds the Hedera transaction.",
+            ],
+          },
+        ],
+        note: "This tool never pays. Nothing was charged.",
+      });
+    },
+  );
+
   return mcp;
 }
 
 /** MCP over Streamable HTTP, stateless: each request gets its own server and transport, and no session is kept. */
 async function handle(request: Request): Promise<Response> {
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-  await server().connect(transport);
+  await server(new URL(request.url).origin).connect(transport);
   const response = await transport.handleRequest(request);
   for (const [key, value] of Object.entries(CORS)) response.headers.set(key, value);
   return response;
