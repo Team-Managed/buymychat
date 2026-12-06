@@ -18,8 +18,10 @@ const WALLET = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"; // Hardhat account 
 function setup(t: test.TestContext) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bmc-mcp-chats-"));
   process.env.CLAUDE_CONFIG_DIR = path.join(dir, "claude");
+  process.env.CODEX_HOME = path.join(dir, "codex"); // never the real ~/.codex
   t.after(() => {
     delete process.env.CLAUDE_CONFIG_DIR;
+    delete process.env.CODEX_HOME;
     fs.rmSync(dir, { recursive: true, force: true });
   });
   const folder = claudeCodeProjectDir(dir);
@@ -56,6 +58,27 @@ test("chats_prepare writes the reviewed file and its sha256 on this machine, and
   assert.match(prepared.warning, /sells the whole chat/);
   assert.equal(sent.length, 0, "nothing leaves before approval");
   await assert.rejects(chats.prepare("someone-else"), /isn't one of this project's chats/);
+});
+
+test("chats_prepare takes a Codex chat that import lists, with Codex's own allow list (BMC-86)", async (t) => {
+  const { chats, sent, dir } = setup(t);
+  // A synthetic Codex chat, run in this project: a local shell call and an MCP call, whose output is third-party.
+  fs.mkdirSync(path.join(dir, "codex", "sessions"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "codex", "sessions", "rollout-2026-12-06T10-00-00-x.jsonl"),
+    [
+      { type: "session_meta", payload: { id: "cx1", cwd: dir } },
+      { type: "response_item", payload: { type: "message", id: "cu1", role: "user", content: [{ type: "input_text", text: "Why HBAR?" }] } },
+      { type: "response_item", payload: { type: "function_call", id: "fc1", call_id: "c1", name: "shell", arguments: JSON.stringify({ command: ["ls"] }) } },
+      { type: "response_item", payload: { type: "function_call_output", call_id: "c1", output: "package.json" } },
+      { type: "response_item", payload: { type: "message", id: "ca1", role: "assistant", content: [{ type: "output_text", text: "The facilitator only takes HBAR." }] } },
+    ].map((line) => JSON.stringify(line)).join("\n") + "\n",
+  );
+  const prepared = (await chats.prepare(chatHash("codex", "cx1"))) as { chat: string; file: string };
+  assert.equal(prepared.chat, chatHash("codex", "cx1"));
+  const record = JSON.parse(fs.readFileSync(path.join(dir, prepared.file), "utf8").split("\n")[0]!) as { source: string };
+  assert.equal(record.source, "codex");
+  assert.equal(sent.length, 0, "nothing leaves before approval");
 });
 
 test("chats_approve needs the exact prepared file, then records the consent and uploads it signed by this device", async (t) => {

@@ -6,7 +6,7 @@ import {
   createBrowserModelCaller,
   DEFAULT_APPROVALS_FILE,
   DEFAULT_CHATS_DIR,
-  discoverClaudeCodeChats,
+  discoverChats,
   exportChats,
   loadKeepList,
   loadManualRedactions,
@@ -37,9 +37,10 @@ export function createChatsTools(deps: ChatsDeps) {
   /** Runs the Chats pipeline on one of this project's chats and writes the file and its review copy. Uploads nothing. */
   async function prepare(chat: string) {
     const { name, account, apiUrl, repo } = await deps.seller.credentials();
-    const found = discoverClaudeCodeChats({ repoRoot: repo }).chats.find((c) => c.chatHash === chat || c.sessionId === chat);
+    // The same discovery as import (every source adapter, BMC-78), so any chat import lists can be prepared (BMC-86).
+    const found = (await discoverChats({ repoRoot: repo })).chats.find((c) => c.chatHash === chat || c.sessionId === chat);
     if (!found) throw new Error(`${chat} isn't one of this project's chats. Call import without chats to list them.`);
-    const parsed = parseChatFileWithMeta(found.transcriptPath, { sessionId: found.sessionId, projectId: found.projectId, repoRoot: repo, synthetic: false, source: "claude-code" });
+    const parsed = parseChatFileWithMeta(found.transcriptPath, { sessionId: found.sessionId, projectId: found.projectId, repoRoot: repo, synthetic: false, source: found.source });
     let exported;
     try {
       exported = await exportChats(parsed, {
