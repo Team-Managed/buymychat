@@ -195,3 +195,25 @@ test("login sets a removed device's key aside and stops, so the next login makes
   assert.ok(fs.readdirSync(path.dirname(devicePath({ dir }))).some((f) => f.startsWith("cli.removed-")));
   assert.notEqual(loadOrCreateDevice({ dir }).address, old.address);
 });
+
+test("a device connected without a name picks up its wallet's name from the API, and a named device never asks (BMC-90)", async () => {
+  const { pickUpName } = await import("../src/login.ts");
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bmc-pickup-")), "buymychat");
+  const device = loadOrCreateDevice({ dir });
+  const approval = { owner: OWNER.address, device: device.address, expiresAt: 2_000_000_000, signature: "0x00" as const };
+  const { saveDevice } = await import("../src/device.ts");
+  saveDevice({ ...device, approval }, { dir });
+  let asked = 0;
+  const fetchFn = (async (url: string, init?: RequestInit) => {
+    asked++;
+    assert.equal(url, `${API}/api/devices`);
+    assert.equal("name" in JSON.parse(String(init?.body)), false); // the stored approval alone, no new signature
+    return Response.json({ name: "buyer.buymychat.eth" });
+  }) as FetchFn;
+  assert.equal((await pickUpName(`${API}/`, { dir, fetchFn }))?.name, "buyer.buymychat.eth");
+  assert.equal(readDevice({ dir })?.name, "buyer.buymychat.eth");
+  await pickUpName(API, { dir, fetchFn });
+  assert.equal(asked, 1); // named now, so no second request
+  // No device, or an API that's down, changes nothing.
+  assert.equal(await pickUpName(API, { dir: path.join(dir, "none"), fetchFn }), null);
+});

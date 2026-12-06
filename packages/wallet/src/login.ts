@@ -7,7 +7,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { normalize } from "viem/ens";
 import { approvalSigner, DEVICE_DOMAIN, DEVICE_TYPES, type DeviceApproval } from "./approval.ts";
 import { claimName } from "./claim.ts";
-import { loadOrCreateDevice, retireDevice, saveDevice, type DeviceFile } from "./device.ts";
+import { loadOrCreateDevice, readDevice, retireDevice, saveDevice, type DeviceFile, type DeviceOptions } from "./device.ts";
 import { HASHSCAN_URL, setupPocket, type FetchFn, type SetupOptions } from "./pocket.ts";
 import { loginPage } from "./login-page.ts";
 import { budgetCall } from "./owner-calls.ts";
@@ -91,6 +91,33 @@ export async function revokeThisDevice(device: DeviceFile, apiUrl: string, fetch
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * The wallet's own <label>.buymychat.eth as the API knows it (BMC-90): re-sending a device's stored approval needs no
+ * new signature, and the reply names the wallet's claimed name. Null when it has none or the API can't be reached.
+ */
+export async function walletName(approval: DeviceApproval, apiUrl: string, fetchFn: FetchFn = fetch): Promise<string | null> {
+  const reply = await fetchFn(`${apiUrl.replace(/\/+$/, "")}/api/devices`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(approval),
+    signal: AbortSignal.timeout(30_000),
+  })
+    .then((response) => (response.ok ? (response.json() as Promise<{ name?: unknown }>) : null))
+    .catch(() => null);
+  return typeof reply?.name === "string" ? reply.name : null;
+}
+
+/** A device connected without a name picks up its wallet's name once the wallet has one, claimed in any client. */
+export async function pickUpName(apiUrl: string, options: DeviceOptions & { fetchFn?: FetchFn } = {}): Promise<DeviceFile | null> {
+  const device = readDevice(options);
+  if (!device?.approval || device.name) return device;
+  const name = await walletName(device.approval, apiUrl, options.fetchFn);
+  if (!name) return device;
+  const named = { ...device, name };
+  saveDevice(named, options);
+  return named;
+}
 
 export function login(options: LoginOptions): Promise<LoginResult> {
   const given = options.claimLabel ? `${options.claimLabel}.buymychat.eth` : options.name;

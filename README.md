@@ -56,7 +56,7 @@ Everyone starts the same way, in any client, and a name is needed only to sell:
 1. Connect MetaMask.
 2. Connect this device. It gets its own key, so it signs and pays without MetaMask popups.
 3. To buy: top up its pocket, a small Hedera account the device pays from. Sellers can skip it, because selling moves no money.
-4. To sell: your own `<label>.buymychat.eth`. If your wallet already has one, every client picks it up. Otherwise claim one for free: it costs one signature, because our server registers it. Its ETH address is set to your wallet and locked, and every sale you make pays it. Other ENS names, such as `alice.eth`, aren't accepted.
+4. To sell: your own `<label>.buymychat.eth`. If your wallet already claimed one here, every client picks it up on its own. Otherwise claim one for free: it costs one signature, because our server registers it. Its ETH address is set to your wallet and locked, and every sale you make pays it. Other ENS names, such as `alice.eth`, aren't accepted.
 
 | Client | How |
 | --- | --- |
