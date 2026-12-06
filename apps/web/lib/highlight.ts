@@ -1,6 +1,6 @@
 // Light syntax colours for the copy boxes (BMC-94): a shell command or an MCP call split into plain text, strings,
 // flags, and the command or function it starts with. Nothing is added or dropped, so the pieces rejoin to the input.
-const TOKENS = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|((?<=^|\s)--?[A-Za-z][\w-]*)|(^[a-z][\w-]*)/g;
+const TOKENS = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(\s--?[A-Za-z][\w-]*)|(^[a-z][\w-]*)/g;
 const KINDS = ["str", "flag", "cmd"] as const;
 
 export type Token = { text: string; kind?: (typeof KINDS)[number] };

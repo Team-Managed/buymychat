@@ -27,19 +27,19 @@ export default function ListingSnippets({ listing, prices }: { listing: string; 
         <article className="access-card access-card--cli">
           <span className="access-card-index">02 / CLI</span>
           <h3>CLI</h3>
-          {products.map((product) => <CopyCommand key={product} command={`buymychat buy \\\n  ${listing} \\\n  ${product}`} />)}
+          {products.map((product) => <CopyCommand highlight key={product} command={`buymychat buy \\\n  ${listing} \\\n  ${product}`} />)}
         </article>
         <article className="access-card access-card--mcp">
           <span className="access-card-index">03 / MCP</span>
           <h3>MCP</h3>
-          {products.map((product) => <CopyCommand key={product} command={`buy({\n  listing: "${listing}",\n  product: "${product}",\n})`} />)}
+          {products.map((product) => <CopyCommand highlight key={product} command={`buy({\n  listing: "${listing}",\n  product: "${product}",\n})`} />)}
         </article>
         <article className="access-card access-card--x402">
           <span className="access-card-index">04 / X402</span>
           <h3><PartnerLogo name="x402" decorative /> Any x402 agent</h3>
           <p>The first call answers 402 with the price in its PAYMENT-REQUIRED header. Pay it, then send the same call again with the signed payment.</p>
-          <CopyCommand command={`curl -i \\\n  ${route}`} />
-          <CopyCommand command={`curl -i \\\n  -H "PAYMENT-SIGNATURE: <signed payment>" \\\n  ${route}`} />
+          <CopyCommand highlight command={`curl -i \\\n  ${route}`} />
+          <CopyCommand highlight command={`curl -i \\\n  -H "PAYMENT-SIGNATURE: <signed payment>" \\\n  ${route}`} />
         </article>
       </div>
     </section>

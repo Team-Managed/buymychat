@@ -8,8 +8,8 @@ test("copy-box colours mark the command, flags and strings, and rejoin to the ex
   assert.equal(parts.map((part) => part.text).join(""), curl); // nothing added or dropped, so Copy gets the same text
   assert.deepEqual(parts.filter((part) => part.kind).map((part) => [part.kind, part.text]), [
     ["cmd", "curl"],
-    ["flag", "-i"],
-    ["flag", "-H"],
+    ["flag", " -i"],
+    ["flag", " -H"], // a flag takes the one space before it: no lookbehind, for Safari before 16.4
     ["str", '"PAYMENT-SIGNATURE: <signed payment>"'],
   ]); // the "-hedera" inside the URL is no flag
   assert.deepEqual(tokens('buy({\n  listing: "a.b.buymychat.eth",\n})').filter((part) => part.kind).map((part) => part.kind), ["cmd", "str"]);
