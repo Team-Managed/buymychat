@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { NodeTypeChip, Price, SyntheticBadge } from "@/components/ui/domain";
 import { EnsName } from "@/components/ui/ens-name";
@@ -5,6 +6,7 @@ import { PartnerLogo, type PartnerName } from "@/components/PartnerLogo";
 import { Table } from "@/components/ui/components";
 import { shortenAddress } from "@/lib/format-address";
 import { maxSpendUsd } from "@/lib/api";
+import { usdLabel } from "@/lib/listing-ens";
 import RecentListingSales from "./recent-sales";
 import styles from "./listing-purchase.module.css";
 import "../../home-palette.css";
@@ -26,6 +28,18 @@ const SOURCES: Record<string, [string, PartnerName]> = {
   antigravity: ["Antigravity", "antigravity"],
   "local-agent": ["Antigravity", "antigravity"],
 };
+
+/** A title and description from the listing itself (BMC-42), with the prices of the products on sale. */
+export async function generateMetadata({ params }: { params: Promise<{ name: string }> }): Promise<Metadata> {
+  const listing = await loadListing((await params).name);
+  if (listing.state !== "published") return { title: "Listing · BuyMyChat" };
+  const prices = [["Ask", listing.prices.ask], ["Pack", listing.prices.pack], ["Chats", listing.prices.chats]]
+    .flatMap(([label, usd]) => (usd ? [`${label} $${usdLabel(usd as number)}`] : []));
+  const title = `${listing.title} · BuyMyChat`;
+  const description = [`${listing.name}, sold by ${listing.seller}.`, `${listing.nodeCount} nodes from build chats.`, prices.length ? `${prices.join(", ")}.` : ""].join(" ").trim();
+  // Link previews read og:title and og:description, which Next.js doesn't copy from the page's own title.
+  return { title, description, openGraph: { title, description }, twitter: { card: "summary_large_image", title, description } };
+}
 
 export default async function ListingPurchasePage({ params }: { params: Promise<{ name: string }> }) {
   const listing = await loadListing((await params).name);
@@ -72,7 +86,7 @@ export default async function ListingPurchasePage({ params }: { params: Promise<
             <div><p className={styles.sectionKicker}>Free preview</p><h2 id="graph-title">The graph</h2></div>
             <span className={styles.previewCount}>{graph.nodes.length} nodes · {graph.edges.length} links</span>
           </div>
-          <p className={styles.previewNote}>Each node is one thing taken from the seller&apos;s chats: a decision, a dead end, a fix, a library or a file. You see titles and links only. Hover a node to light up its links.</p>
+          <p className={styles.previewNote}>Each node is one thing taken from the seller&apos;s chats: a decision, a dead end, a fix, a library or a file. You see titles and links only. Hover a node to light up its links, drag to move around, and use ⛶ to see the whole graph.</p>
           <ListingGraph graph={graph} />
           <div className={styles.graphList}>
             {groupByType(graph.nodes).map(([type, nodes]) => (

@@ -5,6 +5,7 @@ import { createBrowserModelCaller, exportChats, extractChat, redactChat, scanFor
 import { privateKeyToAccount } from "viem/accounts";
 import type { BrowserDevice } from "@buymychat/wallet/browser";
 import { publicApiBase } from "@/lib/public-api";
+import { errorText } from "@/lib/sell-errors";
 import {
   DEFAULT_SETTINGS,
   deleteAllDrafts,
@@ -23,14 +24,6 @@ import DonePanel from "./done-panel";
 import styles from "./sell.module.css";
 
 export type Notice = { kind: "info" | "success" | "error"; text: string };
-
-export function errorText(error: unknown, fallback = "Something went wrong."): string {
-  const message = error instanceof Error ? error.message : fallback;
-  // The model routes answer 503 at the daily token cap and 422 for input they won't take (Agent context §7.11).
-  if (/HTTP (?:503|429)\b|daily limit|daily cap/i.test(message)) return "Today's model limit is reached. Try again tomorrow.";
-  if (/\b422\b/.test(message)) return `The model route refused this input: ${message}`;
-  return message;
-}
 
 /** The listing's top node, made from the title the seller typed. Its id is the label, as BMC-79 keys listings. */
 export function rootNode(label: string, title: string, synthetic: boolean): ReviewNode {
