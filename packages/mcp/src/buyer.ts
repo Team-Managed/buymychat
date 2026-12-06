@@ -96,12 +96,19 @@ const BROKER_SHARE_PERCENT = 70n;
 const overShare = (value: bigint) => (value * 100n + BROKER_SHARE_PERCENT - 1n) / BROKER_SHARE_PERCENT;
 
 /** The Asks a Broker offer lists in its 402, or null when it lists none (a server from before BMC-93). */
+/** The most Asks the broker buys for one question (MAX_ASKS in the server's broker.ts). */
+const MAX_BROKER_ASKS = 3;
+
 function brokerAsks(accepted: PaymentRequirements): Array<{ listing: string; priceUsd: string }> | null {
   const asks: unknown = accepted.extra?.brokerAsks;
   if (asks === undefined) return null;
   const ok = (a: unknown): a is { listing: string; priceUsd: string } =>
     typeof (a as { listing?: unknown })?.listing === "string" && typeof (a as { priceUsd?: unknown })?.priceUsd === "string" && USD.test((a as { priceUsd: string }).priceUsd);
   if (!Array.isArray(asks) || asks.length === 0 || !asks.every(ok)) throw new Error("Not paid: the Broker's offer lists its Asks in a form this client can't check.");
+  // The broker buys at most three Asks, each from a different listing; more, or one listed twice, would inflate the price.
+  if (asks.length > MAX_BROKER_ASKS || new Set(asks.map((a) => listingName(a.listing))).size !== asks.length) {
+    throw new Error(`Not paid: the Broker's offer lists ${asks.length} Asks, with a listing twice or more than ${MAX_BROKER_ASKS}, so its price can't be checked.`);
+  }
   return asks;
 }
 

@@ -88,7 +88,12 @@ test("a Broker offer above its own rule, or listing an Ask at a price ENS doesn'
   await assert.rejects(unlisted.buyer.ask("Q"), /its ENS price is not set/);
   const garbled = setup({ amount: "100000000", asks: [{ listing: CHEAP, priceUsd: "cheap" }] });
   await assert.rejects(garbled.buyer.ask("Q"), /in a form this client can't check/);
-  for (const { state } of [misquoted, unlisted, garbled]) assert.equal(state.payments, 0);
+  // The same real Ask listed three times, or more than three Asks, would inflate the price: refused (BMC-93 review).
+  const tripled = setup({ amount: "952857145", asks: [BOTH[1]!, BOTH[1]!, BOTH[1]!] });
+  await assert.rejects(tripled.buyer.ask("Q"), /a listing twice or more than 3/);
+  const four = setup({ amount: "400000000", asks: [BOTH[0]!, BOTH[1]!, { listing: "a.seller.buymychat.eth", priceUsd: "0.01" }, { listing: "b.seller.buymychat.eth", priceUsd: "0.01" }] });
+  await assert.rejects(four.buyer.ask("Q"), /a listing twice or more than 3/);
+  for (const { state } of [misquoted, unlisted, garbled, tripled, four]) assert.equal(state.payments, 0);
 });
 
 test("a Broker from before BMC-93 lists no Asks and is held to its ENS price", async () => {
