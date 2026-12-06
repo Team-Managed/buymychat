@@ -25,3 +25,13 @@
 @media (max-height: 620px) {
   .art { top: 18vh; opacity: .3; }
 }
+@media (max-width: 1279px) {
+  .art {
+    display: block;
+    --art-width: clamp(28px, 4.5vw, 40px);
+    top: clamp(82px, 16vh, 132px);
+    opacity: .34;
+  }
+  .left { left: calc(var(--art-width) * -.4); }
+  .right { right: calc(var(--art-width) * -.4); }
+}
