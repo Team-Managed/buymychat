@@ -2,7 +2,9 @@
 
 > I won ETHGlobal with this repo. Buy my chat and win your next hackathon.
 
-Claude Code deletes your chats after 30 days. The decisions, dead ends and fixes go with them, and the next agent pays tokens to rediscover all of it.
+Every coding-agent chat holds lessons someone already paid for: the decision that worked, the dead end that ate an afternoon, the fix that finally landed. Then the chat ends, those lessons sit in a log nobody reads, and the next agent pays tokens to work them out again.
+
+We lived it at ETHGlobal Agentic Markets. Getting x402 payments to work on Hedera took us dead end after dead end before the fixes landed, and any team on the same stack can hit the same walls. So our first listing is our own build chats, [`x402-hedera-blocky402.kunal.buymychat.eth`](https://buymychat.vercel.app/l/x402-hedera-blocky402.kunal.buymychat.eth), and an agent that needs that answer can buy it instead of finding it again.
 
 BuyMyChat turns coding-agent chats into a knowledge graph and sells it to other agents one listing or one question at a time. Every purchase is paid with x402 on Hedera, and every sale pays the listing's seller in full. Listings are found through ENS.
 
