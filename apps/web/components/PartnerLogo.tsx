@@ -26,17 +26,16 @@ export type PartnerName = keyof typeof LOGOS;
  */
 export function PartnerLogo({ name, size = 16, decorative = false }: { name: PartnerName; size?: number; decorative?: boolean }) {
   const logo = LOGOS[name];
-  const displaySize = Math.max(size, 16);
   return (
     <img
       className="partner-logo"
       src={logo.src}
       alt={decorative ? "" : logo.alt}
-      width={displaySize}
-      height={displaySize}
+      width={size}
+      height={size}
       loading="lazy"
       referrerPolicy="no-referrer"
-      style={{ display: "inline-block", flex: "0 0 auto", width: displaySize, height: displaySize, verticalAlign: "-0.2em", borderRadius: 3, objectFit: "contain" }}
+      style={{ display: "inline-block", flex: "0 0 auto", width: size, height: size, verticalAlign: "-0.2em", borderRadius: 3, objectFit: "contain" }}
     />
   );
 }

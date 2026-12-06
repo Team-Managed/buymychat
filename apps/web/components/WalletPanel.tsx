@@ -308,7 +308,7 @@ export default function WalletPanel({
           {steps.map((step, index) => (
             <li key={index} className={step.done ? styles.stepDone : styles.step}>
               <b>{String(index + 1).padStart(2, "0")}</b>
-              <span className={styles.stepTitle}>{step.logo ? <PartnerLogo name={step.logo} size={13} decorative /> : null}<span>{step.label}</span></span>
+              <span className={styles.stepTitle}>{step.logo ? <PartnerLogo name={step.logo} size={20} decorative /> : null}<span>{step.label}</span></span>
               <small>{step.detail}</small>
             </li>
           ))}

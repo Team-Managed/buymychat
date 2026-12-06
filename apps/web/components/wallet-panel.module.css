@@ -16,7 +16,6 @@
 .step:last-child,.stepDone:last-child { padding-right:0; }
 .step b,.stepDone b { color:var(--subtle); font:600 13px ui-monospace,SFMono-Regular,Consolas,monospace; letter-spacing:.08em; }
 .stepTitle { display:flex; align-items:center; gap:8px; min-height:24px; color:var(--foreground); font-size:14px; font-weight:650; line-height:1.25; }
-.stepTitle :global(.partner-logo) { width:20px !important; height:20px !important; vertical-align:0 !important; }
 .step small,.stepDone small { color:var(--subtle); font-size:14px; line-height:1.45; }
 .stepDone b { color:var(--mint); }
 .stepDone b::after { content:" ✓"; }
@@ -34,7 +33,6 @@
 .tabs button[aria-pressed="true"] { border-bottom-color:var(--mint); color:var(--foreground); }
 .ensName,.amount { display:grid; gap:8px; min-width:0; padding:10px 12px; border:1px solid var(--line); border-radius:3px; color:var(--subtle); font-size:13px; letter-spacing:.04em; }
 .ensLabel { display:inline-flex; align-items:center; gap:6px; }
-.ensLabel :global(.partner-logo) { vertical-align:0 !important; }
 .amount { grid-template-columns:auto 1fr auto; align-items:center; gap:8px; }
 .ensName input,.amount input { width:100%; min-width:0; border:0; outline:0; background:transparent; color:var(--foreground); font:600 15px ui-monospace,SFMono-Regular,Consolas,monospace; }
 .ensName input::placeholder { color:var(--subtle); opacity:.6; }
