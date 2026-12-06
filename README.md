@@ -70,13 +70,64 @@ flowchart LR
 | `apps/web` | Next.js on Vercel: the public API under `/api` (live), plus three pages: landing, listings (with each listing's own page) and sell, where sellers import, review and publish chats; wallet setup is a panel (BMC-22, BMC-39, BMC-43, BMC-63) |
 | `docs/PLAN.md` | Design, prize strategy and risks |
 
-## Getting started
+## Setup
 
-Requires Node 22 or later and pnpm.
+### Judges: nothing to run
+
+- **The live app:** [buymychat.vercel.app](https://buymychat.vercel.app). Browse [`/listings`](https://buymychat.vercel.app/listings), open our live listing at [`/l/x402-hedera-blocky402.kunal.buymychat.eth`](https://buymychat.vercel.app/l/x402-hedera-blocky402.kunal.buymychat.eth), and see the seller page at [`/sell`](https://buymychat.vercel.app/sell). Buying needs MetaMask and free testnet HBAR from the [Hedera faucet](https://portal.hedera.com/faucet).
+- **The hosted MCP, no install:** any MCP client can find and preview listings.
+
+  ```sh
+  claude mcp add --transport http buymychat https://buymychat.vercel.app/api/mcp
+  ```
+
+  Its tools are free and read-only: `search`, `preview`, `listing` (live ENS records and the seller name every sale pays) and `how_to_buy`. It never holds a key, never pays and never sees a chat.
+
+### Everyone else: one onboarding, buyer or seller
+
+To buy or sell from the terminal or from your agent, build the full MCP and the CLI from a clone (Node 22 or later, pnpm):
+
+```sh
+git clone https://github.com/Team-Managed/buymychat && cd buymychat
+pnpm install
+pnpm --filter buymychat-mcp build && pnpm --filter buymychat build
+claude mcp add buymychat -- node "$PWD/packages/mcp/dist/server.js"
+alias buymychat="node $PWD/packages/cli/dist/main.js"
+```
+
+Run `buymychat` (or your agent) from the folder of the project whose chats you sell. Import reads only that project's chats.
+
+Buyers and sellers onboard the same way, in any client:
+
+1. Connect MetaMask.
+2. Claim a free `<label>.buymychat.eth`. It costs one signature, because our server registers it. Its ETH address is set to your wallet and locked, and every sale you make pays it. Other ENS names, such as `alice.eth`, aren't accepted.
+3. Connect this device. It gets its own key, so it signs and pays without MetaMask popups.
+4. Top up its pocket, a small Hedera account the device pays from.
+
+| Client | How |
+| --- | --- |
+| Web | The wallet panel, from any page |
+| CLI | `buymychat connect --claim <label>`, or `--name <label>.buymychat.eth` to connect a new device to the name you already have |
+| MCP | Ask your agent to connect BuyMyChat. It calls `connect`, which opens a page on `127.0.0.1` for the MetaMask steps |
+
+Sellers then import chats into a listing, review the extracted nodes and publish:
+
+```sh
+buymychat import --listing <label> --title "<title>"
+buymychat review <label>
+buymychat publish <label> [--project <name>] [--ask <usd>] [--pack <usd>] [--chats <usd>]
+```
+
+`publish` uploads the approved nodes as `<label>.<your name>`, then opens a MetaMask step that writes the listing's prices and links to ENS from your wallet. The same steps run in the browser at [`/sell`](https://buymychat.vercel.app/sell), where chat files are read and redacted inside the browser, or from your agent through the MCP's `import`, `review_list`, `review_set` and `publish`.
+
+Plain x402 agents skip onboarding: they buy without a name and pay per download (see the next section).
+
+### Developing
 
 ```sh
 pnpm install
 cp .env.example .env   # fill in your own keys locally
+pnpm typecheck && pnpm test
 ```
 
 Run every Claude Code chat for this project from this folder or one of its git worktrees. Claude Code stores chats by folder, so import reads this project's chats and no other repo's.
