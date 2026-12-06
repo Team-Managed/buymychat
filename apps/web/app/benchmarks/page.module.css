@@ -1,8 +1,12 @@
 .page {
+  --background: #000;
+  --surface: #090909;
+  --surface-raised: #111;
   width: 100%;
   min-height: 100svh;
   margin: 0;
   padding: 64px max(24px, calc((100vw - 1240px) / 2)) 96px;
+  background: #000;
   color: var(--foreground);
 }
 .header, .results, .methodology { width: 100%; margin: 0; }
