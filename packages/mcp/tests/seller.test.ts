@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { chatHash, claudeCodeProjectDir, deterministicNodeId, openGraphDb, upsertEdge, upsertNode, upsertProvenance, SIGNING_DOMAIN } from "@buymychat/vault";
+import { chatHash, claudeCodeProjectDir, markMessagesImported, openGraphDb, upsertEdge, upsertNode, upsertProvenance, SIGNING_DOMAIN } from "@buymychat/vault";
 import type { DeviceFile } from "@buymychat/wallet";
 import { recoverTypedDataAddress, toHex } from "viem";
 import { createBuyer, type Ens } from "../src/buyer.ts";
@@ -44,10 +44,11 @@ function setup(options: Setup = {}) {
   };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bmc-mcp-seller-"));
   const db = openGraphDb(undefined, dir);
-  upsertNode(db, { id: "demo", type: "feature", title: "Demo listing" });
+  upsertNode(db, { id: "demo", type: "listing", title: "Demo listing", listing: "demo" });
   upsertNode(db, { id: "c1", type: "chat", title: "A chat" });
-  upsertNode(db, { id: "d1", type: "decision", title: "Pay in HBAR", body: "Because the facilitator only takes HBAR." });
-  upsertNode(db, { id: "d2", type: "decision", title: "Mail the team" });
+  upsertNode(db, { id: "d1", type: "decision", title: "Pay in HBAR", body: "Because the facilitator only takes HBAR.", listing: "demo" });
+  upsertNode(db, { id: "d2", type: "decision", title: "Mail the team", listing: "demo" });
+  upsertProvenance(db, { nodeId: "c1", chatHash: "h1", messageId: "m0", quote: "A chat" });
   upsertEdge(db, { src: "c1", dst: "demo", type: "BUILT_IN" });
   upsertEdge(db, { src: "c1", dst: "d1", type: "DECIDED_FOR" });
   upsertEdge(db, { src: "c1", dst: "d2", type: "DECIDED_FOR" });
@@ -83,22 +84,28 @@ test("a bad price or link is refused before anything is published", async () => 
   assert.equal(sent.filter((request) => request.url.endsWith("/api/publish")).length, 0);
 });
 
-test("import refuses a chat already in another listing, before any model call", async () => {
-  const { seller, dir } = setup();
+test("a chat already imported is never read again, and its nodes move to another listing with review_move", async () => {
+  const { seller, dir, sent } = setup();
   process.env.CLAUDE_CONFIG_DIR = path.join(dir, "claude");
   const chats = claudeCodeProjectDir(dir);
   fs.mkdirSync(chats, { recursive: true });
-  fs.writeFileSync(path.join(chats, "s1.jsonl"), JSON.stringify({ type: "user", sessionId: "s1", cwd: dir, message: { role: "user", content: "hi" } }) + "\n");
+  fs.writeFileSync(path.join(chats, "s1.jsonl"), JSON.stringify({ type: "user", uuid: "u1", sessionId: "s1", cwd: dir, message: { role: "user", content: "hi" } }) + "\n");
   const listed = (await seller.importChats("demo")) as { chats: Array<{ id: string }> };
   const hash = chatHash("claude-code", "s1");
   assert.deepEqual(listed.chats.map((chat) => chat.id), [hash]);
 
   const db = openGraphDb(undefined, dir);
-  upsertNode(db, { id: deterministicNodeId("chat", hash, hash), type: "chat", title: "s1" });
-  upsertNode(db, { id: "other", type: "feature", title: "Another listing" });
-  upsertEdge(db, { src: deterministicNodeId("chat", hash, hash), dst: "other", type: "BUILT_IN" });
+  markMessagesImported(db, hash, ["u1"]); // imported earlier, into another listing
+  upsertNode(db, { id: "other", type: "listing", title: "Another listing", listing: "other" });
   db.close();
-  await assert.rejects(seller.importChats("demo", undefined, ["s1"]), new RegExp(`Already imported into another listing: ${hash} \\(in other\\)`));
+  const again = (await seller.importChats("demo", undefined, ["s1"])) as { imported: Array<{ note?: string }> };
+  assert.match(String(again.imported[0]?.note), /Already imported, with no new messages/);
+  assert.equal(sent.some((call) => call.url.includes("/api/model/")), false, "no model call");
+
+  const moved = await seller.reviewMove(["d1"], "other");
+  assert.deepEqual([moved.listing, moved.stillProposed], ["other", 3]); // other, d1 and the chat d1 quotes
+  assert.deepEqual((await seller.reviewList("demo")).nodes!.map((node) => node.id).sort(), ["c1", "d2", "demo"]);
+  await assert.rejects(seller.reviewMove(["c1"], "other"), /Can't move c1/);
   delete process.env.CLAUDE_CONFIG_DIR;
 });
 

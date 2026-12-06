@@ -8,13 +8,13 @@ const at = "2026-12-05T10:00:00.000Z";
 function feature(overrides: Partial<ListingRows> = {}): ListingRows {
   return {
     seller: "kunal.buymychat.eth",
-    featureId: "f-x402",
+    label: "f-x402",
     project: "buymychat.kunal.buymychat.eth",
     listing: "x402.kunal.buymychat.eth",
     synthetic: false,
     contentHash: "0xabc",
     nodes: [
-      { id: "f-x402", type: "feature", title: "x402 on Hedera", body: "", data: {}, createdAt: at },
+      { id: "f-x402", type: "listing", title: "x402 on Hedera", body: "", data: {}, createdAt: at },
       { id: "d1", type: "decision", title: "Settle in HBAR", body: "SECRET BODY: USDC needs token association", data: { chosen: "HBAR" }, createdAt: at },
       { id: "x1", type: "fix", title: "Facilitator rejects USDC", body: "SECRET BODY: associate the token first", data: {}, createdAt: at },
     ],
@@ -31,7 +31,7 @@ test("free helpers return titles only; bodies and quotes come only from getNodes
 
   const listings = await listListings(sql);
   assert.deepEqual(listings, [
-    { listing: "x402.kunal.buymychat.eth", seller: "kunal.buymychat.eth", featureId: "f-x402", project: "buymychat.kunal.buymychat.eth", title: "x402 on Hedera", synthetic: false, nodeCount: 3, publishedAt: at },
+    { listing: "x402.kunal.buymychat.eth", seller: "kunal.buymychat.eth", label: "f-x402", project: "buymychat.kunal.buymychat.eth", title: "x402 on Hedera", synthetic: false, nodeCount: 3, publishedAt: at },
   ]);
   const preview = await getPreview(sql, "x402.kunal.buymychat.eth");
   assert.deepEqual(preview?.nodes.map((n) => n.id), ["d1", "f-x402", "x1"]);
@@ -75,7 +75,7 @@ test("republishing a listing replaces its rows and leaves other sellers untouche
   const [kept] = await sql.query("SELECT content_hash FROM listings WHERE seller = 'kunal.buymychat.eth'");
 
   // One project page joins both sellers' listings.
-  await replaceListing(sql, feature({ seller: "tyra.buymychat.eth", featureId: "f-other", project: "other.tyra.buymychat.eth", listing: "a.tyra.buymychat.eth" }));
+  await replaceListing(sql, feature({ seller: "tyra.buymychat.eth", label: "f-other", project: "other.tyra.buymychat.eth", listing: "a.tyra.buymychat.eth" }));
   assert.deepEqual((await listListings(sql, { project: "buymychat.kunal.buymychat.eth" })).map((l) => l.listing), ["x402.kunal.buymychat.eth", "x402.tyra.buymychat.eth"]);
   assert.equal(kept?.content_hash, "0xdef");
 

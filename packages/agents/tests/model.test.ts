@@ -64,7 +64,7 @@ test("model routes refuse unsigned, mis-routed, malformed and over-cap requests"
   const seen: string[] = [];
   const deps: ModelDeps = { sql, now, verify: { isController }, caps: capsFromEnv({ MODEL_DAILY_INPUT_TOKENS: "5000" }), openAi: { apiKey: "k", fetchFn: openAiStub(seen) } };
 
-  assert.equal((await handleModelCall("redact", { owner: OWNER, task: "redact", input }, deps)).status, 400);
+  assert.equal((await handleModelCall("redact", { seller: OWNER, task: "redact", input }, deps)).status, 400);
   assert.equal((await handleModelCall("redact", await signModelCall(OWNER, "redact", input, STRANGER, now), deps)).status, 403);
   assert.equal((await handleModelCall("extract", await signModelCall(OWNER, "redact", input, SELLER_KEY, now), deps)).status, 400);
   assert.equal((await handleModelCall("chat", await signModelCall(OWNER, "redact", input, SELLER_KEY, now), deps)).status, 404);

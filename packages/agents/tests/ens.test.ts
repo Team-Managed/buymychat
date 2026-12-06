@@ -134,7 +134,7 @@ test("parseListingRecords and parseAgentRecords extract typed fields and validat
   });
 
   assert.equal(listing.ens, "x402.kunal.buymychat.eth");
-  assert.equal(listing.featureId, "feat-x402");
+  assert.equal("featureId" in listing, false, "eth.buymychat.feature only repeats the label, so nothing reads it");
   assert.equal(listing.summary, "x402 Hedera payment fixes");
   assert.equal(listing.url, "https://tunnel.example.trycloudflare.com");
   assert.equal(listing.askPriceUsd, "0.02", "the old price record stands in while ask_price is missing");
@@ -252,7 +252,7 @@ test("buildListingRecordsPreview, listingInputFromFeatureNode, and batch calls b
   const input = listingInputFromFeatureNode(
     {
       id: "a5be3ce3ecb5",
-      type: "feature",
+      type: "listing",
       title: "x402 on Hedera with Blocky402",
       body: "What broke and how we fixed it on Hedera testnet.",
       status: "approved",
@@ -316,7 +316,7 @@ test("buildSeedTreePlan builds broker, tyra and kunal agents, unwraps JSON title
     listings: [
       {
         id: "a5be3ce3ecb5",
-        type: "feature",
+        type: "listing",
         title: '{ "feature": "BMC 10 thread testing and stitcher use cases" }',
         body: "",
         status: "approved",
@@ -373,7 +373,7 @@ test("buildSeedTreePlan builds broker, tyra and kunal agents, unwraps JSON title
         listings: [
           {
             id: "a5be3ce3ecb5",
-            type: "feature",
+            type: "listing",
             title: "No price feature",
             body: "Missing explicit price",
             status: "approved",
@@ -473,7 +473,7 @@ test("seeded and listing URLs point at the hosted app, with no made-up endpoints
     const plan = buildSeedTreePlan({
       parentName: "buymychat.eth",
       listings: [
-        { id: "f1", type: "feature", title: "Stitcher tests", body: "", status: "approved", synthetic: false, data: {} },
+        { id: "f1", type: "listing", title: "Stitcher tests", body: "", status: "approved", synthetic: false, data: {} },
       ],
       listingOverrides: { priceUsd: "0.01" },
     });

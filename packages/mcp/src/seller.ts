@@ -20,22 +20,20 @@ import {
 import {
   buildPublishBody,
   createBrowserModelCaller,
-  deterministicNodeId,
   discoverClaudeCodeChats,
   getNodeById,
-  importChatToDb,
+  importChat,
+  ImportRefused,
   loadKeepList,
   loadManualRedactions,
-  listEdges,
-  listFeatureReviews,
+  listListingReviews,
+  moveNodes,
   openGraphDb,
   parseChatFileWithMeta,
   postToApi,
   proposedNodes,
-  redactChat,
   rejectNodes,
   ReviewRefused,
-  scanForLeaks,
   setReviewStatus,
   signPublish,
   signWithdraw,
@@ -151,7 +149,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
     if (unknown.length > 0) throw new Error(`Not chats of this project: ${unknown.join(", ")}. Call import without chats to list them.`);
 
     const { name, account } = seller();
-    const modelCall = deps.modelCall ?? createBrowserModelCaller({ apiUrl: await buyer.api(), owner: name, account, fetchFn: deps.fetchFn });
+    const modelCall = deps.modelCall ?? createBrowserModelCaller({ apiUrl: await buyer.api(), seller: name, account, fetchFn: deps.fetchFn });
     const settings = {
       manualRedactions: loadManualRedactions(path.join(root, "data", "redactions.json")),
       projectName: projectName(root),
@@ -161,32 +159,26 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
       const existing = getNodeById(db, id);
       // Checked before any model call, so a new listing without a title costs nothing.
       if (!existing && !title?.trim()) throw new Error(`${id} is a new listing, so it needs a title too. Ask the user for one.`);
-      // shortcut: today a chat imported into two listings gets one shared chat node, which pulls each listing's nodes into
-      // the other's draft and its publish. Refused until BMC-79's import-once lands; drop this check then.
-      const elsewhere = (picked as Array<{ sessionId: string; chatHash: string }>).flatMap((chat) =>
-        listEdges(db, { src: deterministicNodeId("chat", chat.chatHash, chat.chatHash), type: "BUILT_IN" })
-          .filter((edge) => edge.dst !== id)
-          .map((edge) => `${chat.chatHash} (in ${edge.dst})`),
-      );
-      if (elsewhere.length > 0) throw new Error(`Already imported into another listing: ${elsewhere.join(", ")}. For now a chat can go into one listing only. Nothing was imported.`);
       const results: Array<Record<string, unknown>> = [];
       for (const chat of picked as Exclude<(typeof picked)[number], string>[]) {
         const parsed = parseChatFileWithMeta(chat.transcriptPath, { sessionId: chat.sessionId, projectId: chat.projectId, repoRoot: root, synthetic: false, source: "claude-code" });
-        const redacted = await redactChat(parsed, { repoRoot: root, ...settings, modelCall, fetchFn: deps.fetchFn });
-        const leaks = scanForLeaks(redacted.turns);
-        if (leaks.length > 0) {
-          // Only what was found and where, never the text itself.
-          results.push({ chat: chat.chatHash, refused: `The leak scanner still finds ${leaks.length} possible secret(s) after redaction: ${leaks.slice(0, 5).join("; ")}. Add rules to data/redactions.json and import it again.` });
-          continue;
+        try {
+          // Only messages no earlier import read are redacted and extracted, a chunk at a time (BMC-79), so a chat already
+          // imported into another listing costs nothing here: its nodes move with review_move instead.
+          const imported = await importChat(db, parsed, { repoRoot: root, ...settings, listing: id, ...(title?.trim() ? { listingTitle: title.trim() } : {}), modelCall, fetchFn: deps.fetchFn });
+          results.push({
+            chat: chat.chatHash,
+            nodes: imported.nodes.length,
+            ...(imported.newTurns === 0
+              ? { note: "Already imported, with no new messages, so nothing was read. To put its nodes in this listing, move them with review_move." }
+              : imported.nodes.length === 0 ? { note: "The model found no decisions, dead ends or fixes in its new messages." } : {}),
+            modelTokens: imported.usage.inputTokens + imported.usage.outputTokens,
+            ...(imported.reviewError ? { warning: `Part of it fell back to rules-only redaction: ${imported.reviewError}` } : {}),
+          });
+        } catch (error) {
+          if (!(error instanceof ImportRefused)) throw error;
+          results.push({ chat: chat.chatHash, refused: `${error.message} Add rules to data/redactions.json and import it again; the chunks before it are saved.` });
         }
-        const imported = await importChatToDb(db, redacted, { featureId: id, ...(title?.trim() ? { featureTitle: title.trim() } : {}), modelCall, fetchFn: deps.fetchFn });
-        results.push({
-          chat: chat.chatHash,
-          nodes: imported.nodes.length,
-          ...(imported.nodes.length === 0 ? { note: "The model found no decisions, dead ends or fixes in this chat." } : {}),
-          modelTokens: imported.usage.inputTokens + imported.usage.outputTokens,
-          ...(redacted.reviewError ? { warning: `Part of it fell back to rules-only redaction: ${redacted.reviewError}` } : {}),
-        });
       }
       // The title can change at any time; the label can't.
       const node = getNodeById(db, id);
@@ -204,7 +196,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
   async function reviewList(label?: string) {
     return withDb((db) => {
       if (!label) {
-        const listings = listFeatureReviews(db).map((row) => ({ listing: row.featureId, title: `${row.synthetic ? "[Synthetic] " : ""}${row.title}`, proposed: row.proposed, approved: row.approved, rejected: row.rejected }));
+        const listings = listListingReviews(db).map((row) => ({ listing: row.label, title: `${row.synthetic ? "[Synthetic] " : ""}${row.title}`, proposed: row.proposed, approved: row.approved, rejected: row.rejected }));
         return { listings, next: listings.length ? "Call review_list with a listing to see its proposed nodes." : "No draft listings in this project yet. Call import to start one." };
       }
       const id = listingLabel(label);
@@ -252,6 +244,15 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
         }
       });
       return { listing: id, approved: nodeIds.length - refused.length, ...(refused.length ? { refused } : {}), stillProposed: proposedNodes(db, id).length };
+    });
+  }
+
+  /** Moves nodes to another listing: a chat is imported once, and its nodes go to the listings they belong to. */
+  async function reviewMove(nodeIds: string[], to: string) {
+    const id = listingLabel(to);
+    return withDb((db) => {
+      moveNodes(db, nodeIds, id);
+      return { moved: nodeIds, listing: id, stillProposed: proposedNodes(db, id).length, next: `Call review_list with ${id} to review them there.` };
     });
   }
 
@@ -306,7 +307,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
       if (!list.includes(name)) throw new Error(`${name} isn't a member of ${project}. One of its owners must add you with project_members first.`);
     }
     // No project is "" since BMC-60 made the project optional.
-    const body = await withDb((db) => buildPublishBody(db, id, { owner: name, listing, project: project ?? "" }));
+    const body = await withDb((db) => buildPublishBody(db, id, { seller: name, project: project ?? "" }));
     const apiUrl = await buyer.api();
     const records = {
       seller: name,
@@ -460,5 +461,5 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
   /** What a seller tool signs and sends with: the seller's name, this device's key, our API and the project folder (BMC-67's Chats tools too). */
   const credentials = async () => ({ ...seller(), apiUrl: await buyer.api(), repo });
 
-  return { credentials, importChats, reviewList, reviewSet, publish, price, projectCreate, projectMembers, withdraw, myListings, sales };
+  return { credentials, importChats, reviewList, reviewSet, reviewMove, publish, price, projectCreate, projectMembers, withdraw, myListings, sales };
 }

@@ -58,7 +58,7 @@ export function handleModelCall(task: string, request: unknown, deps: ModelDeps)
 
     const day = (deps.now ?? new Date()).toISOString().slice(0, 10);
     const reserved = reservationFor(built);
-    const seller = signed.owner; // the wire name until BMC-79
+    const { seller } = signed;
     const outcome = await reserveModelTokens(deps.sql, seller, day, reserved, deps.caps);
     if (outcome === "seller") throw new HttpError(429, `Daily model limit reached for ${seller}. It resets at 00:00 UTC.`);
     if (outcome === "all") throw new HttpError(429, "The service's daily model budget is used up. It resets at 00:00 UTC.");

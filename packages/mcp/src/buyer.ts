@@ -415,8 +415,7 @@ export function createBuyer(deps: Deps) {
     if (!response.ok) throw await failure(response, name);
     if (product === "pack") {
       const pack = (await response.json()) as Row;
-      // The title is the Pack's own, or its listing node's until BMC-79 moves it to the top level.
-      const title = String(pack.title ?? (pack.feature as Row | undefined)?.title ?? name);
+      const title = String(pack.title ?? name);
       const installed = installPack(deps.dir ?? process.cwd(), { listing: name, title, synthetic: pack.synthetic === true, markdown: String(pack.markdown ?? ""), json: pack }, agent);
       return {
         listing: name,

@@ -72,7 +72,7 @@ const nodeMarks: Record<string, string> = {
 };
 
 export function NodeTypeChip({ type }: { type: string }) {
-  const key = nodeStyles[type] ? type : 'feature';
+  const key = nodeStyles[type] ? type : 'listing';
 
   return (
     <span className={'ui-node-chip ui-node-chip--' + nodeStyles[key]}>

@@ -67,7 +67,7 @@ export type ParsedChat = {
 };
 
 export type NodeType =
-  | "feature"
+  | "listing"
   | "chat"
   | "decision"
   | "dead_end"
