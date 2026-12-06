@@ -333,7 +333,7 @@ export function render(command: string, reply: Row): string[] {
     case "download":
       return [...(r.free ? [mint(String(r.free))] : []), `Saved ${r.saved}`, ...(r.licence ? [`Licence ${r.licence}`] : []), dim(String(r.note ?? "")), ...paidLines(r.paid as Row)];
     case "balance":
-      return [`${ens(String(r.name))}  pocket ${r.pocket ?? "none yet"}`, `Balance ${ens(`${r.balanceHbar ?? 0} HBAR`)}, budget left ${r.budgetHbar ?? 0} HBAR`, dim(`This run spent $${(r.session as Row).spentUsd} of its $${(r.session as Row).maxSpendUsd} cap.`), dim(String(r.hashscan))];
+      return [`${r.name ? ens(String(r.name)) : dim("no name")}  pocket ${r.pocket ?? "none yet"}`, `Balance ${ens(`${r.balanceHbar ?? 0} HBAR`)}, budget left ${r.budgetHbar ?? 0} HBAR`, dim(`This run spent $${(r.session as Row).spentUsd} of its $${(r.session as Row).maxSpendUsd} cap.`), dim(String(r.hashscan))];
     case "listings":
       return rows("listings").length
         ? rows("listings").flatMap((l) => [`${ens(String(l.listing))}  ${l.synthetic ? "[Synthetic] " : ""}${l.title ?? ""}`, `  ${dim(`${l.nodeCount} nodes · published ${String(l.publishedAt).slice(0, 10)}`)}  ${priceLine(l.pricesUsd as Partial<Record<Product, string>>)}`])

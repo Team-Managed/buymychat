@@ -171,8 +171,7 @@ function buymychatName(nameInput: string): string {
  * needed only to sell (BMC-90): without one the browser connects for the wallet and picks up the wallet's own name if it
  * has one. A key the server says was disconnected (410) is replaced by a new one, which takes one more signature.
  */
-export async function connectBrowserDevice(owner: Address, nameInput?: string): Promise<BrowserDevice> {
-  const name = nameInput?.trim() ? buymychatName(nameInput) : undefined;
+export async function connectBrowserDevice(owner: Address): Promise<BrowserDevice> {
   for (let attempt = 0; ; attempt++) {
     const device = await loadOrCreateBrowserDevice();
     if (device.pocketOwner && !isAddressEqual(device.pocketOwner, owner)) throw new DeviceRefused(409, REFUSALS[409]!);
@@ -185,7 +184,7 @@ export async function connectBrowserDevice(owner: Address, nameInput?: string): 
     const approval: DeviceApproval = { owner, device: device.address, expiresAt, signature };
     let registered: { name?: string | null };
     try {
-      registered = await registerApproval(approval, name);
+      registered = await registerApproval(approval);
     } catch (error) {
       if (error instanceof DeviceRefused && error.status === 410 && attempt === 0) {
         await clearBrowserDevice();
@@ -193,7 +192,7 @@ export async function connectBrowserDevice(owner: Address, nameInput?: string): 
       }
       throw error;
     }
-    const actsFor = name ?? registered.name ?? device.name;
+    const actsFor = registered.name ?? device.name;
     const saved: BrowserDevice = { ...device, ...(actsFor ? { name: actsFor } : {}), pocketOwner: device.pocketOwner ?? owner, approval };
     await saveBrowserDevice(saved);
     return saved;
