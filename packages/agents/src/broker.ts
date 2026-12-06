@@ -291,13 +291,15 @@ export async function handleBrokerAsk(request: Request, deps: BrokerDeps): Promi
       // drops to what was bought, and the difference goes back.
       const usdOf = new Map(picked.map((p) => [p.listing, p.priceUsd]));
       const owed = brokerPrice({ amount: BigInt(floor.amount), priceUsd: floor.priceUsd }, asks.map((s) => ({ amount: s.amount, priceUsd: usdOf.get(s.listing)! }))).amount;
-      let refund: { amount: string; txId: string } | undefined;
+      let refund: { amount: string; txId: string } | { amount: string; failed: string } | undefined;
       if (paid?.payer && owed < price) {
         const txId = await (deps.refund ?? refundPayment)(payer, paid.payer, price - owed).catch((error) => {
-          console.error("broker partial refund failed:", error instanceof Error ? error.message : "unknown error");
+          // Logged with who is owed what, so it can be paid by hand.
+          console.error(`broker partial refund failed to=${paid.payer} tinybars=${price - owed}:`, error instanceof Error ? error.message : "unknown error");
           return undefined;
         });
         if (txId) [sale.refund, sale.refundAmount, refund] = [txId, price - owed, { amount: hbar(price - owed), txId }];
+        else refund = { amount: hbar(price - owed), failed: "Some Asks couldn't be bought, and the refund of the difference failed. Check HashScan and contact us." };
       }
       const merged = await merge(question, answered, deps);
       if (merged) tokens = merged.tokens;

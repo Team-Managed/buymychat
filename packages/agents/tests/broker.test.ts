@@ -362,3 +362,18 @@ test("a listing whose price changes between the 402 and the paid request gets th
   assert.deepEqual(seen, []);
   assert.deepEqual((await readLedger(sql)).entries, []);
 });
+
+test("a partial refund that fails is told to the buyer, with the amount owed (BMC-93 review)", async (t) => {
+  const sql = await published();
+  t.after(() => sql.close());
+  const { deps } = setup(sql, { failNode: "f-costly" });
+  const failing = { ...deps, refund: async () => Promise.reject(new Error("Hedera down")) };
+  const offered = decodePaymentRequiredHeader((await handleBrokerAsk(ask({ question: "Paying HBAR on Hedera" }), failing)).headers.get("PAYMENT-REQUIRED")!);
+  const response = await handleBrokerAsk(ask({ question: "Paying HBAR on Hedera" }, { "PAYMENT-SIGNATURE": paymentFor(offered.accepts[0]!) }), failing);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.refund.amount, hbar(BigInt(PRICE_OF_THREE) - 111_160_516n));
+  assert.match(body.refund.failed, /refund of the difference failed/);
+  // Nothing was paid back, so no refund is booked.
+  assert.equal((await readLedger(sql)).entries.some((e) => e.kind === "spend" && e.counterparty === "0.0.5005"), false);
+});
