@@ -181,6 +181,24 @@ Sign that payment with any x402 client for Hedera, pointed at the facilitator `h
 
 **Revenue so far is ours.** As of Dec 6, 13:30 IST, the live listing has five sales: four Asks and one Pack, 6.52 HBAR in total, made on Dec 5. All five are our own test buys, paid from our own pockets to our own seller name. There's no outside revenue yet, and the broker hasn't sold a paid answer yet.
 
+## Benchmark: one task with and without a Pack
+
+Measured Dec 6 (BMC-32). One run per arm, so these are three data points, not a claim.
+
+**Task, the same prompt for every run:** "Add an x402 paywall to a route on Hedera testnet using Blocky402", in a fresh copy of the same minimal Express app. Each run was a fresh `claude -p` session on `claude-sonnet-5-5` with the same tools, no MCP servers and no plugins. No payment was made. Run B had the Pack of `x402-hedera-blocky402.kunal.buymychat.eth` installed whole as a skill. Run B2 had it installed the way buyers get it now: a short summary skill with the full notes in `reference.md`. Tokens come from the chat files' usage, counted once per assistant message, with cached input included.
+
+| | A, cold | B, the whole Pack as the skill | B2, summary skill plus notes |
+| --- | ---: | ---: | ---: |
+| Total tokens | 267,126 | 507,780 | 391,175 |
+| Output tokens | 6,492 | 3,060 | 4,938 |
+| Wall-clock | 1.0 min | 0.9 min | 1.2 min |
+| Assistant messages | 11 | 7 | 11 |
+| Web lookups | 5 | 0 | 0 |
+| API cost | $0.16 | $0.36 | $0.20 |
+| Live check | 402 through Blocky402 | 402 through Blocky402 | never reached Blocky402 |
+
+**What it shows.** The Pack saved no tokens and no money on a task this small: B used 1.9× the tokens of the cold run, and B2 used 1.46×. What the Pack did do: B skipped web research entirely, and it flagged two pitfalls that are in the Pack and that the cold run missed (the server had no replay guard, and a new pocket needs about 10 seconds before its first payment). B2 couldn't find the Blocky402 facilitator URL, because our listing's chats never recorded it, so it never reached the facilitator.
+
 ## Live links
 
 Everything runs on testnets: Hedera testnet for payments, Sepolia for ENS.
