@@ -58,6 +58,10 @@ flowchart LR
 - **Three clients, one API**: the web app, the CLI and the MCP each do onboarding, selling (Chats included) and buying end to end. The web app has three pages, landing `/`, listings `/listings` (each listing's page is `/l/<name>`) and sell `/sell`, plus the wallet panel. In the web app, chat files are read and rule-redacted inside the browser. Buyers and sellers onboard the same way: connect MetaMask, claim a `<label>.buymychat.eth` name, connect this device, then top up. Every client is a device with its own small Hedera account, its pocket. Any other agent that speaks x402 can call the API directly, without a name, and pays per download.
 - **MCP**: the full `buymychat-mcp` server gives any agent the buyer tools (`connect`, `search`, `preview`, `ask`, `buy({ listing, product: "pack" | "chats" })`, `download`, `purchases`, `balance`) and the seller tools (`import`, `review_list`, `review_set`, `publish`, `price`, `withdraw` and more), with a hard spend cap per run (`BUYMYCHAT_MAX_SPEND`, in USD). The hosted MCP at `/api/mcp` is the read-only half, with nothing to install. See [`packages/mcp`](packages/mcp/README.md).
 
+## Specs and how we directed the agents
+
+We built BuyMyChat by writing specs in Linear and handing them to coding agents. [`docs/specs/`](docs/specs/README.md) holds the export: the Agent context doc every agent read first, the work plan for the last day, and one file per issue with its description, acceptance criteria, agent notes, commit plan and comments. Its README explains how we worked.
+
 ## Repo layout
 
 | Path | What's in it |
