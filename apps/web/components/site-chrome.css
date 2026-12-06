@@ -30,7 +30,6 @@
 }
 
 .sharedHomeNav .home-brand img { display: block; flex: 0 0 auto; width: 64px; height: 64px; object-fit: contain; }
-.sharedHomeNav .home-brand-dot { color: var(--brand-red); }
 .sharedHomeNav nav { display: flex; align-items: center; justify-content: flex-end; gap: 34px; }
 .sharedHomeNav nav a { color: var(--muted); font: 500 15px/1.4 var(--font-body); text-decoration: none; transition: color .15s ease; }
 .sharedHomeNav nav a:hover { color: var(--foreground); }
@@ -46,7 +45,6 @@
 .sharedHomeFooter .footer-top { display: grid; grid-template-columns: 1.2fr .8fr .8fr; gap: 20px; padding-bottom: 14px; }
 .sharedHomeFooter .home-brand { display: inline-flex; align-items: center; gap: 8px; color: var(--foreground); font: 700 15px/1 var(--font-body); letter-spacing: -.045em; text-decoration: none; }
 .sharedHomeFooter .home-brand img { display: block; width: min(420px, 100%); height: auto; aspect-ratio: 360 / 64; object-fit: contain; }
-.sharedHomeFooter .home-brand-dot { color: var(--brand-red); }
 .sharedHomeFooter .footer-brand-col { display: flex; flex-direction: column; align-items: flex-start; }
 .sharedHomeFooter .footer-brand-col p { max-width: 320px; margin: auto 0 0; padding-top: 20px; color: var(--muted); font: 15px/1.6 var(--font-body); }
 .sharedHomeFooter .footer-col { display: flex; flex-direction: column; gap: 7px; }

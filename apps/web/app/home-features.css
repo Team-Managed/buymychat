@@ -54,9 +54,6 @@
 .feature-alt-copy p{margin-top:2px;font-size:17px;line-height:1.7}
 .feature-inline-logo{gap:7px;margin:0;font-size:.95em}
 .feature-inline-logo img{width:1.05em;height:1.05em}
-.feature-commands{display:grid;gap:12px;margin-top:8px;min-width:0}
-.feature-command{display:grid;gap:6px;min-width:0}
-.feature-command-label{color:var(--subtle);font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
 .pixel-terminal{font-size:14px}
 .pixel-neon-badge{font-size:14px}
 .pixel-neon-badge img{width:20px;height:20px}

@@ -30,7 +30,7 @@ Tokens live in app/globals.css as CSS custom properties. The default canvas is p
 
 CSS custom properties in app/globals.css are the source of truth for the design tokens. Keep color contrast at WCAG AA, preserve visible focus rings, and respect reduced-motion preferences.
 
-Use the shared text scale in `app/globals.css`: 13px captions, 14px small text, 16px body text and 18px lead text. Keep labels and metadata at 13px or larger; supporting copy should be at least 14px with a readable line height. Headings use responsive `clamp()` sizes from the same body family.
+Use this text scale: 13px captions, 14px small text, 16px body text (`--text-body` in `app/globals.css`) and 18px lead text. Keep labels and metadata at 13px or larger; supporting copy should be at least 14px with a readable line height. Headings use responsive `clamp()` sizes from the same body family.
 
 ## Brand assets
 
