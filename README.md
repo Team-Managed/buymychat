@@ -39,7 +39,16 @@ A bought Pack installs into the buyer's coding agent: a Claude Code skill (`.cla
 
 ### Everyone else: connect, then buy or sell
 
-To buy or sell from the terminal or from your agent, build the full MCP and the CLI from a clone (Node 22 or later, pnpm):
+To buy or sell from the terminal or from your agent, install the full MCP and the CLI from npm (Node 22 or later):
+
+```sh
+claude mcp add buymychat -- npx -y buymychat-mcp   # the MCP, for Claude Code; any stdio MCP client takes the same command
+npx buymychat                                       # the CLI: a menu, or `npx buymychat --help` for every command
+```
+
+To use a second wallet on the same machine, give the second MCP server its own device: `claude mcp add buymychat -e BUYMYCHAT_DEVICE=mcp-buyer -- npx -y buymychat-mcp`, run from another project folder.
+
+Or build both from a clone (pnpm):
 
 ```sh
 git clone https://github.com/Team-Managed/buymychat && cd buymychat
