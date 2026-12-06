@@ -1,6 +1,6 @@
 import readline from "node:readline/promises";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
-import { CODING_AGENTS, parseLinkFlags, postToApi, sellerCredentials, signWithdraw, type CodingAgent } from "@buymychat/vault";
+import { CODING_AGENTS, NEEDS_NAME, parseLinkFlags, postToApi, sellerCredentials, signWithdraw, type CodingAgent } from "@buymychat/vault";
 import { runCli } from "@buymychat/vault/cli";
 import { listingExistsVia, membersCalls, membersValue, projectRecordCalls, type EnsCall, type EnsChain } from "@buymychat/wallet/ens-records";
 import { createPublicClient, http, type Address, type Hex } from "viem";
@@ -93,10 +93,11 @@ export function createSession(ctx: Context) {
   });
 
   const getJson = async <T = Row>(route: string) => buyer.getJson<T>(`${await buyer.api()}${route}`);
-  /** This device's name, the seller in the Sell commands. */
+  /** This device's name, the seller in the Sell commands. A device may connect without one to buy (BMC-90). */
   function me(): string {
-    const name = (ctx.env.SELLER_ENS_NAME ?? ctx.device()?.name)?.trim().toLowerCase();
-    if (!name) throw new Error("Not connected yet. Run: buymychat connect");
+    const device = ctx.device();
+    const name = (ctx.env.SELLER_ENS_NAME ?? device?.name)?.trim().toLowerCase();
+    if (!name) throw new Error(device?.approval ? NEEDS_NAME : "Not connected yet. Run: buymychat connect");
     return name;
   }
   const underMe = (label: string) => (label.includes(".") ? label.toLowerCase() : `${label.toLowerCase()}.${me()}`);

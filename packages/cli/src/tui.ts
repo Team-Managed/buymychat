@@ -85,18 +85,28 @@ export async function runTui(base: Context = defaultContext()): Promise<number> 
 
   const flows: Record<string, () => Promise<void>> = {
     async connect() {
-      const how = await ask(select({ message: "Your name", options: [{ value: "claim", label: "Claim a free <label>.buymychat.eth", hint: "one signature, no fee" }, { value: "name", label: "I already have one" }] }));
+      // A name is needed only to sell (BMC-90); a wallet that already has one gets it back from the API.
+      const how = await ask(select({
+        message: "Your name",
+        options: [
+          { value: "none", label: "No name for now", hint: "enough to buy; your wallet's name is used if it has one" },
+          { value: "claim", label: "Claim a free <label>.buymychat.eth", hint: "needed to sell; one signature, no fee" },
+          { value: "name", label: "I already have one" },
+        ],
+      }));
       const argv =
-        how === "claim"
-          ? ["connect", "--claim", await ask(text({ message: "Label", placeholder: "alice", validate: (v) => (/^[a-z0-9-]{3,32}$/.test(v ?? "") ? undefined : "3 to 32 lowercase letters, digits and hyphens.") }))]
-          : ["connect", "--name", await ask(text({ message: "Your name", placeholder: "alice.buymychat.eth" }))];
-      log.step("A page opens in your browser. Do each step there with MetaMask: claiming a name takes about 30 seconds.");
+        how === "none"
+          ? ["connect"]
+          : how === "claim"
+            ? ["connect", "--claim", await ask(text({ message: "Label", placeholder: "alice", validate: (v) => (/^[a-z0-9-]{3,32}$/.test(v ?? "") ? undefined : "3 to 32 lowercase letters, digits and hyphens.") }))]
+            : ["connect", "--name", await ask(text({ message: "Your name", placeholder: "alice.buymychat.eth" }))];
+      log.step("A page opens in your browser. Do each step there with MetaMask. Claiming a name takes about 30 seconds; funding the pocket is only for buying.");
       const done = await vault(argv, (line) => log.message(mint(line)));
-      note(`Name    ${ens(String(done.name))}\nDevice  ${done.device}\nPocket  ${done.pocket}`, "Connected");
+      note(`Name    ${done.name ? ens(String(done.name)) : dim("none yet (needed only to sell)")}\nDevice  ${done.device}\nPocket  ${done.pocket ?? dim("not funded (needed only to buy)")}`, "Connected");
     },
     async status() {
       const s = await vault(["status"]);
-      note(`Name    ${ens(String(s.name))}\nPocket  ${s.pocket ?? "none yet"}  ${ens(`${s.balanceHbar ?? 0} HBAR`)}\n${dim(String(s.hashscan ?? ""))}`, "This device");
+      note(`Name    ${s.name ? ens(String(s.name)) : dim("none yet (needed only to sell)")}\nPocket  ${s.pocket ?? "none yet"}  ${ens(`${s.balanceHbar ?? 0} HBAR`)}\n${dim(String(s.hashscan ?? ""))}`, "This device");
     },
     async topup() {
       const hbar = await ask(text({ message: "HBAR to move from your wallet's budget into the pocket", placeholder: "5", validate: (v) => (Number(v) > 0 ? undefined : "A number of HBAR, like 5.") }));
@@ -226,11 +236,13 @@ export async function runTui(base: Context = defaultContext()): Promise<number> 
   intro(`${mint("buymychat")} ${dim("sell what you learned with your coding agent, and buy what others learned")}`);
   for (;;) {
     const device = ctx.device();
-    const connected = Boolean(device?.approval && device.pocket);
+    // Connected means approved (BMC-90): a pocket is only for buying, a name only for selling.
+    const connected = Boolean(device?.approval);
+    const who = device?.name ? ens(device.name) : `${device?.approval?.owner ?? ""} ${dim("(no name yet: buying only)")}`;
     const choice = await select({
-      message: connected ? `Connected as ${ens(String(device!.name))}. What next?` : "Not connected yet. What next?",
+      message: connected ? `Connected as ${who}. What next?` : "Not connected yet. What next?",
       options: [
-        ...(connected ? [] : [{ value: "connect", label: "Setup · Connect", hint: "MetaMask, a free name, this device and its pocket" }]),
+        ...(connected ? [] : [{ value: "connect", label: "Setup · Connect", hint: "MetaMask and this device; a name only to sell, a pocket only to buy" }]),
         { value: "search", label: "Buy · Search, preview, ask and buy" },
         { value: "broker", label: "Buy · Ask the Broker", hint: "one question across all listings" },
         { value: "import", label: "Sell · Import chats into a listing" },
@@ -245,7 +257,7 @@ export async function runTui(base: Context = defaultContext()): Promise<number> 
         { value: "balance", label: "Setup · Balance" },
         { value: "status", label: "Setup · This device" },
         { value: "topup", label: "Setup · Top up" },
-        ...(connected ? [{ value: "connect", label: "Setup · Connect again", hint: "another name, or after removing this device" }, { value: "disconnect", label: "Setup · Disconnect" }] : []),
+        ...(connected ? [{ value: "connect", label: device?.name ? "Setup · Connect again" : "Setup · Get a name to sell", hint: device?.name ? "after removing this device" : "claim a free <label>.buymychat.eth" }, { value: "disconnect", label: "Setup · Disconnect" }] : []),
         { value: "quit", label: "Quit" },
       ],
     });
