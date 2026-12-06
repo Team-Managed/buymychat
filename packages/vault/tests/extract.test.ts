@@ -425,6 +425,12 @@ test("importChat reads only new messages, even when a resumed chat repeats earli
   const result = await importChat(db, resumed, options);
   assert.deepEqual(sent, ["redact new-message", "extract new-message"]);
   assert.deepEqual([result.skippedTurns, result.newTurns], [3, 1]);
+
+  // Into a new listing with nothing new to read: no model call, and the listing is made so nodes can move to it.
+  sent.length = 0;
+  await importChat(db, resumed, { ...options, listing: "second", listingTitle: "Second listing" });
+  assert.deepEqual(sent, []);
+  assert.equal(getNodeById(db, "second")?.type, "listing");
 });
 
 test("ingest with a feature title creates the feature node and links the chat; without one, a missing feature fails before any model call", async (t) => {
