@@ -31,8 +31,11 @@ import {
   moveNodes,
   openGraphDb,
   parseChatFileWithMeta,
+  parseChatTextWithMeta,
   postToApi,
   proposedNodes,
+  readCodexFile,
+  redact,
   rejectNodes,
   ReviewRefused,
   setReviewStatus,
@@ -41,7 +44,9 @@ import {
   updateNodeTitleAndBody,
   withTransaction,
   type callModel,
+  type ManualRedactionRule,
   type SourceId,
+  type SourcedChat,
 } from "@buymychat/vault";
 import fs from "node:fs";
 import path from "node:path";
@@ -106,6 +111,46 @@ export function projectName(root: string): string {
   return path.basename(root);
 }
 
+/** How much of a chat is parsed for its first message, and how long a listed title may be. */
+const TITLE_HEAD_CHARS = 256 * 1024;
+const TITLE_MAX_CHARS = 80;
+
+/** Claude Code writes its own short title as ai-title records; the latest one wins, as in the parser. */
+function latestAiTitle(raw: string): string | undefined {
+  const at = raw.lastIndexOf('"aiTitle"');
+  if (at < 0) return undefined;
+  const end = raw.indexOf("\n", at);
+  try {
+    const record = JSON.parse(raw.slice(raw.lastIndexOf("\n", at) + 1, end < 0 ? undefined : end)) as { type?: unknown; aiTitle?: unknown };
+    return record.type === "ai-title" && typeof record.aiTitle === "string" ? record.aiTitle : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A short title for import's chat list, so the agent can tell chats apart: the agent's own title (Antigravity's, or
+ * Claude Code's ai-title), else the first thing the user typed. Made on this machine with rules-only redaction, no
+ * model call, and shown only to the local agent. Undefined when the chat can't be read.
+ */
+export function chatTitle(chat: SourcedChat, options: { repoRoot: string; manualRedactions?: ManualRedactionRule[] }): string | undefined {
+  try {
+    let text = chat.title?.trim();
+    if (!text) {
+      const raw = chat.source === "codex" ? readCodexFile(chat.transcriptPath) : fs.readFileSync(chat.transcriptPath, "utf8");
+      // The head is enough for the first message; a line cut in half is skipped by the parser.
+      const head = parseChatTextWithMeta(raw.slice(0, TITLE_HEAD_CHARS), { sessionId: chat.sessionId, source: chat.source });
+      // Skips tool results, side chains and command or system wrappers (<command-name>, <system-reminder>…).
+      text = latestAiTitle(raw) ?? head.turns.find((turn) => turn.role === "user" && !turn.isSidechain && /^\s*[^\s<]/.test(turn.text))?.text;
+    }
+    if (!text?.trim()) return undefined;
+    const line = redact([{ id: "title", parentId: null, chatHash: chat.chatHash, role: "user", text, timestamp: "" }], options).turns[0]!.text.replace(/\s+/g, " ").trim();
+    return line.length > TITLE_MAX_CHARS ? `${line.slice(0, TITLE_MAX_CHARS - 1).trimEnd()}…` : line;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBuyer>) {
   const repo = deps.dir ?? process.cwd();
   const ensClient = deps.ensClient ?? createPublicClient({ chain: sepolia, transport: http(deps.env.SEPOLIA_RPC_URL || undefined) });
@@ -146,11 +191,15 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
     const root = folder ? path.resolve(repo, folder) : repo;
     const found = (await discoverChats({ repoRoot: root, ...(source ? { source } : {}) })).chats;
     if (!chats?.length) {
+      const redaction = { repoRoot: root, manualRedactions: loadManualRedactions(path.join(root, "data", "redactions.json")) };
       const listed = found
         .map((chat) => ({ chat, stat: fs.statSync(chat.transcriptPath) }))
         .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs)
         .slice(0, MAX_LISTED_CHATS)
-        .map(({ chat, stat }) => ({ id: chat.chatHash, source: chat.source, lastActive: stat.mtime.toISOString(), sizeKb: Math.round(stat.size / 1024) }));
+        .map(({ chat, stat }) => {
+          const title = chatTitle(chat, redaction);
+          return { id: chat.chatHash, ...(title ? { title } : {}), source: chat.source, lastActive: stat.mtime.toISOString(), sizeKb: Math.round(stat.size / 1024) };
+        });
       return {
         chats: listed,
         ...(found.length > listed.length ? { more: found.length - listed.length } : {}),

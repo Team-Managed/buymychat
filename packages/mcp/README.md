@@ -37,13 +37,27 @@ pnpm install && pnpm --filter buymychat-mcp build
 claude mcp add buymychat -- node /path/to/buymychat/packages/mcp/dist/server.js
 ```
 
+### Two wallets on one machine
+
+Each MCP server is one device with one wallet. To sell with one wallet and buy with another on the same laptop, add two servers with different `BUYMYCHAT_DEVICE` values. Each gets its own key file, so each connects its own wallet. Claude Code saves a server for the folder you add it from:
+
+```sh
+# The seller, in the project whose chats you sell
+cd ~/code/my-project
+claude mcp add buymychat -- npx -y buymychat-mcp
+
+# The buyer, in another project, with its own key in ~/.config/buymychat/mcp-buyer.json
+cd ~/code/other-project
+claude mcp add buymychat -e BUYMYCHAT_DEVICE=mcp-buyer -- npx -y buymychat-mcp
+```
+
 ## Sample question
 
 > Search BuyMyChat for x402 payments on Hedera, then ask the best listing: why does a new pocket's first payment fail, and how was it fixed?
 
 `search` and `preview` are free. Asking or buying needs a connected device first. Ask your agent to connect BuyMyChat, and it calls `connect`, which opens a page on `127.0.0.1` where you use MetaMask to:
 
-1. Approve this device. It gets its own key in `~/.config/buymychat/mcp.json`, readable only by you.
+1. Approve this device. It gets its own key in `~/.config/buymychat/mcp.json` (or `<BUYMYCHAT_DEVICE>.json`), readable only by you.
 2. Top up its pocket, a small Hedera account the device pays from. Skip it if you only sell.
 
 Buying needs no name. Selling needs your own `<label>.buymychat.eth`: if your wallet already has one, the MCP picks it up, and otherwise `connect` with `claimLabel` claims one for free first. A claimed name's ETH address is set to your wallet and locked, and every sale you make pays it.
@@ -69,14 +83,14 @@ Every sale pays your own `<label>.buymychat.eth` name, so no tool asks for a pay
 | --- | --- |
 | `connect({ name?, claimLabel? })` | Onboarding in MetaMask on a local page: this device, and its pocket to buy. A name only to sell: `claimLabel` claims a free one, `name` uses yours, and with neither the device picks up the wallet's name if it has one |
 | `status()` | Your name, this device and until when it's approved, its pocket's balance and refill budget, and this session's spend cap |
-| `topup()` | A local link where MetaMask tops up this device's pocket |
+| `topup({ hbar? })` | With `hbar`, moves that much from the refill budget you set in MetaMask into the pocket, with no popup, so your agent keeps buying on its own. It refuses more than the budget holds and never changes the spend cap. Without `hbar`, a local link where MetaMask tops up the pocket |
 | `search({ query, project? })` | Listings that match, each with its seller, its project and the products on sale with their USD prices |
 | `preview({ listing })` | Free: every node's title and type, the edges, the prices, and the Chats datasheet when Chats is on sale |
 | `ask({ question, listing? })` | One paid answer, with citations, from a listing, or from the Broker across all listings when no listing is given |
 | `buy({ listing, product, agent? })` | Buys a Pack (`pack`) or the redacted full chats (`chats`). A Pack is installed for your coding agent: a Claude Code skill in `.claude/skills/<name>/SKILL.md` (the default when the project has `.claude/`), or `.buymychat/packs/<name>.md` with one pointer line in `AGENTS.md` for Codex and Antigravity. Chats go to `.buymychat/chats/` |
 | `balance()` | The pocket's balance, its refill budget, what this session spent, and how to top up |
 | `download({ listing, product, agent? })`, `purchases()` | Download a Pack or Chats again for free, at its current version, from any device of the wallet that bought it; and that wallet's purchases. `buy` does the same when the wallet already bought it, so nobody pays twice |
-| `import({ listing, title?, chats?, folder? })` | Seller: imports the picked chats into a listing. Without `chats` it lists this project's chats and imports nothing |
+| `import({ listing, title?, chats?, folder? })` | Seller: imports the picked chats into a listing. Without `chats` it lists this project's chats, each with a short title (the coding agent's own, or the first message, redacted on your machine), and imports nothing |
 | `review_list({ listing? })`, `review_set({ listing, nodeIds, status })` | Seller: the proposed nodes with their quotes; approve or reject them |
 | `publish({ listing, project?, askPrice?, packPrice?, chatsPrice?, tags?, github?, links?, replace? })` | Seller: publishes the approved nodes, then the ENS records step. A missing price means that product isn't for sale |
 | `price({ listing, askPrice?, packPrice?, chatsPrice?, github?, links? })` | Seller: changes a listing's prices or links on ENS |
@@ -101,6 +115,7 @@ ENS changes (`publish`'s records, `price`, `project_create`, `project_members`, 
 | Variable | Default | Use |
 | --- | --- | --- |
 | `BUYMYCHAT_MAX_SPEND` | `0.50` | The spend cap per run, in USD |
+| `BUYMYCHAT_DEVICE` | `mcp` | This server's device name: its key is `~/.config/buymychat/<name>.json`. Use another name for a second wallet on the same machine (lowercase letters, digits and hyphens) |
 | `SEPOLIA_RPC_URL` | viem's public Sepolia RPC | Your own Sepolia endpoint for ENS reads |
 | `BUYMYCHAT_API_URL` | the host in `broker.buymychat.eth`'s `url` record | Point the server at another BuyMyChat API |
 

@@ -1,4 +1,4 @@
-import { accountOf, createPayment, pocketStatus, HASHSCAN_URL, HBAR_ASSET, login, MIRROR_URL, readDevice, saveDevice, walletName, X402_NETWORK, type DeviceFile } from "@buymychat/wallet";
+import { accountOf, createPayment, pocketStatus, HASHSCAN_URL, HBAR_ASSET, login, MIRROR_URL, readDevice, refill as refillFromBudget, saveDevice, walletName, X402_NETWORK, type DeviceFile } from "@buymychat/wallet";
 import { chatsJsonl, installPack, signDownload, type ChatsRecord, type CodingAgent } from "@buymychat/vault";
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import type { PaymentRequirements } from "@x402/core/types";
@@ -14,8 +14,18 @@ import { normalize } from "viem/ens";
 // own url record, so no host is hard-coded. Prices come from each name's ENS records, never from our server alone.
 
 export const BROKER = "broker.buymychat.eth";
-/** This install's device name: its key is ~/.config/buymychat/mcp.json, apart from the CLI's. */
-export const DEVICE = "mcp";
+/** This install's default device name: its key is ~/.config/buymychat/mcp.json, apart from the CLI's. */
+export const DEFAULT_DEVICE = "mcp";
+
+/**
+ * BUYMYCHAT_DEVICE picks another device name, so its key is ~/.config/buymychat/<name>.json. Two MCP servers with
+ * different names give one machine two wallets, such as a seller and a buyer. Checked at start, like devicePath does.
+ */
+export function deviceName(env: NodeJS.ProcessEnv): string {
+  const name = env.BUYMYCHAT_DEVICE?.trim() || DEFAULT_DEVICE;
+  if (!/^[a-z0-9-]+$/.test(name)) throw new Error(`BUYMYCHAT_DEVICE must be lowercase letters, digits and hyphens, like mcp-buyer, not "${name}".`);
+  return name;
+}
 export const MAX_QUESTION_CHARS = 2_000;
 /** BUYMYCHAT_MAX_SPEND when it isn't set, in USD per session (one run of the MCP), as in .env.example. */
 export const DEFAULT_MAX_SPEND_USD = "0.50";
@@ -52,12 +62,16 @@ export type Deps = {
   ens: Ens;
   fetchFn: typeof fetch;
   env: NodeJS.ProcessEnv;
+  /** This install's device name (deviceName), which names its key file. Defaults to DEFAULT_DEVICE. */
+  deviceName?: string;
   /** This device's key file. Tests pass their own. */
   device?: () => DeviceFile | null;
   /** Saves the device file once it learns its wallet's name (BMC-90). Tests pass their own. */
   save?: (file: DeviceFile) => void;
   /** Signs an x402 payment from the pocket. Tests stand in for Hedera. */
   pay?: typeof createPayment;
+  /** Moves HBAR from the owner's refill budget into the pocket. Tests stand in for Hedera. */
+  refill?: typeof refillFromBudget;
   log?: (line: string) => void;
   /** The project folder bought products are saved in. Defaults to where the MCP client started this server. */
   dir?: string;
@@ -138,6 +152,7 @@ export function createBuyer(deps: Deps) {
   let origin: Promise<string> | undefined;
   let connecting: { name: string; url: string; code: string } | null = null;
   const log = deps.log ?? ((line: string) => console.error(line));
+  const DEVICE = deps.deviceName ?? DEFAULT_DEVICE;
   const device = deps.device ?? (() => readDevice({ device: DEVICE }));
   const pay = deps.pay ?? createPayment;
   const cap = spendCap(deps.env.BUYMYCHAT_MAX_SPEND);
@@ -272,7 +287,7 @@ export function createBuyer(deps: Deps) {
   }
 
   const topUp = (file: DeviceFile) =>
-    `Top up: in MetaMask on Hedera testnet, send HBAR to this device's pocket at ${file.address}. The pocket is a small hot wallet on this machine, so top up only what you plan to spend.`;
+    `Top up: call topup with hbar to draw on the owner's refill budget, or in MetaMask on Hedera testnet send HBAR to this device's pocket at ${file.address}. The pocket is a small hot wallet on this machine, so top up only what you plan to spend.`;
 
   /**
    * Fetches a paid route. On a 402 it checks the offer against ENS, pays once from the pocket and asks again with
@@ -513,11 +528,27 @@ export function createBuyer(deps: Deps) {
     };
   }
 
-  /** The connect page again, for this device: approve it (one signature) and fund its pocket in MetaMask. */
-  async function topup(): Promise<string> {
+  /**
+   * With hbar: moves it from the refill budget the owner approved in MetaMask into the pocket, signed by this device with
+   * no popup, as the CLI's topup does. It never goes past that allowance: refill checks it first and the ledger enforces
+   * it. Topping up isn't a purchase, so it leaves this session's spend cap alone. Without hbar: the connect page again,
+   * where the owner approves this device (one signature) and funds its pocket in MetaMask.
+   */
+  async function topup(hbar?: number): Promise<string | Record<string, unknown>> {
     const file = device();
     if (!file?.approval) throw new Error("This MCP isn't connected yet. Call connect first.");
-    return `Top up ${file.name ?? "this device"}'s pocket (${file.address}).\n${await openPage(file.name)}`;
+    if (hbar === undefined) return `Top up ${file.name ?? "this device"}'s pocket (${file.address}).\n${await openPage(file.name)}`;
+    // Read before the refill: the mirror node shows the new balance only a few seconds later.
+    const before = file.pocket ? ((await accountOf(file.pocket, { fetchFn: deps.fetchFn }))?.balanceHbar ?? 0) : 0;
+    let done: { txId: string; budgetLeftHbar: number };
+    try {
+      done = await (deps.refill ?? refillFromBudget)(file, hbar, { fetchFn: deps.fetchFn });
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      // A failure while waiting for the receipt may come after the transfer was sent, so the agent checks before a retry.
+      throw new Error(`Top-up failed: ${why} Call balance before trying again. Call topup without hbar for the MetaMask page, where the owner funds the pocket or sets a bigger budget.`);
+    }
+    return { name: file.name ?? null, pocket: file.pocket, toppedUpHbar: hbar, balanceHbar: Number((before + hbar).toFixed(8)), budgetLeftHbar: done.budgetLeftHbar, hashscan: `${HASHSCAN_URL}/transaction/${done.txId}` };
   }
 
   return { search, preview, ask, connect, buy, download, purchases, balance, status, topup, api, prices, getJson, refreshName };
