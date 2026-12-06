@@ -1,4 +1,4 @@
-import { accountOf, createPayment, pocketStatus, HASHSCAN_URL, HBAR_ASSET, login, MIRROR_URL, readDevice, X402_NETWORK, type DeviceFile } from "@buymychat/wallet";
+import { accountOf, createPayment, pocketStatus, HASHSCAN_URL, HBAR_ASSET, login, MIRROR_URL, readDevice, refill as refillFromBudget, X402_NETWORK, type DeviceFile } from "@buymychat/wallet";
 import { chatsJsonl, installPack, signDownload, type ChatsRecord, type CodingAgent } from "@buymychat/vault";
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import type { PaymentRequirements } from "@x402/core/types";
@@ -56,6 +56,8 @@ export type Deps = {
   device?: () => DeviceFile | null;
   /** Signs an x402 payment from the pocket. Tests stand in for Hedera. */
   pay?: typeof createPayment;
+  /** Moves HBAR from the owner's refill budget into the pocket. Tests stand in for Hedera. */
+  refill?: typeof refillFromBudget;
   log?: (line: string) => void;
   /** The project folder bought products are saved in. Defaults to where the MCP client started this server. */
   dir?: string;
@@ -255,7 +257,7 @@ export function createBuyer(deps: Deps) {
   }
 
   const topUp = (file: DeviceFile) =>
-    `Top up: in MetaMask on Hedera testnet, send HBAR to this device's pocket at ${file.address}. The pocket is a small hot wallet on this machine, so top up only what you plan to spend.`;
+    `Top up: call topup with hbar to draw on the owner's refill budget, or in MetaMask on Hedera testnet send HBAR to this device's pocket at ${file.address}. The pocket is a small hot wallet on this machine, so top up only what you plan to spend.`;
 
   /**
    * Fetches a paid route. On a 402 it checks the offer against ENS, pays once from the pocket and asks again with
@@ -489,11 +491,26 @@ export function createBuyer(deps: Deps) {
     };
   }
 
-  /** The connect page again, for this device's own name: approve it (one signature) and fund its pocket in MetaMask. */
-  async function topup(): Promise<string> {
+  /**
+   * With hbar: moves it from the refill budget the owner approved in MetaMask into the pocket, signed by this device with
+   * no popup, as the CLI's topup does. It never goes past that allowance: refill checks it first and the ledger enforces
+   * it. Topping up isn't a purchase, so it leaves this session's spend cap alone. Without hbar: the connect page again,
+   * where the owner approves this device (one signature) and funds its pocket in MetaMask.
+   */
+  async function topup(hbar?: number): Promise<string | Record<string, unknown>> {
     const file = device();
     if (!file?.approval || !file.name) throw new Error("This MCP isn't connected yet. Call connect first.");
-    return `Top up ${file.name}'s pocket (${file.address}).\n${await connect(file.name)}`;
+    if (hbar === undefined) return `Top up ${file.name}'s pocket (${file.address}).\n${await connect(file.name)}`;
+    // Read before the refill: the mirror node shows the new balance only a few seconds later.
+    const before = file.pocket ? ((await accountOf(file.pocket, { fetchFn: deps.fetchFn }))?.balanceHbar ?? 0) : 0;
+    let done: { txId: string; budgetLeftHbar: number };
+    try {
+      done = await (deps.refill ?? refillFromBudget)(file, hbar, { fetchFn: deps.fetchFn });
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      throw new Error(`Not topped up: ${why} Call topup without hbar for the MetaMask page, where the owner funds the pocket or sets a bigger budget.`);
+    }
+    return { name: file.name, pocket: file.pocket, toppedUpHbar: hbar, balanceHbar: before + hbar, budgetLeftHbar: done.budgetLeftHbar, hashscan: `${HASHSCAN_URL}/transaction/${done.txId}` };
   }
 
   return { search, preview, ask, connect, buy, download, purchases, balance, status, topup, api, prices, getJson };

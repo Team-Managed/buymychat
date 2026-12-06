@@ -6,7 +6,7 @@ import path from "node:path";
 import { MIRROR_URL, type DeviceFile } from "@buymychat/wallet";
 import { encodePaymentRequiredHeader, encodePaymentResponseHeader } from "@x402/core/http";
 import type { PaymentPayload } from "@x402/core/types";
-import { createBuyer, usdToTinybars, type Ens } from "../src/buyer.ts";
+import { createBuyer, usdToTinybars, type Deps, type Ens } from "../src/buyer.ts";
 
 // A stand-in API, ENS and mirror node: one listing selling an Ask at $0.01 and a Pack at $0.25, with 1 HBAR = $0.05.
 const LISTING = "notes.seller.buymychat.eth";
@@ -14,7 +14,7 @@ const SELLER_WALLET = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"; // Hardhat a
 const ENDPOINT = `https://api.test/api/l/${LISTING}`;
 const TINYBARS = { ask: "20000000", pack: "500000000", chats: "200000000" }; // $0.01, $0.25 and $0.10 at the stand-in rate
 
-type Setup = { bought?: boolean; records?: Record<string, string>; amount?: string; payTo?: string; upfront?: boolean; env?: NodeJS.ProcessEnv; pocketTinybars?: number; connected?: boolean };
+type Setup = { bought?: boolean; records?: Record<string, string>; amount?: string; payTo?: string; upfront?: boolean; env?: NodeJS.ProcessEnv; pocketTinybars?: number; connected?: boolean; budgetHbar?: number; refill?: Deps["refill"] };
 
 function setup(options: Setup = {}) {
   const records: Record<string, string> = { url: ENDPOINT, "eth.buymychat.ask_price": "0.01", "eth.buymychat.pack_price": "0.25", ...options.records };
@@ -28,6 +28,9 @@ function setup(options: Setup = {}) {
     if (url === `${MIRROR_URL}/network/exchangerate`) return Response.json({ current_rate: { cent_equivalent: 5, hbar_equivalent: 1 } });
     if (url === `${MIRROR_URL}/accounts/0.0.900`) return Response.json({ account: "0.0.900", evm_address: SELLER_WALLET.toLowerCase(), balance: { balance: 0 } });
     if (url === `${MIRROR_URL}/accounts/0.0.200`) return Response.json({ account: "0.0.200", balance: { balance: options.pocketTinybars ?? 10e8 } });
+    // The device's address finds its pocket, and here the owner is the same test address. Both allowances read the same.
+    if (url === `${MIRROR_URL}/accounts/${SELLER_WALLET}`) return Response.json({ account: "0.0.200", balance: { balance: options.pocketTinybars ?? 10e8 } });
+    if (url.startsWith(`${MIRROR_URL}/accounts/0.0.200/allowances/crypto`)) return Response.json({ allowances: options.budgetHbar ? [{ amount: options.budgetHbar * 1e8 }] : [] });
     if (url.startsWith(MIRROR_URL)) return new Response("{}", { status: 404 });
     if (url.startsWith("https://api.test/api/sales?buyer=")) return Response.json({ sales: [{ listing: LISTING, kind: "pack", amount: "1", createdAt: "2026-12-06T00:00:00Z", hashscan: "https://hashscan.io/testnet/transaction/x" }] });
     if (options.bought && new Headers(init?.headers).has("BUYMYCHAT-SIGNATURE")) return Response.json({ listing: LISTING, markdown: "# Notes again", nodes: [] });
@@ -65,6 +68,7 @@ function setup(options: Setup = {}) {
       state.payments++;
       return { x402Version: 2, accepted, resource, payload: { transaction: "signed" } } as PaymentPayload;
     },
+    ...(options.refill ? { refill: options.refill } : {}),
     log: () => {},
     dir,
   });
@@ -201,4 +205,26 @@ test("connect refuses or explains every case that can't open the MetaMask page",
   await assert.rejects(offline.connect(undefined, "seller"), /seller\.buymychat\.eth is already claimed/);
   await assert.rejects(offline.connect(undefined, "ab"), /3 to 32 characters/);
   assert.match(await setup().buyer.connect(), /^Connected as buyer\.buymychat\.eth/);
+});
+
+test("topup draws on the refill budget with no popup, refuses more than it holds, and leaves the spend cap alone", async () => {
+  // Over the budget: the wallet's refill check refuses it before any Hedera transaction is built.
+  await assert.rejects(setup({ budgetHbar: 2 }).buyer.topup(5), /Not topped up: Only 2 HBAR is left in the refill budget/);
+  await assert.rejects(setup().buyer.topup(1), /Not topped up: There's no refill budget/);
+  // Within it, the device refills itself. Topping up isn't a purchase: the cap stays where it was, and still stops a buy above it.
+  const refills: number[] = [];
+  const refill: Deps["refill"] = async (_file, hbar) => (refills.push(hbar), { txId: "0.0.200@1796500000.000000002", budgetLeftHbar: 2 - hbar });
+  const { buyer, state } = setup({ budgetHbar: 2, refill, env: { BUYMYCHAT_MAX_SPEND: "0.10" } });
+  assert.deepEqual(await buyer.topup(2), {
+    name: "buyer.buymychat.eth",
+    pocket: "0.0.200",
+    toppedUpHbar: 2,
+    balanceHbar: 12,
+    budgetLeftHbar: 0,
+    hashscan: "https://hashscan.io/testnet/transaction/0.0.200@1796500000.000000002",
+  });
+  assert.deepEqual(refills, [2]);
+  assert.deepEqual((await buyer.balance()).session, { spentUsd: "0", maxSpendUsd: "0.10" });
+  await assert.rejects(buyer.buy(LISTING, "pack"), /over its \$0\.1 cap/);
+  assert.equal(state.payments, 0);
 });

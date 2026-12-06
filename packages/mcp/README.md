@@ -68,7 +68,7 @@ Every sale pays your own `<label>.buymychat.eth` name, so no tool asks for a pay
 | --- | --- |
 | `connect({ name?, claimLabel? })` | Onboarding: a name, this device and its pocket, in MetaMask on a local page |
 | `status()` | Your name, this device and until when it's approved, its pocket's balance and refill budget, and this session's spend cap |
-| `topup()` | A local link where MetaMask tops up this device's pocket |
+| `topup({ hbar? })` | With `hbar`, moves that much from the refill budget you set in MetaMask into the pocket, with no popup, so your agent keeps buying on its own. It refuses more than the budget holds and never changes the spend cap. Without `hbar`, a local link where MetaMask tops up the pocket |
 | `search({ query, project? })` | Listings that match, each with its seller, its project and the products on sale with their USD prices |
 | `preview({ listing })` | Free: every node's title and type, the edges, the prices, and the Chats datasheet when Chats is on sale |
 | `ask({ question, listing? })` | One paid answer, with citations, from a listing, or from the Broker across all listings when no listing is given |

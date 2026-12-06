@@ -114,8 +114,11 @@ server.registerTool(
 
 server.registerTool(
   "topup",
-  { description: "Returns a local link where the user tops up this device's pocket with HBAR in MetaMask (Hedera testnet). Show the link and the code to the user. Needs a connected device." },
-  () => reply(() => buyer.topup()),
+  {
+    description: "Top up this device's pocket with HBAR (Hedera testnet). With hbar, it moves that much from the refill budget the owner set in MetaMask, signed by this device with no popup, so the agent can keep buying on its own; it refuses more than the budget holds, and it never changes this session's spend cap. Without hbar, it returns a local link where the user funds the pocket (or sets a budget) in MetaMask: show the link and the code to the user. Needs a connected device.",
+    inputSchema: { hbar: z.number().positive().max(1000).optional().describe("HBAR to move from the refill budget into the pocket, like 2") },
+  },
+  ({ hbar }) => reply(() => buyer.topup(hbar)),
 );
 
 // Seller tools (BMC-65). A listing is named by its label here: the seller's name is this device's.
