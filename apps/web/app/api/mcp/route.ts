@@ -47,9 +47,12 @@ async function prices(listing: string) {
   return { ask: usdPrice(askPriceFrom(records.texts)), pack: usdPrice(records.texts["eth.buymychat.pack_price"]), chats: usdPrice(records.texts["eth.buymychat.chats_price"]) };
 }
 
-/** The paid route for one product: an Ask is a POST with the question, a Pack or Chats a GET. */
-function paidRoute(origin: string, name: string, product: "ask" | "pack" | "chats") {
-  const url = `${origin}/api/l/${name}/${product}`;
+/**
+ * The paid route for one product: an Ask is a POST with the question, a Pack or Chats a GET. It hangs off the
+ * listing's own ENS url record, the endpoint buyers' clients use, or this server's origin when that record is missing.
+ */
+function paidRoute(endpoint: string, product: "ask" | "pack" | "chats") {
+  const url = `${endpoint}/${product}`;
   return product === "ask" ? { method: "POST", url, body: { question: "<your question>" } } : { method: "GET", url };
 }
 
@@ -125,7 +128,7 @@ function server(origin: string): McpServer {
         title: titled(page.title, page.synthetic),
         synthetic: page.synthetic,
         // Every sale pays the seller's name: its ETH address, locked at onboarding (Agent context 7.8).
-        payTo: { name: page.seller, address: page.sellerAddress },
+        payTo: { name: page.seller, address: page.sellerAddress, note: "Paid in HBAR on Hedera testnet, where this EVM address is the seller's account alias." },
         ...(page.project ? { project: page.project } : {}),
         tags: page.tags,
         pricesUsd: page.ens ? page.prices : null,
@@ -152,7 +155,8 @@ function server(origin: string): McpServer {
       if (!page.ens) return { isError: true, content: [{ type: "text" as const, text: "ENS couldn't be read just now, so the price isn't known. Try again." }] };
       const usd = page.prices[product];
       if (usd === null) return { isError: true, content: [{ type: "text" as const, text: `${page.name} doesn't sell ${product === "ask" ? "Asks" : product === "pack" ? "a Pack" : "Chats"} right now. Call listing to see what it sells.` }] };
-      const route = paidRoute(origin, page.name, product);
+      const record = page.ens.texts.url?.trim();
+      const route = paidRoute(record?.startsWith("https://") ? record.replace(/\/+$/, "") : `${origin}/api/l/${page.name}`, product);
       return reply({
         listing: page.name,
         title: titled(page.title, page.synthetic),
@@ -163,7 +167,8 @@ function server(origin: string): McpServer {
         ways: [
           {
             way: "buymychat-mcp, for any MCP client",
-            install: "claude mcp add buymychat -- npx -y buymychat-mcp",
+            // Any name works; buymychat may already be this hosted server, and the package does everything it does.
+            install: "claude mcp add buymychat-local -- npx -y buymychat-mcp",
             then: product === "ask" ? `ask({ listing: "${page.name}", question })` : `buy({ listing: "${page.name}", product: "${product}" })`,
             note: "Connect once with MetaMask (a free <label>.buymychat.eth name and a small Hedera pocket); it then pays from the pocket under a spend cap, and checks the price against ENS first.",
           },
