@@ -157,7 +157,8 @@ test("import's chat titles: the agent's own title first, else the first typed me
   // A command wrapper is skipped; the first typed message is redacted, made one line and cut to 80 characters.
   fs.writeFileSync(file, [user("u1", "<command-name>/clear</command-name>"), user("u2", `Mail dev@example.com about the\n${"very ".repeat(30)}long plan`)].join("\n") + "\n");
   const typed = chatTitle(chat, { repoRoot: dir });
-  assert.ok(typed?.startsWith("Mail ") && !typed.includes("dev@example.com") && !typed.includes("\n"), typed);
+  assert.ok(typed);
+  assert.ok(typed.startsWith("Mail ") && !typed.includes("dev@example.com") && !typed.includes("\n"), typed);
   assert.ok(typed.length <= 80 && typed.endsWith("…"), typed);
   // Rules-only redaction runs before a title is returned: an email, a home path and a key-like string never show.
   const secrets = path.join(dir, "s3.jsonl");
