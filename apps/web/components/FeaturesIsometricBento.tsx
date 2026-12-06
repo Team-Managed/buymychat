@@ -19,7 +19,7 @@ const FEATURE_ROWS: FeatureRow[] = [
     visual: "publish",
   },
   {
-    id: "mcp", tag: "03 · DEVICES & PROJECTS",
+    id: "ens", tag: "03 · DEVICES & PROJECTS",
     title: ["Connect a device to your ", { lineBreak: true }, brand("ENS", "ens.domains"), " name."],
     desc: "Connect a browser, the CLI or the MCP to your buymychat.eth name without putting a wallet key in a file. Project members publish under their own names, and each listing pays its own seller.",
     visual: "device",

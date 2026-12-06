@@ -40,8 +40,8 @@ export function FeaturePixelScene({ kind }: { kind: Scene }) {
     let stop = () => {};
     const sceneWidth = 400;
     const sceneHeight = 220;
-    let width = sceneWidth;
-    let height = sceneHeight;
+    const width = sceneWidth;
+    const height = sceneHeight;
     let displayWidth = 0;
     let displayHeight = 0;
     let dpr = 1;
