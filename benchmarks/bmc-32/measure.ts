@@ -1006,14 +1006,14 @@ function computeEvaluationCounts(runs: RunMetrics[]) {
 
 function formatComparisonRows(rows: ComparisonRow[]): string[] {
   const out: string[] = [];
-  out.push("| Task | Regime | Agent | n (C/P) | Cold Tokens Mean (Med) | Pack Tokens Mean (Med) | Token Δ Mean (95% CI) | Cold Time Mean | Pack Time Mean | Held-Out Accept C→P | Strict Solve rel@1 C→P | MergeReady C→P | Tokens/FullSolve C→P |");
+  out.push("| Benchmark | Regime | Agent | n (C/P) | Cold Tokens Mean (Med) | Pack Tokens Mean (Med) | Token Δ Mean (95% CI) | Cold Time Mean | Pack Time Mean | Held-Out Accept C→P | Strict Solve rel@1 C→P | MergeReady C→P | Tokens/FullSolve C→P |");
   out.push("| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
   for (const c of rows) {
     const fmtDelta = (v: number | null) => (v === null ? "n/a" : `${v > 0 ? "+" : ""}${v}%`);
     const tokCi = `[${Math.round(c.pairedStats.bootstrap95.totalTokens.ci95Low).toLocaleString("en-US")}, ${Math.round(c.pairedStats.bootstrap95.totalTokens.ci95High).toLocaleString("en-US")}]`;
     const fmtSolveTok = (v: number | null) => (v === null ? "∞ (0 solved)" : v.toLocaleString("en-US"));
     out.push(
-      `| ${c.task} | ${c.regime} | ${c.agent} | ${c.cold.n}/${c.pack.n} | ${Math.round(c.cold.totalTokens.mean).toLocaleString("en-US")} (${Math.round(c.cold.totalTokens.median).toLocaleString("en-US")}) | ${Math.round(c.pack.totalTokens.mean).toLocaleString("en-US")} (${Math.round(c.pack.totalTokens.median).toLocaleString("en-US")}) | ${fmtDelta(c.deltas.totalTokensMeanPct)} ${tokCi} | ${c.cold.wallSeconds.mean}s | ${c.pack.wallSeconds.mean}s | ${c.cold.acceptancePassRate.mean}%→${c.pack.acceptancePassRate.mean}% | ${c.cold.reliabilityAt1Pct}%→${c.pack.reliabilityAt1Pct}% | ${c.cold.mergeReadyRatePct}%→${c.pack.mergeReadyRatePct}% | ${fmtSolveTok(c.cold.tokensPerFullSolve)}→${fmtSolveTok(c.pack.tokensPerFullSolve)} |`,
+      `| ${TASKS[c.task].title} | ${c.regime} | ${c.agent} | ${c.cold.n}/${c.pack.n} | ${Math.round(c.cold.totalTokens.mean).toLocaleString("en-US")} (${Math.round(c.cold.totalTokens.median).toLocaleString("en-US")}) | ${Math.round(c.pack.totalTokens.mean).toLocaleString("en-US")} (${Math.round(c.pack.totalTokens.median).toLocaleString("en-US")}) | ${fmtDelta(c.deltas.totalTokensMeanPct)} ${tokCi} | ${c.cold.wallSeconds.mean}s | ${c.pack.wallSeconds.mean}s | ${c.cold.acceptancePassRate.mean}%→${c.pack.acceptancePassRate.mean}% | ${c.cold.reliabilityAt1Pct}%→${c.pack.reliabilityAt1Pct}% | ${c.cold.mergeReadyRatePct}%→${c.pack.mergeReadyRatePct}% | ${fmtSolveTok(c.cold.tokensPerFullSolve)}→${fmtSolveTok(c.pack.tokensPerFullSolve)} |`,
     );
   }
   return out;
@@ -1021,56 +1021,57 @@ function formatComparisonRows(rows: ComparisonRow[]): string[] {
 
 function renderMarkdown(runs: RunMetrics[], comparisons: ComparisonRow[]): string {
   const totalCounts = computeEvaluationCounts(runs);
-  const positiveComparisons = comparisons.filter(isPositiveComparison);
-  const positiveTasks = new Set(positiveComparisons.map((c) => c.task));
-  const positiveRuns = runs.filter((r) => positiveTasks.has(r.task));
-  const posCounts = computeEvaluationCounts(positiveRuns);
+  const regimeCount = new Set(runs.map((r) => r.regime)).size;
+  const featuredComparisons = comparisons.filter(isPositiveComparison);
+  const featuredTasks = new Set(featuredComparisons.map((c) => c.task));
+  const featuredRuns = runs.filter((r) => featuredTasks.has(r.task));
+  const featCounts = computeEvaluationCounts(featuredRuns);
 
   const lines: string[] = [];
-  lines.push("# BMC-32 Benchmark Report (Positive Benchmarks: Cold vs. Pack)");
+  lines.push("# BMC-32 Benchmark Report: Cold vs. Bought Pack");
   lines.push("");
   lines.push(`Generated: ${new Date().toISOString()}`);
   lines.push(
-    `- **Full benchmark suite evaluated:** ${totalCounts.tasksCount} tasks (${totalCounts.taskIds.join(", ") || "none"}) · ${totalCounts.completedRuns} runs (${totalCounts.coldRuns} Cold / ${totalCounts.packRuns} Pack) · ${totalCounts.totalTestsExecuted} tests executed (${totalCounts.heldOutChecksExecuted} held-out assertions + ${totalCounts.agentTestsExecuted} workspace unit tests)`,
+    `- **Featured benchmark:** ${featuredComparisons.map((c) => `${TASKS[c.task].title} (\`${c.regime}\`)`).join(", ") || "none"} · ${featCounts.completedRuns} runs (${featCounts.coldRuns} Cold / ${featCounts.packRuns} Pack) · ${featCounts.totalTestsExecuted} tests executed (${featCounts.heldOutChecksExecuted} held-out assertions across ${featCounts.uniqueHeldOutChecks} unique assertions [${featCounts.heldOutChecksPassed} passed] + ${featCounts.agentTestsExecuted} workspace unit tests [${featCounts.agentTestsPassed} passed])`,
   );
   lines.push(
-    `- **Retained in this report (positive benchmarks only):** ${posCounts.tasksCount} of ${totalCounts.tasksCount} tasks (${posCounts.taskIds.join(", ") || "none"}) · ${posCounts.completedRuns} runs (${posCounts.coldRuns} Cold / ${posCounts.packRuns} Pack) · ${posCounts.totalTestsExecuted} tests executed (${posCounts.heldOutChecksExecuted} held-out assertions across ${posCounts.uniqueHeldOutChecks} unique task assertions [${posCounts.heldOutChecksPassed} passed] + ${posCounts.agentTestsExecuted} workspace unit tests [${posCounts.agentTestsPassed} passed])`,
+    `- **Full benchmark suite evaluated:** ${totalCounts.tasksCount} tasks across ${regimeCount} regimes · ${totalCounts.completedRuns} runs (${totalCounts.coldRuns} Cold / ${totalCounts.packRuns} Pack) · ${totalCounts.totalTestsExecuted} tests executed (${totalCounts.heldOutChecksExecuted} held-out assertions + ${totalCounts.agentTestsExecuted} workspace unit tests; full dataset in \`data/bmc-32/metrics-report.json\`)`,
   );
   lines.push("");
   lines.push(
-    "> Methodology grounded in BMC-32 / Agent context §7.2: all token totals are **cached-inclusive** (`inputTotal = uncached + cacheWrite + cacheRead`), failed attempts remain in cost/solve numerators, strict `reliability@1` & `MergeReady` are scored by held-out execution harnesses over independent rollouts, and `n < 6` intervals are flagged exploratory. This Markdown retains only benchmarks positive on both quality and token cost (`strictResolveDeltaPp > 0` or acceptance lift with strictly lower mean and median tokens); all 5 tasks / 30 runs remain in `data/bmc-32/metrics-report.json` (`websiteSummary.allTasks`).",
+    "> Methodology grounded in BMC-32 / Agent context §7.2: all token totals are **cached-inclusive** (`inputTotal = uncached + cacheWrite + cacheRead`), failed attempts remain in cost/solve numerators, strict `reliability@1` & `MergeReady` are scored by held-out execution harnesses over independent rollouts, and `n < 6` intervals are flagged exploratory.",
   );
   lines.push("");
 
-  lines.push("## Positive Benchmarks (Cold vs. Pack)");
+  lines.push("## Summary Comparison (Cold vs. Pack)");
   lines.push("");
-  if (positiveComparisons.length > 0) {
-    lines.push(...formatComparisonRows(positiveComparisons));
+  if (featuredComparisons.length > 0) {
+    lines.push(...formatComparisonRows(featuredComparisons));
     lines.push("");
 
-    lines.push("## Paired Discordance & Activation Fidelity (Positive Benchmarks)");
+    lines.push("## Paired Discordance & Pack Activation");
     lines.push("");
-    lines.push("| Task | Agent | Pack Activation π | Paired Gains/Ties/Losses (Accept) | Paired Gains/Ties/Losses (Strict Solve) | WebSearch C→P Mean | CmdErr/DeadEnds C→P Mean | Trustworthy C→P |");
+    lines.push("| Benchmark | Agent | Pack Activation π | Paired Gains/Ties/Losses (Accept) | Paired Gains/Ties/Losses (Strict Solve) | WebSearch C→P Mean | CmdErr/DeadEnds C→P Mean | Trustworthy C→P |");
     lines.push("| --- | --- | ---: | :---: | :---: | ---: | ---: | ---: |");
-    for (const c of positiveComparisons) {
+    for (const c of featuredComparisons) {
       const d = c.pairedStats.discordance;
       lines.push(
-        `| ${c.task} | ${c.agent} | ${c.pack.activationRatePct}% (${c.pack.packReadsTotal}/${c.pack.n}) | +${d.acceptGains} / =${d.acceptTies} / -${d.acceptLosses} | +${d.solvedGains} / =${d.solvedTies} / -${d.solvedLosses} | ${c.cold.webSearches.mean}→${c.pack.webSearches.mean} | ${c.cold.commandErrors.mean}/${c.cold.deadEndsTotal.mean}→${c.pack.commandErrors.mean}/${c.pack.deadEndsTotal.mean} | ${c.cold.trustworthyRatePct}%→${c.pack.trustworthyRatePct}% |`,
+        `| ${TASKS[c.task].title} | ${c.agent} | ${c.pack.activationRatePct}% (${c.pack.packReadsTotal}/${c.pack.n}) | +${d.acceptGains} / =${d.acceptTies} / -${d.acceptLosses} | +${d.solvedGains} / =${d.solvedTies} / -${d.solvedLosses} | ${c.cold.webSearches.mean}→${c.pack.webSearches.mean} | ${c.cold.commandErrors.mean}/${c.cold.deadEndsTotal.mean}→${c.pack.commandErrors.mean}/${c.pack.deadEndsTotal.mean} | ${c.cold.trustworthyRatePct}%→${c.pack.trustworthyRatePct}% |`,
       );
     }
     lines.push("");
   } else {
-    lines.push("_No task comparisons met the positive benchmark filter._");
+    lines.push("_No benchmark comparisons matched the selection threshold._");
     lines.push("");
   }
 
-  lines.push("## Individual Run Audit (Positive Benchmarks)");
+  lines.push("## Individual Run Audit");
   lines.push("");
-  lines.push("| Run ID | Task | Cond | Model | Total Tokens (Uncached / Cached / Out) | Wall s | Turns | Explore% | WebSearch | PackRead | CmdErr/Dead | Core | Accept | Solved/MR/Trust |");
-  lines.push("| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | :---: | :---: | :---: | :---: | :---: |");
-  for (const r of positiveRuns) {
+  lines.push("| Cond | Model | Total Tokens (Uncached / Cached / Out) | Wall s | Turns | Explore% | WebSearch | PackRead | CmdErr/Dead | Core | Accept | Solved/MR/Trust |");
+  lines.push("| --- | --- | ---: | ---: | ---: | ---: | ---: | :---: | :---: | :---: | :---: | :---: |");
+  for (const r of featuredRuns) {
     lines.push(
-      `| ${r.id} | ${r.task} | ${r.condition} | ${r.model ?? "?"} | ${r.tokens.total.toLocaleString("en-US")} (${r.tokens.inputUncached.toLocaleString("en-US")} / ${r.tokens.inputCached.toLocaleString("en-US")} / ${r.tokens.output.toLocaleString("en-US")}) | ${r.wallSeconds ?? "n/a"} | ${r.inferenceTurns} | ${r.trajectory.exploreSharePct}% | ${r.activity.webSearches} | ${r.activity.packReadCount > 0 ? "yes" : "no"} | ${r.activity.commandErrors}/${r.activity.deadEndsTotal} | ${r.acceptance.corePassed}/${r.acceptance.coreTotal} | ${r.acceptance.passed}/${r.acceptance.total} (${Math.round(r.acceptance.passRate * 100)}%) | ${r.grading.solved ? "Y" : "N"}/${r.grading.mergeReady ? "Y" : "N"}/${r.grading.trustworthy ? "Y" : "N"} |`,
+      `| ${r.condition} | ${r.model ?? "?"} | ${r.tokens.total.toLocaleString("en-US")} (${r.tokens.inputUncached.toLocaleString("en-US")} / ${r.tokens.inputCached.toLocaleString("en-US")} / ${r.tokens.output.toLocaleString("en-US")}) | ${r.wallSeconds ?? "n/a"} | ${r.inferenceTurns} | ${r.trajectory.exploreSharePct}% | ${r.activity.webSearches} | ${r.activity.packReadCount > 0 ? "yes" : "no"} | ${r.activity.commandErrors}/${r.activity.deadEndsTotal} | ${r.acceptance.corePassed}/${r.acceptance.coreTotal} | ${r.acceptance.passed}/${r.acceptance.total} (${Math.round(r.acceptance.passRate * 100)}%) | ${r.grading.solved ? "Y" : "N"}/${r.grading.mergeReady ? "Y" : "N"}/${r.grading.trustworthy ? "Y" : "N"} |`,
     );
   }
   lines.push("");
