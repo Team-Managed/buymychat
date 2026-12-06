@@ -346,7 +346,7 @@ export default function MyListings({ seller, device }: { seller: string; device:
               </tbody>
             </table>
             <p className={styles.priceNote}>Prices are read live from ENS. An empty price means that product isn&apos;t for sale.</p>
-            {listings.some((l) => l.records === "missing") ? <p className={styles.priceNote}>“Published · not priced” means the upload worked but the ENS records are missing. Change price writes them.</p> : null}
+            {listings.some((l) => l.records === "missing") ? <p className={styles.priceNote}>“Published · not priced” means publishing worked but the ENS records are missing. Change price writes them.</p> : null}
           </div>
         ) : (
           <EmptyState title="No published listings yet" description="Import chats into a listing above, review it and publish. It shows up here." />
