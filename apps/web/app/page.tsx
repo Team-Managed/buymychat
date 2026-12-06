@@ -88,7 +88,7 @@ export default async function HomePage() {
       </section>
 
       <section className="built-on" aria-label="Built on">
-        <div className="wrap built-on-row" tabIndex={0} aria-label="Built on and chats from">
+        <div className="wrap built-on-row" role="region" tabIndex={0} aria-label="Built on and chats from">
           <div className="built-on-group built-on-group--built" role="group" aria-label="Built on">
             <span className="stat-label">Built on</span>
             <ul>{BUILT_ON.map((p) => <li key={p.name}><PartnerLogo name={p.name} size={30} decorative />{p.label}</li>)}</ul>
