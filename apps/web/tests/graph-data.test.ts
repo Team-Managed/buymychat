@@ -5,7 +5,7 @@ import { graphInput, groupByType } from "../app/l/[name]/graph-data.ts";
 test("the listing graph gets titles, types and edges only, never a node body", () => {
   const preview = {
     nodes: [
-      { id: "f1", type: "feature", title: "x402 on Hedera", body: "PAID BODY", data: { secret: "PAID DATA" } },
+      { id: "f1", type: "listing", title: "x402 on Hedera", body: "PAID BODY", data: { secret: "PAID DATA" } },
       { id: "d1", type: "decision", title: "Settle in HBAR", body: "PAID BODY" },
     ],
     edges: [
@@ -16,7 +16,7 @@ test("the listing graph gets titles, types and edges only, never a node body", (
   const graph = graphInput(preview);
   assert.deepEqual(graph, {
     nodes: [
-      { id: "f1", type: "feature", title: "x402 on Hedera" },
+      { id: "f1", type: "listing", title: "x402 on Hedera" },
       { id: "d1", type: "decision", title: "Settle in HBAR" },
     ],
     edges: [{ src: "d1", dst: "f1", type: "DECIDED_FOR" }],

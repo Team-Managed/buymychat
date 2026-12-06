@@ -26,7 +26,7 @@ import {
   parseExtractionPayload,
   splitTurnsIntoChunks,
 } from "../src/extract.ts";
-import { importChatToDb } from "../src/extract-node.ts";
+import { importChat, importChatToDb } from "../src/extract-node.ts";
 import type { ParsedChat, Turn } from "../src/types.ts";
 
 // An OpenAI Chat Completions reply carrying a JSON-schema answer.
@@ -164,7 +164,7 @@ test("browser extraction calls the signed model route and returns proposed graph
   let route = "";
   const modelCall = createBrowserModelCaller({
     apiUrl: "https://api.test",
-    owner: "kunal.buymychat.eth",
+    seller: "kunal.buymychat.eth",
     account: privateKeyToAccount("0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"),
     fetchFn: (async (url: string | URL | Request) => {
       route = String(url);
@@ -229,7 +229,7 @@ test("importChatToDb chunks, asks for the extraction schema, dedupes, persists p
                     round === 1
                       ? "No C++ build toolchain needed on Windows"
                       : "Unreviewed wording: the client said Acme pays for it",
-                  messageIds: [round === 1 ? "sess1234abcd5678:step-1" : "sess1234abcd5678:step-0"],
+                  messageIds: [round === 1 ? "sess1234abcd5678:step-1" : "sess1234abcd5678:step-3"],
                   quote: "switched to node:sqlite",
                 },
               ],
@@ -329,16 +329,31 @@ test("importChatToDb chunks, asks for the extraction schema, dedupes, persists p
   const edges = listEdges(db);
   assert.equal(edges.length, 5);
 
-  // Approve decision, re-run ingest: count stays 6, and the approved node keeps its exact text and sources
+  // The same chat again: every message was read already, so nothing goes to the model.
+  const again = await importChatToDb(db, chat, {
+    apiKey: "test-openai-key",
+    apiUrl: `http://127.0.0.1:${addr.port}/v1/chat/completions`,
+    maxTurnsPerChunk: 2,
+  });
+  assert.equal(requests.length, 2);
+  assert.deepEqual([again.skippedTurns, again.usage.chunks, again.chatNode], [3, 0, null]);
+
+  // Approve decision, then the chat grows by one message: only that message is read, the count stays 6,
+  // and the approved node keeps its exact text and sources
   assert.equal(setNodeStatus(db, decision.id, "approved"), true);
   round = 2;
+  callIndex = 0;
+  const grown = makeSession();
+  grown.turns.push({ ...grown.turns[2]!, id: "sess1234abcd5678:step-3", parentId: "sess1234abcd5678:step-2", text: "The client said Acme pays for node:sqlite" });
 
-  await importChatToDb(db, chat, {
+  const third = await importChatToDb(db, grown, {
     apiKey: "test-openai-key",
     apiUrl: `http://127.0.0.1:${addr.port}/v1/chat/completions`,
     maxTurnsPerChunk: 2,
   });
 
+  assert.equal(requests.length, 3);
+  assert.equal(third.skippedTurns, 3);
   assert.equal(listNodes(db).length, 6);
   const approvedSearch = searchNodes(db, "Windows toolchain WAL", { status: "approved" });
   assert.equal(approvedSearch.length, 1);
@@ -349,6 +364,69 @@ test("importChatToDb chunks, asks for the extraction schema, dedupes, persists p
   assert.equal(getProvenanceForNode(db, decision.id).length, 2);
 });
 
+test("an import that stops partway saves the chunks done and resumes at the next one", async (t) => {
+  const db = openGraphDb(":memory:");
+  t.after(() => db.close());
+  const asked: string[][] = [];
+  let stopAt = 2;
+  const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const prompt = JSON.parse(String(init?.body)).messages.at(-1).content as string;
+    const ids = [...prompt.matchAll(/"id":"([^"]+)"/g)].map((m) => m[1]!);
+    asked.push(ids);
+    if (asked.length === stopAt) return new Response("daily cap", { status: 400 });
+    return new Response(chatReply({
+      decisions: [{ title: `Decision from ${ids[0]}`, chosen: "x", rejected: null, why: "y", messageIds: [ids[0]], quote: "" }],
+      deadEnds: [], fixes: [], files: [], libraries: [],
+    }));
+  }) as typeof fetch;
+  const options = { apiKey: "test-openai-key", fetchFn, maxTurnsPerChunk: 1 };
+
+  await assert.rejects(importChatToDb(db, makeSession(), options), /HTTP 400/);
+  assert.equal(listNodes(db, { type: "decision" }).length, 1); // chunk 1 was saved before chunk 2 failed
+
+  stopAt = 0;
+  const resumed = await importChatToDb(db, makeSession(), options);
+  assert.deepEqual(asked.map((ids) => ids[0]), [
+    "sess1234abcd5678:step-0",
+    "sess1234abcd5678:step-1",
+    "sess1234abcd5678:step-1", // the failed chunk again, then the rest; chunk 1 is never asked twice
+    "sess1234abcd5678:step-2",
+  ]);
+  assert.equal(resumed.skippedTurns, 1);
+  assert.equal(listNodes(db, { type: "decision" }).length, 3);
+});
+
+test("importChat reads only new messages, even when a resumed chat repeats earlier ones under a new chat id", async (t) => {
+  const db = openGraphDb(":memory:");
+  t.after(() => db.close());
+  const sent: string[] = [];
+  const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    const prompt = body.messages.at(-1).content as string;
+    if (body.response_format?.json_schema?.name !== EXTRACTION_SCHEMA_NAME) {
+      sent.push(...[...prompt.matchAll(/"turnId":"([^"]+)"/g)].map((m) => `redact ${m[1]}`));
+      return new Response(chatReply({ findings: [], tokens: [] }));
+    }
+    sent.push(...[...prompt.matchAll(/"id":"([^"]+)"/g)].map((m) => `extract ${m[1]}`));
+    return new Response(chatReply({ decisions: [], deadEnds: [], fixes: [], files: [], libraries: [] }));
+  }) as typeof fetch;
+  const options = { apiKey: "test-openai-key", fetchFn };
+
+  const first = makeSession();
+  first.meta.title = undefined;
+  await importChat(db, first, options);
+  assert.equal(sent.filter((line) => line.startsWith("extract")).length, 3);
+
+  // Resuming a chat starts a new one that repeats the earlier messages with their uuids, then adds its own.
+  const resumed = makeSession();
+  resumed.meta = { ...resumed.meta, title: undefined, sessionId: "99999999-2222-4333-8444-555555555555", chatHash: "resumed000000000" };
+  resumed.turns.push({ ...resumed.turns[2]!, id: "new-message", chatHash: "resumed000000000", text: "Added FTS5 ranking" });
+  sent.length = 0;
+  const result = await importChat(db, resumed, options);
+  assert.deepEqual(sent, ["redact new-message", "extract new-message"]);
+  assert.deepEqual([result.skippedTurns, result.newTurns], [3, 1]);
+});
+
 test("ingest with a feature title creates the feature node and links the chat; without one, a missing feature fails before any model call", async (t) => {
   const db = openGraphDb(":memory:");
   t.after(() => db.close());
@@ -357,18 +435,18 @@ test("ingest with a feature title creates the feature node and links the chat; w
     calls++;
     return new Response(chatReply({ decisions: [], deadEnds: [], fixes: [], files: [], libraries: [] }));
   }) as typeof fetch;
-  const options = { apiKey: "test-openai-key", fetchFn, featureId: "x402" };
+  const options = { apiKey: "test-openai-key", fetchFn, listing: "x402" };
 
-  await assert.rejects(importChatToDb(db, makeSession(), options), /Feature node not found: x402\. Add --feature-title/);
-  await assert.rejects(importChatToDb(db, makeSession(), { ...options, featureTitle: "  " }), /Add --feature-title/);
+  await assert.rejects(importChatToDb(db, makeSession(), options), /No listing x402 yet\. Add a title/);
+  await assert.rejects(importChatToDb(db, makeSession(), { ...options, listingTitle: "  " }), /Add a title/);
   assert.equal(calls, 0);
 
-  const imported = await importChatToDb(db, makeSession(), { ...options, featureTitle: "x402 on Hedera" });
+  const imported = await importChatToDb(db, makeSession(), { ...options, listingTitle: "x402 on Hedera" });
   const feature = getNodeById(db, "x402");
-  assert.deepEqual([feature?.type, feature?.title, feature?.status, feature?.synthetic], ["feature", "x402 on Hedera", "proposed", false]);
-  assert.deepEqual(listEdges(db, { dst: "x402" }), [{ src: imported.chatNode.id, dst: "x402", type: "BUILT_IN" }]);
+  assert.deepEqual([feature?.type, feature?.title, feature?.status, feature?.synthetic], ["listing", "x402 on Hedera", "proposed", false]);
+  assert.deepEqual(listEdges(db, { dst: "x402" }), [{ src: imported.chatNode!.id, dst: "x402", type: "BUILT_IN" }]);
 
-  await importChatToDb(db, makeSession(), { ...options, featureTitle: "Renamed" });
+  await importChatToDb(db, makeSession(), { ...options, listingTitle: "Renamed" });
   assert.equal(getNodeById(db, "x402")?.title, "x402 on Hedera");
   await assert.rejects(runCli(["import", "--title", "x402"]), /needs its label too/);
 });
@@ -526,8 +604,22 @@ test("runCli ingest parses, redacts, extracts into data/graph.sqlite, and logs t
     db.close();
   }
 
-  // A mistyped feature ID fails before redaction or extraction, so it costs no model call.
+  // The same chat again: every message was imported, so neither redaction nor extraction calls the model.
   const before = modelRequests;
+  console.log = (...args: unknown[]) => {
+    logs.push(args.map(String).join(" "));
+  };
+  logs.length = 0;
+  try {
+    assert.equal(await runCli(["ingest", "--source", "local-agent", "--repo", repoRoot, "--file", transcriptPath, "--api-url", `http://127.0.0.1:${addr.port}/v1/chat/completions`]), 0);
+  } finally {
+    console.log = origLog;
+  }
+  assert.equal(modelRequests, before);
+  const again = JSON.parse(logs.join("\n")) as { totals: { nodes: number }; chats: Array<{ newTurns: number; skippedTurns: number }> };
+  assert.deepEqual([again.totals.nodes, again.chats[0]?.newTurns, again.chats[0]!.skippedTurns > 0], [0, 0, true]);
+
+  // A mistyped feature ID fails before redaction or extraction, so it costs no model call.
   await assert.rejects(
     runCli(["ingest", "--source", "local-agent", "--repo", repoRoot, "--file", transcriptPath, "--feature-id", "typo", "--api-url", `http://127.0.0.1:${addr.port}/v1/chat/completions`]),
     /No listing typo yet\. Add --title/,

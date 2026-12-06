@@ -157,6 +157,18 @@ server.registerTool(
   ({ listing, nodeIds, status }) => reply(() => seller.reviewSet(listing, nodeIds, status)),
 );
 
+server.registerTool(
+  "review_move",
+  {
+    description: "Move nodes to another of the seller's draft listings. A chat is imported once; when it covers more than one feature or fix, its nodes go to the listing each belongs to. Status and quotes move with them. Chats and a listing's own node don't move.",
+    inputSchema: {
+      nodeIds: z.array(z.string()).min(1).max(200),
+      to: label.describe("The label of the listing to move them to; it must exist already"),
+    },
+  },
+  ({ nodeIds, to }) => reply(() => seller.reviewMove(nodeIds, to)),
+);
+
 const usd = (product: string) => z.string().optional().describe(`USD per ${product}, like 0.05. In publish, leave it out and ${product} isn't for sale; in price, leave it out to keep the current price, or pass "" to stop selling it`);
 const prices = { askPrice: usd("Ask (one answered question)"), packPrice: usd("Pack (all nodes as one file)"), chatsPrice: usd("Chats (the redacted full chats)") };
 const extras = {

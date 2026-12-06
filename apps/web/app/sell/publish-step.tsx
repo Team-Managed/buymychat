@@ -148,7 +148,7 @@ export default function PublishStep({ draft, chats, seller, device, onSettings, 
 
   /** Each approved full chat its nodes quote goes up in its own signed request (§7.14). Returns a problem, or "". */
   async function uploadChats(): Promise<string> {
-    const quoted = new Set(body.provenance.map((row) => row.sessionHash));
+    const quoted = new Set(body.provenance.map((row) => row.chatHash));
     const failed: string[] = [];
     for (const chat of chats.filter((c) => c.fullChat && quoted.has(c.chatHash))) {
       onNotice({ kind: "info", text: `Publishing the full chat “${chat.title}”…` });

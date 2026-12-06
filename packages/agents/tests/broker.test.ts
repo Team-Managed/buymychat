@@ -32,12 +32,12 @@ async function published() {
   const feature = (label: string, nodes: Array<[id: string, title: string, body: string]>) =>
     replaceListing(sql, {
       seller: "kunal.buymychat.eth",
-      featureId: nodes[0]![0],
+      label: nodes[0]![0],
       project: "buymychat.kunal.buymychat.eth",
       listing: listing(label),
       synthetic: label === "fees",
       contentHash: `0x${label}`,
-      nodes: nodes.map(([id, title, body]) => ({ id, type: id === nodes[0]![0] ? "feature" : "decision", title, body, data: {}, createdAt: at })),
+      nodes: nodes.map(([id, title, body]) => ({ id, type: id === nodes[0]![0] ? "listing" : "decision", title, body, data: {}, createdAt: at })),
       edges: [],
       provenance: [],
     });

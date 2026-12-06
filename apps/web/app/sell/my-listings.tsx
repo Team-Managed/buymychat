@@ -23,7 +23,7 @@ import styles from "./seller-dashboard.module.css";
 type Listing = {
   listing: string;
   seller: string;
-  featureId: string;
+  label: string;
   project: string | null;
   title: string | null;
   synthetic: boolean;

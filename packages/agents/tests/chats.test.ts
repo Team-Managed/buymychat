@@ -19,13 +19,13 @@ const isController = async (name: string, signer: `0x${string}`) => name === SEL
 function listingRows(chats: string[], overrides: Partial<ListingRows> = {}): ListingRows {
   return {
     seller: SELLER,
-    featureId: "feat",
+    label: "feat",
     project: `buymychat.${SELLER}`,
     listing: LISTING,
     synthetic: false,
     contentHash: "0xabc",
     nodes: [
-      { id: "feat", type: "feature", title: "x402 on Hedera", body: "", data: {}, createdAt: "2026-12-05T10:00:00Z" },
+      { id: "feat", type: "listing", title: "x402 on Hedera", body: "", data: {}, createdAt: "2026-12-05T10:00:00Z" },
       { id: "dec", type: "decision", title: "Settle in HBAR", body: "why", data: {}, createdAt: "2026-12-05T10:00:00Z" },
     ],
     edges: [],

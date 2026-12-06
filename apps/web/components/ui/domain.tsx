@@ -51,7 +51,7 @@ const nodeLabels: Record<string, string> = {
   file: 'File',
   library: 'Library',
   commit: 'Commit',
-  // The listing's top node: type `feature` until BMC-79 renames it `listing`. The UI never says feature (§9).
+  // The listing's top node: type `listing` since BMC-79, `feature` on older data. The UI never says feature (§9).
   feature: 'Listing',
   listing: 'Listing',
   chat: 'Chat',
@@ -71,8 +71,8 @@ const nodeMarks: Record<string, string> = {
   problem: '!',
 };
 
-// The listing's own top node is type "feature" until BMC-79 renames it "listing"; the chip says Listing for both,
-// because "feature" is plain English only (Agent context 9). An unknown type shows its own name.
+// The chip says Listing for the listing's top node, whether its type is listing or the older feature, because
+// "feature" is plain English only (Agent context 9). An unknown type shows its own name.
 export function NodeTypeChip({ type }: { type: string }) {
   const known = Object.hasOwn(nodeStyles, type);
 

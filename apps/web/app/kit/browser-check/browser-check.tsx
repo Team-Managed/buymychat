@@ -248,7 +248,7 @@ export default function BrowserCheck() {
     if (!owner.trim()) throw new Error("Enter your ENS name, whose device is approved for model calls.");
     return createBrowserModelCaller({
       apiUrl: "",
-      owner: owner.trim(),
+      seller: owner.trim(),
       account: privateKeyToAccount(activeDevice.privateKey),
     });
   }

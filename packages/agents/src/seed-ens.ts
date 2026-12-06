@@ -140,7 +140,7 @@ function loadApprovedFeatures(dbPath: string): GraphNode[] {
   const resolved = path.resolve(process.cwd(), dbPath);
   const db = openGraphDb(resolved);
   try {
-    return listNodes(db, { type: "feature", status: "approved" });
+    return listNodes(db, { type: "listing", status: "approved" });
   } finally {
     db.close();
   }
