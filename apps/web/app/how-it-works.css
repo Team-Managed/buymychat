@@ -1,31 +1,15 @@
 .how-it-works-section{padding-inline:0;overflow:hidden}
-.how-bridge-landscape{position:relative;width:100vw;height:420px;margin:34px 0 0 calc(50% - 50vw);isolation:isolate}
+.how-bridge-landscape{position:relative;width:100vw;height:500px;margin:42px 0 0 calc(50% - 50vw);isolation:isolate}
 .how-bridge-canvas{position:absolute;z-index:-1;inset:0;display:block;width:100%;height:100%;image-rendering:pixelated}
 .how-flow-grid{position:absolute;inset:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));list-style:none;padding:0;margin:0}
 .how-flow-step{position:relative;min-width:0;text-align:center}
 .how-flow-step::after{content:"";position:absolute;left:calc(50% - 2px);width:4px;background:repeating-linear-gradient(to bottom,var(--mint) 0 6px,transparent 6px 10px);opacity:.8}
 .how-flow-step:nth-child(odd)::after{top:76px;height:140px}
 .how-flow-step:nth-child(even)::after{top:216px;height:128px}
-.how-flow-label{position:absolute;left:4px;right:4px;display:grid;justify-items:center;gap:9px}
+.how-flow-label{position:absolute;left:12px;right:12px;display:grid;justify-items:center;gap:12px}
 .how-flow-step:nth-child(odd) .how-flow-label{top:10px}
 .how-flow-step:nth-child(even) .how-flow-label{bottom:12px}
-.how-flow-number{font:700 11px ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.12em;color:var(--mint)}
-.how-flow-step h3{max-width:210px;margin:0;font-size:18px;font-weight:600;line-height:1.25;color:var(--mint-pale);text-wrap:balance}
-@media(max-width:700px){.how-bridge-landscape{height:350px;margin-top:28px}.how-flow-step:nth-child(odd)::after{top:70px;height:114px}.how-flow-step:nth-child(even)::after{top:184px;height:98px}.how-flow-label{left:2px;right:2px;gap:7px}.how-flow-step:nth-child(odd) .how-flow-label{top:8px}.how-flow-step:nth-child(even) .how-flow-label{bottom:10px}.how-flow-number{font-size:9px}.how-flow-step h3{font-size:11px;line-height:1.2;overflow-wrap:anywhere}}
-
-/* BMC-85: use the available canvas area and keep each flow label legible. */
-.how-bridge-landscape{height:500px;margin-top:42px}
-.how-flow-label{left:12px;right:12px;gap:12px}
-.how-flow-number{font-size:14px}
-.how-flow-step h3{max-width:260px;font-size:21px;line-height:1.3}
+.how-flow-number{font:700 14px ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.12em;color:var(--mint)}
+.how-flow-step h3{max-width:260px;margin:0;font-size:21px;font-weight:600;line-height:1.3;color:var(--mint-pale);text-wrap:balance}
 @media(max-width:900px){.how-bridge-landscape{height:440px}}
-@media(max-width:700px){
-  .how-bridge-landscape{height:390px;margin-top:28px}
-  .how-flow-step:nth-child(odd)::after{top:76px;height:110px}
-  .how-flow-step:nth-child(even)::after{top:188px;height:100px}
-  .how-flow-label{left:6px;right:6px;gap:8px;padding:8px 4px;border-radius:8px;background:color-mix(in srgb,var(--background) 78%,transparent)}
-  .how-flow-step:nth-child(odd) .how-flow-label{top:8px}
-  .how-flow-step:nth-child(even) .how-flow-label{bottom:8px}
-  .how-flow-number{font-size:12px}
-  .how-flow-step h3{font-size:14px;line-height:1.25;overflow-wrap:normal}
-}
+@media(max-width:700px){.how-bridge-landscape{height:390px;margin-top:28px}.how-flow-step:nth-child(odd)::after{top:76px;height:110px}.how-flow-step:nth-child(even)::after{top:188px;height:100px}.how-flow-label{left:6px;right:6px;gap:8px;padding:8px 4px;border-radius:8px;background:color-mix(in srgb,var(--background) 78%,transparent)}.how-flow-step:nth-child(odd) .how-flow-label{top:8px}.how-flow-step:nth-child(even) .how-flow-label{bottom:8px}.how-flow-number{font-size:12px}.how-flow-step h3{font-size:14px;line-height:1.25;overflow-wrap:normal}}

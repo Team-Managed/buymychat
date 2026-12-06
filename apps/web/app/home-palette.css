@@ -40,7 +40,7 @@
 }
 @media(max-width:430px){.hero-bridge-canvas{width:72px}}
 
-/* BMC-85: give partner marks room and keep supporting text readable. */
+/* Built on / Chats from strip: one group per label; it scrolls sideways when it doesn't fit. */
 .home-page .built-on-row{display:flex;align-items:center;justify-content:flex-start;justify-content:safe center;gap:24px;min-height:96px;padding-block:20px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent;-webkit-overflow-scrolling:touch}
 .home-page .built-on-row:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .home-page .built-on-group{display:flex;flex:0 0 auto;align-items:center;gap:16px;min-width:max-content}
@@ -48,19 +48,9 @@
 .home-page .built-on-group ul{display:flex;flex:0 0 auto;flex-wrap:nowrap;align-items:center;gap:12px 20px;min-width:max-content}
 .home-page .built-on-group li{min-height:36px;gap:10px;font-size:14px;white-space:nowrap}
 .home-page .built-on-group+.built-on-group{padding-left:24px;border-left:1px solid var(--home-line)}
-.home-page .section-copy,.home-page .step-card p,.home-page .listing-card p{font-size:16px;line-height:1.7}
-.home-page .feature-alt-copy p{font-size:17px;line-height:1.7}
-.home-page .faq-list details p{font-size:16px;line-height:1.7}
-.home-page .stats-note{font-size:14px;line-height:1.6}
-.home-page .access-card-index{font-size:14px}
-.home-page .access-card h3{font-size:19px}
-.home-page .access-card p{font-size:15px;line-height:1.65}
-.home-page .access-card .ui-command code{font-size:13px}
 @media(max-width:900px){.home-page .built-on-row{gap:20px}}
 @media(max-width:700px){
   .home-page .built-on-row{gap:16px;padding-block:18px}
   .home-page .built-on-group{gap:12px}
   .home-page .built-on-group ul{gap:10px 14px}
-  .home-page .feature-alt-copy p{font-size:16px}
-  .home-page .faq-list details p{font-size:15px}
 }
