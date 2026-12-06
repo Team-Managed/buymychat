@@ -4,8 +4,8 @@
   --surface: #07161d;
   --surface-raised: #0b212b;
   --foreground: #FDFCDC;
-  --muted: #FED9B7;
-  --subtle: #7ec8d1;
+  --muted: #c7c4ba;
+  --subtle: #999;
   --border: #0f3a4a;
   --border-strong: #0081A7;
   --brand-red: #F07167;
@@ -28,6 +28,10 @@
   --radius-pill: 999px;
   --font-body: 'Helvetica Neue', Helvetica, Arial, sans-serif;
   --font-display-family: Georgia, 'Times New Roman', serif;
+  --text-caption: 0.8125rem;
+  --text-small: 0.875rem;
+  --text-body: 1rem;
+  --text-body-large: 1.125rem;
   --node-decision: #73ba9b;
   --node-dead-end: #ff7587;
   --node-fix: #d5f2e3;
@@ -42,8 +46,8 @@
   --surface: #edf8f2;
   --surface-raised: #ffffff;
   --foreground: #003e1f;
-  --muted: #315847;
-  --subtle: #638673;
+  --muted: #4b5563;
+  --subtle: #5a646c;
   --border: #b6d8c6;
   --border-strong: #83b99b;
   --accent: #003e1f;
@@ -65,7 +69,7 @@
 
 * { box-sizing: border-box; }
 html { min-width: 320px; background: var(--background); }
-body { margin: 0; background: var(--background); color: var(--foreground); font-family: var(--font-body); font-size: 15px; line-height: 1.55; }
+body { margin: 0; background: var(--background); color: var(--foreground); font-family: var(--font-body); font-size: var(--text-body); line-height: 1.6; }
 button, input { font: inherit; }
 button { color: inherit; }
 a { color: inherit; }
