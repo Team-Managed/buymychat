@@ -12,7 +12,7 @@ import { HttpError } from "./auth.ts";
 import type { Sql } from "./db.ts";
 import { ANSWER_MODEL, ANSWER_SCHEMA, MAX_QUESTION_CHARS } from "./knowledge.ts";
 import { hbar, recordEntries, REFUND_NOTE, submitPending, type LedgerEntry } from "./ledger.ts";
-import { offerFor, sell, usdToTinybars, type Offer, type Paid, type PaidDeps } from "./paid.ts";
+import { BROKER_HEADER, offerFor, sell, usdToTinybars, type Offer, type Paid, type PaidDeps } from "./paid.ts";
 import { respond } from "./publish.ts";
 import { rankListings } from "./store.ts";
 
@@ -106,10 +106,11 @@ type BoughtAsk = {
 
 type Priced = { listing: string; url: string; accepted: PaymentRequirements; resource: ResourceInfo };
 
+// Listings sell Asks only to the broker (BMC-92), so every request to one carries the broker's key.
 const postQuestion = (deps: BrokerDeps, url: string, question: string, timeoutMs: number, headers: Record<string, string> = {}) =>
   (deps.fetchFn ?? fetch)(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...headers },
+    headers: { "Content-Type": "application/json", ...(deps.brokerKey ? { [BROKER_HEADER]: deps.brokerKey } : {}), ...headers },
     body: JSON.stringify({ question }),
     signal: AbortSignal.timeout(timeoutMs),
   });

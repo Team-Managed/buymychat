@@ -8,7 +8,7 @@ import type { Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { signDownload } from "@buymychat/vault";
 import { handleSales } from "../src/free.ts";
-import { handlePaid, mirrorAccountAlias, type ListingRecords, type PaidDeps } from "../src/paid.ts";
+import { BROKER_HEADER, brokerAskKey, handlePaid, mirrorAccountAlias, type ListingRecords, type PaidDeps } from "../src/paid.ts";
 import type { Sale } from "../src/sales.ts";
 import { replaceListing, storeChat, withdrawListing } from "../src/store.ts";
 import { chatRecord, testSql } from "./helpers.ts";
@@ -72,8 +72,11 @@ function facilitator(payer: () => string) {
 
 function deps(sql: PaidDeps["sql"], seller: PaidDeps["seller"], accountAlias: PaidDeps["accountAlias"] = async (account) => ALIASES[account] ?? null): PaidDeps {
   const openAi = { apiKey: "k", maxRetries: 0, fetchFn: (async () => new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: '{"answer":"HBAR [node:f-x402]"}' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }))) as typeof fetch };
-  return { sql, seller, records: async () => RECORDS, rate: async () => ({ cents: 100, hbars: 10 }), openAi, accountAlias };
+  return { sql, seller, records: async () => RECORDS, rate: async () => ({ cents: 100, hbars: 10 }), openAi, accountAlias, brokerKey: BROKER_KEY };
 }
+
+// Asks are sold only to the broker (BMC-92), so the Asks here come with its key.
+const BROKER_KEY = brokerAskKey({ BROKER_PRIVATE_KEY: "0x01" })!;
 
 const url = (product: string) => `https://buymychat.vercel.app/api/l/${LISTING}/${product}`;
 const packRequest = (headers: Record<string, string> = {}) => new Request(url("pack"), { headers });
@@ -81,7 +84,7 @@ const packRequest = (headers: Record<string, string> = {}) => new Request(url("p
 let signed = 0;
 /** Gets the 402, then pays it: the paid request a buyer's client sends. */
 async function buy(product: "pack" | "ask" | "chats", d: PaidDeps): Promise<Response> {
-  const init = product === "ask" ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: "Why HBAR?" }) } : {};
+  const init = product === "ask" ? { method: "POST", headers: { "Content-Type": "application/json", [BROKER_HEADER]: BROKER_KEY }, body: JSON.stringify({ question: "Why HBAR?" }) } : {};
   const offered = decodePaymentRequiredHeader((await handlePaid(new Request(url(product), init), LISTING, product, d)).headers.get("PAYMENT-REQUIRED")!);
   const payload: PaymentPayload = { x402Version: 2, resource: { url: "", description: "", mimeType: "" }, accepted: offered.accepts[0]!, payload: { transaction: `signed-${++signed}` } };
   const paid = new Request(url(product), { ...init, headers: { ...(init.headers ?? {}), "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(payload) } });
@@ -170,7 +173,7 @@ test("other wallets, disconnected devices, old or mismatched signatures and Asks
   assert.equal((await buy("pack", d)).status, 200);
   assert.equal((await buy("ask", d)).status, 200);
   const status = async (headers: Record<string, string>, product: "pack" | "ask" = "pack") => {
-    const init = product === "ask" ? { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ question: "Why HBAR?" }) } : { headers };
+    const init = product === "ask" ? { method: "POST", headers: { ...headers, "Content-Type": "application/json", [BROKER_HEADER]: BROKER_KEY }, body: JSON.stringify({ question: "Why HBAR?" }) } : { headers };
     return (await handlePaid(new Request(url(product), init), LISTING, product, d)).status;
   };
 

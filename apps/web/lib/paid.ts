@@ -1,6 +1,6 @@
 import "server-only";
 import { getSql } from "@buymychat/agents";
-import { blocky402, ensListingReader, mirrorAccountAlias, mirrorHbarRate, type PaidDeps } from "@buymychat/agents/paid";
+import { blocky402, brokerAskKey, ensListingReader, mirrorAccountAlias, mirrorHbarRate, type PaidDeps } from "@buymychat/agents/paid";
 
 // Shared by the paid route files. Its own module, so free routes never load the Hedera SDK.
 
@@ -14,6 +14,7 @@ export function paidDeps(): PaidDeps {
     seller: blocky402(),
     openAi: { apiKey: process.env.OPENAI_API_KEY ?? "" },
     accountAlias: mirrorAccountAlias(),
+    brokerKey: brokerAskKey(),
   };
   return deps;
 }
