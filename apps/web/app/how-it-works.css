@@ -12,3 +12,20 @@
 .how-flow-number{font:700 11px ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.12em;color:var(--mint)}
 .how-flow-step h3{max-width:210px;margin:0;font-size:18px;font-weight:600;line-height:1.25;color:var(--mint-pale);text-wrap:balance}
 @media(max-width:700px){.how-bridge-landscape{height:350px;margin-top:28px}.how-flow-step:nth-child(odd)::after{top:70px;height:114px}.how-flow-step:nth-child(even)::after{top:184px;height:98px}.how-flow-label{left:2px;right:2px;gap:7px}.how-flow-step:nth-child(odd) .how-flow-label{top:8px}.how-flow-step:nth-child(even) .how-flow-label{bottom:10px}.how-flow-number{font-size:9px}.how-flow-step h3{font-size:11px;line-height:1.2;overflow-wrap:anywhere}}
+
+/* BMC-85: use the available canvas area and keep each flow label legible. */
+.how-bridge-landscape{height:500px;margin-top:42px}
+.how-flow-label{left:12px;right:12px;gap:12px}
+.how-flow-number{font-size:14px}
+.how-flow-step h3{max-width:260px;font-size:21px;line-height:1.3}
+@media(max-width:900px){.how-bridge-landscape{height:440px}}
+@media(max-width:700px){
+  .how-bridge-landscape{height:390px;margin-top:28px}
+  .how-flow-step:nth-child(odd)::after{top:76px;height:110px}
+  .how-flow-step:nth-child(even)::after{top:188px;height:100px}
+  .how-flow-label{left:6px;right:6px;gap:8px;padding:8px 4px;border-radius:8px;background:color-mix(in srgb,var(--background) 78%,transparent)}
+  .how-flow-step:nth-child(odd) .how-flow-label{top:8px}
+  .how-flow-step:nth-child(even) .how-flow-label{bottom:8px}
+  .how-flow-number{font-size:12px}
+  .how-flow-step h3{font-size:14px;line-height:1.25;overflow-wrap:normal}
+}
