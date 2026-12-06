@@ -2,10 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { isAddressEqual, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { signPublish, type PublishBody } from "@buymychat/vault";
+import { signModelCall, signPublish, type PublishBody } from "@buymychat/vault";
 import { DEVICE_DOMAIN, DEVICE_TYPES } from "@buymychat/wallet/approval";
 import { HttpError, verifyPublish, type ControllerCheck } from "../src/auth.ts";
 import { approvedOwner, handleRegisterDevice, handleRevokeDevice, registerDevice, revokeDevice, withDevices } from "../src/devices.ts";
+import { capsFromEnv, handleModelCall } from "../src/model.ts";
 import { testSql } from "./helpers.ts";
 
 // Throwaway test keys (Hardhat accounts 0, 1 and 2). Never fund them.
@@ -75,6 +76,33 @@ test("a device connects without a name, can't publish for a name its wallet does
   assert.equal((await register(sql2, { ...unnamed, name: "" })).name, "kunal.buymychat.eth");
   assert.equal((await verifyPublish(await signPublish(body, DEVICE), { isController: withDevices(ens, () => sql2) })).label, "x402");
   await sql2.close();
+});
+
+test("a device whose wallet has no name can't spend the model budget, and nothing reaches the model", async () => {
+  const sql = await testSql();
+  const { name: _none, ...nameless } = await approve(STRANGER, STRANGER.address);
+  await register(sql, nameless);
+  const calls: string[] = [];
+  const openAi = { apiKey: "server-key", fetchFn: (async (url: string) => (calls.push(url), new Response("{}"))) as typeof fetch };
+  const now = new Date();
+  const deps = { sql, now, verify: { isController: withDevices(ens, () => sql) }, caps: capsFromEnv({}), openAi };
+  const input = { batch: [{ turnId: "t1", text: "hello" }], publicNames: [] };
+  const reply = await handleModelCall("redact", await signModelCall("kunal.buymychat.eth", "redact", input, DEVICE, now), deps);
+  assert.equal(reply.status, 403);
+  assert.deepEqual(calls, []);
+  await sql.close();
+});
+
+test("a device connected with a name before BMC-90 keeps working, also when it connects again without one", async () => {
+  const sql = await testSql();
+  const isController = withDevices(ens, () => sql);
+  const old = await approve(); // what every client sent before: the approval plus the name
+  assert.equal((await register(sql, old)).name, "kunal.buymychat.eth");
+  assert.equal((await verifyPublish(await signPublish(body, DEVICE), { isController })).label, "x402");
+  const { name: _name, ...again } = old;
+  assert.equal((await register(sql, again)).owner, OWNER.address); // same approval, no name: still the same owner
+  assert.equal((await verifyPublish(await signPublish(body, DEVICE), { isController })).label, "x402");
+  await sql.close();
 });
 
 test("a device approved by someone who doesn't control the name gets 403", async () => {
