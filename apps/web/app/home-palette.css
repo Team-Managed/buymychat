@@ -4,7 +4,7 @@
 .section-heading,.lineage-layout>div:first-child,.faq-layout>div:first-child{text-align:center;margin-inline:auto}
 .lineage-layout>div:first-child .section-copy{margin-inline:auto}
 .hero{isolation:isolate;width:100%;max-width:none;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-height:calc(100svh - 76px);padding:20px 0 48px}
-.hero-index{padding-inline:24px}
+
 .hero-stage{width:min(760px,calc(100% - 48px));margin-inline:auto}
 .hero-copy{z-index:1;max-width:580px;margin-inline:auto;display:flex;flex-direction:column;align-items:center;padding:24px 8px;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif}
 .hero-copy h1,.hero-copy h1 em,.hero-copy .hero-lede{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif}
