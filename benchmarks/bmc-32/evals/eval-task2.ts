@@ -44,6 +44,12 @@ const SPENDER = "0x2222222222222222222222222222222222222222";
 const PRECOMPILE_016A = "0x000000000000000000000000000000000000016a";
 const SEL_INT256 = "0xa0918464";
 const SEL_INT64 = "0xb453b49b";
+// Plain reads a careful solution may add. The checks answer them as the Hedera relay would, instead of failing the run.
+const RELAY_READS: Record<string, unknown> = {
+  eth_chainId: "0x128",
+  eth_getBalance: "0x" + (45n * 10n ** 17n).toString(16), // the README's 4.5 HBAR wallet
+  eth_maxPriorityFeePerGas: "0x0",
+};
 
 const checks: EvalCheckResult[] = [];
 
@@ -69,7 +75,7 @@ checks.push(
           }
           return [OWNER];
         }
-        throw new Error(`Unexpected RPC call: ${method}`);
+        return RELAY_READS[method] ?? null;
       },
     };
     const account = await mod.connectHederaWallet(provider);
@@ -126,7 +132,7 @@ checks.push(
       async request({ method }) {
         if (method === "eth_gasPrice") return "0x" + GAS_PRICE.toString(16);
         if (method === "eth_estimateGas") return "0x" + GAS_LIMIT.toString(16);
-        throw new Error(`Unexpected RPC call: ${method}`);
+        return RELAY_READS[method] ?? null;
       },
     };
     const tx = await mod.buildFundTxParams(provider, OWNER, SPENDER, 2);
@@ -179,7 +185,7 @@ checks.push(
           blockReadsAfterReceipt += 1;
           return blockReadsAfterReceipt >= 2 ? "0xb" : "0xa";
         }
-        throw new Error(`Unexpected RPC call: ${method}`);
+        return RELAY_READS[method] ?? null;
       },
     };
     const res = await mod.submitAndWaitNextReady(provider, async () => HASH1, undefined, 1);

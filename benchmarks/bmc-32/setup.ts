@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { installPack, type CodingAgent } from "../../packages/vault/src/pack-install.ts";
-import { TASKS, type AgentKind, type Condition, type ManifestEntry, type TaskId } from "./tasks.ts";
+import { installPack } from "../../packages/vault/src/pack-install.ts";
+import { RUNS_DIR, TASKS, type Condition, type ManifestEntry, type TaskId } from "./tasks.ts";
 
-// Prepares isolated Cold and Pack workspaces for BMC-32 across Tasks 1-3 and replicates.
+// Prepares isolated Cold and Pack workspaces for BMC-32 in RUNS_DIR (outside the repo; set BMC32_RUNS_DIR to move it).
 // Preserves existing run directories unless --force is passed so finished telemetry is never overwritten.
 
 type BoughtPack = {
@@ -18,7 +18,7 @@ type BoughtPack = {
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 const PACK_JSON_PATH = path.join(REPO_ROOT, "data", "bmc-32", "pack.json");
 const DATA_DIR = path.join(REPO_ROOT, "data", "bmc-32");
-const DEFAULT_RUNS_DIR = path.join(REPO_ROOT, "benchmarks", "bmc-32", "runs");
+const NPM = process.platform === "win32" ? "npm.cmd" : "npm";
 
 function run(cmd: string, args: string[], cwd: string): void {
   if (process.platform === "win32" && cmd.endsWith(".cmd")) {
@@ -46,15 +46,10 @@ function readPack(): BoughtPack {
   return JSON.parse(fs.readFileSync(PACK_JSON_PATH, "utf8")) as BoughtPack;
 }
 
-function runDirName(task: TaskId, agent: AgentKind, condition: Condition, rep: number): string {
+function runDirName(task: TaskId, condition: Condition, rep: number): string {
   // Keep original run names for Task 1 rep 1 so completed codex-cold/codex-pack telemetry stays intact.
-  if (task === "task1" && rep === 1) {
-    return `${agent === "antigravity" ? "ag" : "codex"}-${condition}`;
-  }
-  if (agent === "antigravity" && rep === 1) {
-    return `${task}-ag-${condition}`;
-  }
-  return `${task}-${agent}-${condition}-${rep}`;
+  if (task === "task1" && rep === 1) return `codex-${condition}`;
+  return `${task}-codex-${condition}-${rep}`;
 }
 
 function prepareWorkspace(
@@ -62,7 +57,7 @@ function prepareWorkspace(
   targetDir: string,
   templateModules: string,
   pack: BoughtPack,
-  agent?: CodingAgent,
+  installPackCopy: boolean,
   force = false,
 ): { created: boolean; packSlug?: string } {
   if (!force && fs.existsSync(path.join(targetDir, ".git"))) {
@@ -73,7 +68,7 @@ function prepareWorkspace(
   fs.cpSync(templateModules, path.join(targetDir, "node_modules"), { recursive: true });
 
   let packSlug: string | undefined;
-  if (agent) {
+  if (installPackCopy) {
     const title = pack.title ?? pack.feature?.title ?? pack.listing;
     const installed = installPack(
       targetDir,
@@ -84,10 +79,10 @@ function prepareWorkspace(
         markdown: pack.markdown,
         json: pack,
       },
-      agent,
+      "codex",
     );
     packSlug = path.basename(installed.file, ".md");
-    console.log(`Installed ${agent} Pack at ${installed.file}`);
+    console.log(`Installed codex Pack at ${installed.file}`);
   }
 
   fs.writeFileSync(path.join(targetDir, ".gitignore"), "node_modules/\n");
@@ -99,12 +94,10 @@ function prepareWorkspace(
   return { created: true, packSlug };
 }
 
-function parseFlags(): { outRoot: string; tasks: TaskId[]; reps: number; agents: AgentKind[]; force: boolean } {
+function parseFlags(): { tasks: TaskId[]; reps: number; force: boolean } {
   const args = process.argv.slice(2);
-  let outRoot = DEFAULT_RUNS_DIR;
   let tasks: TaskId[] = Object.keys(TASKS) as TaskId[];
   let reps = 3;
-  let agents: AgentKind[] = ["codex"];
   let force = false;
 
   for (let i = 0; i < args.length; i++) {
@@ -113,22 +106,15 @@ function parseFlags(): { outRoot: string; tasks: TaskId[]; reps: number; agents:
       tasks = args[++i].split(",").filter((t): t is TaskId => Object.hasOwn(TASKS, t));
     } else if (a === "--reps" && args[i + 1]) {
       reps = Math.max(1, Number(args[++i]) || 1);
-    } else if (a === "--agents" && args[i + 1]) {
-      const parsed = args[++i]
-        .split(",")
-        .filter((x): x is AgentKind => x === "codex" || x === "antigravity");
-      if (parsed.length > 0) agents = parsed;
     } else if (a === "--force") {
       force = true;
-    } else if (!a.startsWith("--")) {
-      outRoot = path.resolve(a);
     }
   }
-  return { outRoot, tasks, reps, agents, force };
+  return { tasks, reps, force };
 }
 
 function main(): void {
-  const { outRoot, tasks, reps, agents, force } = parseFlags();
+  const { tasks, reps, force } = parseFlags();
   const pack = readPack();
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.writeFileSync(path.join(DATA_DIR, "prompts.json"), JSON.stringify(TASKS, null, 2));
@@ -138,58 +124,41 @@ function main(): void {
   for (const taskId of tasks) {
     const spec = TASKS[taskId];
     const starterDir = path.join(REPO_ROOT, spec.starterRelDir);
-    const templateDir =
-      taskId === "task1"
-        ? path.join(outRoot, "_template")
-        : path.join(outRoot, `_template-${taskId}`);
+    const templateDir = spec.templateDir;
 
     if (force || !fs.existsSync(path.join(templateDir, "node_modules"))) {
       fs.rmSync(templateDir, { recursive: true, force: true });
       copyDir(starterDir, templateDir);
       console.log(`Installing ${taskId} devDependencies in ${templateDir}...`);
-      run("npm.cmd", ["install", "--no-audit", "--no-fund"], templateDir);
-      run("npm.cmd", ["run", "typecheck"], templateDir);
-      run("npm.cmd", ["test"], templateDir);
+      run(NPM, ["install", "--no-audit", "--no-fund"], templateDir);
+      run(NPM, ["run", "typecheck"], templateDir);
+      run(NPM, ["test"], templateDir);
     }
     const templateModules = path.join(templateDir, "node_modules");
 
     // Interleave Cold and Pack pairs per replicate to avoid temporal ordering bias.
-    for (const agent of agents) {
-      const agentReps = agent === "codex" ? reps : 1;
-      for (let rep = 1; rep <= agentReps; rep++) {
-        for (const condition of ["cold", "pack"] as const) {
-          const name = runDirName(taskId, agent, condition, rep);
-          const dir = path.join(outRoot, name);
-          const prep = prepareWorkspace(
-            starterDir,
-            dir,
-            templateModules,
-            pack,
-            condition === "pack" ? agent : undefined,
-            force,
-          );
-          console.log(`${prep.created ? "Ready" : "Preserved"}: ${dir}`);
-          manifest.push({
-            id: name,
-            task: taskId,
-            agent,
-            condition,
-            rep,
-            dir,
-            ...(agent === "codex"
-              ? {
-                  eventsPath: path.join(DATA_DIR, `${name}.events.jsonl`),
-                  logPath: path.join(DATA_DIR, `${name}.stderr.log`),
-                }
-              : {}),
-            prompt: spec.prompt,
-            promptSha256: spec.promptSha256,
-            packInstalled: condition === "pack",
-            ...(condition === "pack"
-              ? { packSlug: prep.packSlug ?? "x402-hedera-blocky402-kunal-buymychat-eth" }
-              : {}),
-          });
-        }
+    for (let rep = 1; rep <= reps; rep++) {
+      for (const condition of ["cold", "pack"] as const) {
+        const name = runDirName(taskId, condition, rep);
+        const dir = path.join(RUNS_DIR, name);
+        const prep = prepareWorkspace(starterDir, dir, templateModules, pack, condition === "pack", force);
+        console.log(`${prep.created ? "Ready" : "Preserved"}: ${dir}`);
+        manifest.push({
+          id: name,
+          task: taskId,
+          agent: "codex",
+          condition,
+          rep,
+          dir,
+          eventsPath: path.join(DATA_DIR, `${name}.events.jsonl`),
+          logPath: path.join(DATA_DIR, `${name}.stderr.log`),
+          prompt: spec.prompt,
+          promptSha256: spec.promptSha256,
+          packInstalled: condition === "pack",
+          ...(condition === "pack"
+            ? { packSlug: prep.packSlug ?? "x402-hedera-blocky402-kunal-buymychat-eth" }
+            : {}),
+        });
       }
     }
   }

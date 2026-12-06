@@ -10,7 +10,7 @@ Generated: 2026-12-06T02:11:03.229Z
 
 | Benchmark | Regime | Agent | n (C/P) | Cold Tokens Mean (Med) | Pack Tokens Mean (Med) | Token Δ Mean (95% CI) | Cold Time Mean | Pack Time Mean | Held-Out Accept C→P | Strict Solve rel@1 C→P | MergeReady C→P | Tokens/FullSolve C→P |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Hedera EVM MetaMask Pocket Funding, Allowance & Nonce Flow | implicit_domain_traps | codex | 3/3 | 695,706 (660,657) | 568,735 (406,079) | -18.3% [-675,830, 617,515] | 93.83s | 80.37s | 57.13%→95.23% | 0%→66.7% | 0%→66.7% | ∞ (0 solved)→853,103 |
+| Hedera EVM MetaMask Pocket Funding, Allowance & Nonce Flow | implicit_domain_traps | codex | 3/3 | 695,706 (660,657) | 568,735 (406,079) | -18.3% [-97.1%, +88.8%] (exploratory, n=3) | 93.83s | 80.37s | 57.13%→95.23% | 0%→66.7% | 0%→66.7% | ∞ (0 solved)→853,103 |
 
 ## Paired Discordance & Pack Activation
 

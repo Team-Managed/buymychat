@@ -62,7 +62,7 @@ async function main(): Promise<void> {
   const { manifestPath, tasks, concurrency } = parseFlags();
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as ManifestEntry[];
   const pending = manifest.filter(
-    (m) => m.agent === "codex" && (!tasks || tasks.has(m.task)) && !isDone(m),
+    (m) => (!tasks || tasks.has(m.task)) && !isDone(m),
   );
 
   console.log(`Queued ${pending.length} pending Codex run(s) with concurrency=${concurrency}`);

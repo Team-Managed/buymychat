@@ -24,7 +24,7 @@ export function runCalibrationAudit(): { allOk: boolean; rows: EvalCalibrationRo
 
   for (const taskId of Object.keys(TASKS) as TaskId[]) {
     const spec = TASKS[taskId];
-    const templateDir = path.join(REPO_ROOT, spec.templateRelDir);
+    const templateDir = spec.templateDir;
     const evalScript = path.join(REPO_ROOT, spec.evalScriptRelPath);
 
     if (!fs.existsSync(templateDir)) {
