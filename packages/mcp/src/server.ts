@@ -52,10 +52,10 @@ server.registerTool(
 server.registerTool(
   "connect",
   {
-    description: "Onboard this MCP so it can buy: get a <label>.buymychat.eth name (claim a free one, or use the one you have), connect this device and top up its pocket, all in MetaMask on a local page. Pass name or claimLabel; with neither it says what to ask the user.",
+    description: "Onboard this MCP in MetaMask on a local page: approve this device (one signature) and, to buy, top up its pocket (skip it to only sell). Buying needs no name. Selling needs the user's own <label>.buymychat.eth: pass claimLabel to claim a free one, or name if they already have one. With neither, the device connects for the wallet alone and picks up the wallet's name if it already has one. To onboard a seller, ask the user for a label and pass claimLabel.",
     inputSchema: {
-      name: z.string().optional().describe("Your existing <label>.buymychat.eth name (a returning user on a new device)"),
-      claimLabel: z.string().optional().describe("Claim <claimLabel>.buymychat.eth for free first"),
+      name: z.string().optional().describe("The user's existing <label>.buymychat.eth name (a returning seller on a new device)"),
+      claimLabel: z.string().optional().describe("Claim <claimLabel>.buymychat.eth for free first. Needed only to sell"),
     },
   },
   ({ name, claimLabel }) => reply(() => buyer.connect(name, claimLabel)),

@@ -67,15 +67,16 @@ export function sepoliaClient(rpcUrl = process.env.SEPOLIA_RPC_URL): EnsReader {
 // (Enhanced Access Control rights on the subtree) once PR #7 is merged.
 // Remembered for a minute per name: the vault signs many model calls in a row, and each lookup is an RPC call.
 // shortcut: a changed address record takes up to a minute to apply here.
+// Only found addresses are remembered: a name claimed a moment ago may not show on every RPC node yet (BMC-90).
 export function ensAddressCheck(client: EnsReader = sepoliaClient(), ttlMs = 60_000): ControllerCheck {
-  const cache = new Map<string, { address: Address | null; until: number }>();
+  const cache = new Map<string, { address: Address; until: number }>();
   return async (name, signer) => {
     const hit = cache.get(name);
-    let address = hit && hit.until > Date.now() ? hit.address : undefined;
+    let address: Address | null | undefined = hit && hit.until > Date.now() ? hit.address : undefined;
     if (address === undefined) {
       address = await client.getEnsAddress({ name: normalize(name) });
       if (cache.size >= 1_000) cache.clear(); // bounded memory per server instance
-      cache.set(name, { address, until: Date.now() + ttlMs });
+      if (address) cache.set(name, { address, until: Date.now() + ttlMs });
     }
     return Boolean(address) && isAddressEqual(address!, signer);
   };

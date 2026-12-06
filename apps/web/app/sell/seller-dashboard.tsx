@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { readBrowserDevice, type BrowserDevice } from "@buymychat/wallet/browser";
 import { EmptyState } from "@/components/ui/utility";
 import WalletPanel, { WALLET_CHANGED } from "@/components/WalletPanel";
+import { checkBrowserConnection } from "@/lib/browser-wallet";
 import SellWorkbench from "./sell-workbench";
 import MyListings from "./my-listings";
 import SetupSteps from "./setup-steps";
@@ -24,7 +25,9 @@ export default function SellerDashboard() {
   useEffect(() => {
     let active = true;
     async function refresh() {
-      const saved = await readBrowserDevice().catch(() => null);
+      const stored = await readBrowserDevice().catch(() => null);
+      // A browser connected without a name picks up the name its wallet claimed in any client (BMC-90).
+      const saved = stored?.approval && !stored.name ? ((await checkBrowserConnection(stored).catch(() => null))?.device ?? stored) : stored;
       if (!active) return;
       setDevice(saved);
       setLoaded(true);
