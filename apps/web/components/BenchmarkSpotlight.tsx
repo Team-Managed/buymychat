@@ -14,7 +14,7 @@ export function BenchmarkSpotlight() {
     <section className={styles.section} id="benchmarks" aria-labelledby="benchmark-title">
       <div className={styles.content}>
         <div className={styles.heading}>
-          <p className="eyebrow">Featured positive result</p>
+          <p className="eyebrow">Featured result</p>
           <h2 id="benchmark-title">
             Less to rediscover.
             <br />
@@ -35,7 +35,7 @@ export function BenchmarkSpotlight() {
 
         <div className={styles.foot}>
           <p>
-            Full evaluation: {PACK_BENCHMARK.suiteRuns} task runs · {PACK_BENCHMARK.suiteTests} tests · {PACK_BENCHMARK.suiteAreas} measurement areas.
+            Measured on one of {PACK_BENCHMARK.suiteTasks} tasks, the {PACK_BENCHMARK.featuredTask}: {PACK_BENCHMARK.featuredRunsPerCondition} runs without the Pack and {PACK_BENCHMARK.featuredRunsPerCondition} with it, same model and prompt. Full evaluation: {PACK_BENCHMARK.suiteRuns} task runs · {PACK_BENCHMARK.suiteTests} tests across all {PACK_BENCHMARK.suiteTasks} tasks.
           </p>
           <a className="text-link" href="/benchmarks">
             Explore all benchmarks <span aria-hidden="true">→</span>
