@@ -59,6 +59,24 @@ test("a device the name's owner approved can publish; an unregistered one can't"
   await sql.close();
 });
 
+test("a device connects without a name, can't publish for a name its wallet doesn't hold, and learns the wallet's name", async () => {
+  const sql = await testSql();
+  // A buyer: no name, and the wallet has none. The device is approved and still can't sign for kunal.buymychat.eth.
+  const { name: _none, ...nameless } = await approve(STRANGER, STRANGER.address);
+  assert.equal((await register(sql, nameless)).name, null);
+  assert.equal(await approvedOwner(sql, DEVICE.address), STRANGER.address);
+  await assert.rejects(verifyPublish(await signPublish(body, DEVICE), { isController: withDevices(ens, () => sql) }), status(403));
+  await sql.close();
+
+  // A seller whose wallet claimed kunal.buymychat.eth: the reply names it, and the same device can publish as it.
+  const sql2 = await testSql();
+  await sql2.query("INSERT INTO name_claims (label, owner, ip_hash, tx_hash) VALUES ('kunal', $1, 'test', '0x01')", [OWNER.address.toLowerCase()]);
+  const { name: _given, ...unnamed } = await approve();
+  assert.equal((await register(sql2, { ...unnamed, name: "" })).name, "kunal.buymychat.eth");
+  assert.equal((await verifyPublish(await signPublish(body, DEVICE), { isController: withDevices(ens, () => sql2) })).label, "x402");
+  await sql2.close();
+});
+
 test("a device approved by someone who doesn't control the name gets 403", async () => {
   const sql = await testSql();
   // Refused at registration: the stranger doesn't control kunal.buymychat.eth.
