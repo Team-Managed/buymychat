@@ -10,7 +10,7 @@ Built for [ETHGlobal Agentic Markets](https://ethglobal.com/events/agenticmarket
 
 ## What we sell
 
-BuyMyChat is an open market: any seller can sell chats from work they own. Every buyer and seller is a `<label>.buymychat.eth` name. Our own listings come only from this project's build chats. Any dummy data carries `synthetic: true` in its ENS records, in the API and in the UI. No personal or company chats are listed.
+BuyMyChat is an open market: any seller can sell chats from work they own. Every seller is a `<label>.buymychat.eth` name; buyers need none. Our own listings come only from this project's build chats. Any dummy data carries `synthetic: true` in its ENS records, in the API and in the UI. No personal or company chats are listed.
 
 | Product | What the buyer gets |
 | --- | --- |
@@ -37,9 +37,18 @@ A bought Pack installs into the buyer's coding agent: a Claude Code skill (`.cla
 
   Its tools are free and read-only: `search`, `preview`, `listing` (live ENS records and the seller name every sale pays) and `how_to_buy`. It never holds a key, never pays and never sees a chat.
 
-### Everyone else: one onboarding, buyer or seller
+### Everyone else: connect, then buy or sell
 
-To buy or sell from the terminal or from your agent, build the full MCP and the CLI from a clone (Node 22 or later, pnpm):
+To buy or sell from the terminal or from your agent, install the full MCP and the CLI from npm (Node 22 or later):
+
+```sh
+claude mcp add buymychat -- npx -y buymychat-mcp   # the MCP, for Claude Code; any stdio MCP client takes the same command
+npx buymychat                                       # the CLI: a menu, or `npx buymychat --help` for every command
+```
+
+To use a second wallet on the same machine, give the second MCP server its own device: `claude mcp add buymychat -e BUYMYCHAT_DEVICE=mcp-buyer -- npx -y buymychat-mcp`, run from another project folder.
+
+Or build both from a clone (pnpm):
 
 ```sh
 git clone https://github.com/Team-Managed/buymychat && cd buymychat
@@ -51,18 +60,18 @@ alias buymychat="node $PWD/packages/cli/dist/main.js"
 
 Run `buymychat` (or your agent) from the folder of the project whose chats you sell. Import reads only that project's chats.
 
-Buyers and sellers onboard the same way, in any client:
+Everyone starts the same way, in any client, and a name is needed only to sell:
 
 1. Connect MetaMask.
-2. Claim a free `<label>.buymychat.eth`. It costs one signature, because our server registers it. Its ETH address is set to your wallet and locked, and every sale you make pays it. Other ENS names, such as `alice.eth`, aren't accepted.
-3. Connect this device. It gets its own key, so it signs and pays without MetaMask popups.
-4. Top up its pocket, a small Hedera account the device pays from.
+2. Connect this device. It gets its own key, so it signs and pays without MetaMask popups.
+3. To buy: top up its pocket, a small Hedera account the device pays from. Sellers can skip it, because selling moves no money.
+4. To sell: your own `<label>.buymychat.eth`. If your wallet already claimed one here, every client picks it up on its own. Otherwise claim one for free: it costs one signature, because our server registers it. Its ETH address is set to your wallet and locked, and every sale you make pays it. Other ENS names, such as `alice.eth`, aren't accepted.
 
 | Client | How |
 | --- | --- |
 | Web | The wallet panel, from any page |
-| CLI | `buymychat connect --claim <label>`, or `--name <label>.buymychat.eth` to connect a new device to the name you already have |
-| MCP | Ask your agent to connect BuyMyChat. It calls `connect`, which opens a page on `127.0.0.1` for the MetaMask steps |
+| CLI | `buymychat connect` to buy; add `--claim <label>` to claim a name to sell, or `--name <label>.buymychat.eth` for the name you already have |
+| MCP | Ask your agent to connect BuyMyChat. It calls `connect` (with `claimLabel` to claim a name to sell), which opens a page on `127.0.0.1` for the MetaMask steps |
 
 Sellers then import chats into a listing, review the extracted nodes and publish:
 
@@ -74,7 +83,7 @@ buymychat publish <label> [--project <name>] [--ask <usd>] [--pack <usd>] [--cha
 
 `publish` uploads the approved nodes as `<label>.<your name>`, then opens a MetaMask step that writes the listing's prices and links to ENS from your wallet. The same steps run in the browser at [`/sell`](https://buymychat.vercel.app/sell), where chat files are read and redacted inside the browser, or from your agent through the MCP's `import`, `review_list`, `review_set` and `publish`.
 
-Plain x402 agents skip onboarding: they buy without a name and pay per download (see the next section).
+Plain x402 agents skip onboarding: they buy without a device and pay per download (see the next section).
 
 ### Developing
 
@@ -92,7 +101,8 @@ Every flow works end to end from each client, and all of them call the same publ
 
 | Step | Web | CLI (`buymychat`) | MCP (`buymychat-mcp`) | API |
 | --- | --- | --- | --- | --- |
-| Get a name and connect this device | wallet panel | `connect --claim <label>` | `connect` | `POST /api/names`, `POST /api/devices` |
+| Connect this device | wallet panel | `connect` | `connect` | `POST /api/devices` |
+| To sell: get a name | wallet panel | `connect --claim <label>` | `connect({ claimLabel })` | `POST /api/names` |
 | Top up | wallet panel | `topup <hbar>` | `topup` | Hedera |
 | Import chats into a listing | `/sell` | `import --listing <label> --title "<title>"` | `import` | `/api/model/*` (redacted text only) |
 | Review | `/sell` | `review <label>` | `review_list`, `review_set`, `review_move` | none, on the device |
@@ -149,7 +159,7 @@ flowchart LR
 - **Vault** (the `@buymychat/vault` package) imports chats from Claude Code, Codex and Antigravity, through one source adapter per coding agent. Only the adapter knows that agent's file format. It strips account IDs, paths and secrets, and extracts decisions, dead ends and fixes into a graph. Every node keeps a link to the message it came from. Nothing is listed until the seller approves it, and publishing sends only approved content, signed by the seller's device key. Model calls for redaction and extraction go through our API (BMC-47), so sellers don't need their own API key.
 - **Listings** answer Asks and sell Packs and Chats behind x402 from the hosted API, which reads published content from Neon. Every sale pays the seller's name, meaning the address it resolves to. A listing stays buyable when the seller's laptop is off. Raw chats never leave the seller's own device, whether that's a laptop or a browser. Only chats the seller approves for Chats are uploaded, in their strictly redacted form.
 - **Broker agent** takes a buyer's question, buys only the Asks it needs from listings, and returns one cited answer. It has its own Hedera account and books every earning and spend to an HCS topic. It runs in the same hosted app.
-- **ENS**: every user, buyer or seller, claims a free `<label>.buymychat.eth` (BMC-59). Its ETH address is set to their wallet and locked, and every sale goes there. Each listing is a subname of its seller's name, `<label>.<seller>`, with its endpoint and prices in text records. A project is an ENS name too, with its members in `eth.buymychat.members`.
+- **ENS**: every seller claims a free `<label>.buymychat.eth` (BMC-59); buyers need no name (BMC-90). Its ETH address is set to their wallet and locked, and every sale goes there. Each listing is a subname of its seller's name, `<label>.<seller>`, with its endpoint and prices in text records. A project is an ENS name too, with its members in `eth.buymychat.members`.
 - **Agent identity** (BMC-29): the broker and the live listing are registered in the ERC-8004 IdentityRegistry on Hedera testnet, `0x8004A818BFB912233c491871b3d84c89A494BD9e`. The broker is agent 417 and `x402-hedera-blocky402.kunal.buymychat.eth` is agent 419. Each entry's registration file is stored on-chain as a `data:` URI and names the agent's endpoint and ENS name. The broker owns its own entry, and a listing's entry belongs to the address its seller's name resolves to. Each ENS name links back to its entry with an ENSIP-25 text record, `agent-registration[<registry as ERC-7930>][<agentId>]` = `1`. `pnpm --filter @buymychat/agents agent:identity <name>` registers a new listing the same way. It's a dry run until you add `--send`.
 - **Three clients, one API**: the web app, the CLI and the MCP each do onboarding, selling (Chats included) and buying end to end. The web app has three pages, landing `/`, listings `/listings` (each listing's page is `/l/<name>`) and sell `/sell`, plus the wallet panel. In the web app, chat files are read and rule-redacted inside the browser. Buyers and sellers onboard the same way: connect MetaMask, claim a `<label>.buymychat.eth` name, connect this device, then top up. Every client is a device with its own small Hedera account, its pocket. Any other agent that speaks x402 can call the API directly, without a name, and pays per download.
 - **MCP**: the full `buymychat-mcp` server gives any agent the buyer tools (`connect`, `search`, `preview`, `ask`, `buy({ listing, product: "pack" | "chats" })`, `download`, `purchases`, `balance`) and the seller tools (`import`, `review_list`, `review_set`, `publish`, `price`, `withdraw` and more), with a hard spend cap per run (`BUYMYCHAT_MAX_SPEND`, in USD). The hosted MCP at `/api/mcp` is the read-only half, with nothing to install. See [`packages/mcp`](packages/mcp/README.md).

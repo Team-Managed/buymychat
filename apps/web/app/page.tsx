@@ -204,8 +204,8 @@ export default async function HomePage() {
             <article className="access-card access-card--cli">
               <span className="access-card-index">02 / CLI</span>
               <h3>CLI</h3>
-              <p>Sell and buy from your terminal. Until <code>npx buymychat</code> ships, run the vault CLI from the repo.</p>
-              <CopyCommand command="git clone https://github.com/Team-Managed/buymychat" />
+              <p>Sell and buy from your terminal, with a menu or one command at a time.</p>
+              <CopyCommand command="npx buymychat" />
             </article>
             <article className="access-card access-card--mcp">
               <span className="access-card-index">03 / MCP</span>

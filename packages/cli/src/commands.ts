@@ -1,6 +1,6 @@
 import readline from "node:readline/promises";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
-import { CODING_AGENTS, parseLinkFlags, postToApi, sellerCredentials, signWithdraw, type CodingAgent } from "@buymychat/vault";
+import { CODING_AGENTS, NEEDS_NAME, parseLinkFlags, postToApi, sellerCredentials, signWithdraw, type CodingAgent } from "@buymychat/vault";
 import { runCli } from "@buymychat/vault/cli";
 import { listingExistsVia, membersCalls, membersValue, projectRecordCalls, type EnsCall, type EnsChain } from "@buymychat/wallet/ens-records";
 import { createPublicClient, http, type Address, type Hex } from "viem";
@@ -93,10 +93,11 @@ export function createSession(ctx: Context) {
   });
 
   const getJson = async <T = Row>(route: string) => buyer.getJson<T>(`${await buyer.api()}${route}`);
-  /** This device's name, the seller in the Sell commands. */
+  /** This device's name, the seller in the Sell commands. A device may connect without one to buy (BMC-90). */
   function me(): string {
-    const name = (ctx.env.SELLER_ENS_NAME ?? ctx.device()?.name)?.trim().toLowerCase();
-    if (!name) throw new Error("Not connected yet. Run: buymychat connect");
+    const device = ctx.device();
+    const name = (ctx.env.SELLER_ENS_NAME ?? device?.name)?.trim().toLowerCase();
+    if (!name) throw new Error(device?.approval ? NEEDS_NAME : "Not connected yet. Run: buymychat connect");
     return name;
   }
   const underMe = (label: string) => (label.includes(".") ? label.toLowerCase() : `${label.toLowerCase()}.${me()}`);
@@ -332,7 +333,7 @@ export function render(command: string, reply: Row): string[] {
     case "download":
       return [...(r.free ? [mint(String(r.free))] : []), `Saved ${r.saved}`, ...(r.licence ? [`Licence ${r.licence}`] : []), dim(String(r.note ?? "")), ...paidLines(r.paid as Row)];
     case "balance":
-      return [`${ens(String(r.name))}  pocket ${r.pocket ?? "none yet"}`, `Balance ${ens(`${r.balanceHbar ?? 0} HBAR`)}, budget left ${r.budgetHbar ?? 0} HBAR`, dim(`This run spent $${(r.session as Row).spentUsd} of its $${(r.session as Row).maxSpendUsd} cap.`), dim(String(r.hashscan))];
+      return [`${r.name ? ens(String(r.name)) : dim("no name")}  pocket ${r.pocket ?? "none yet"}`, `Balance ${ens(`${r.balanceHbar ?? 0} HBAR`)}, budget left ${r.budgetHbar ?? 0} HBAR`, dim(`This run spent $${(r.session as Row).spentUsd} of its $${(r.session as Row).maxSpendUsd} cap.`), dim(String(r.hashscan))];
     case "listings":
       return rows("listings").length
         ? rows("listings").flatMap((l) => [`${ens(String(l.listing))}  ${l.synthetic ? "[Synthetic] " : ""}${l.title ?? ""}`, `  ${dim(`${l.nodeCount} nodes · published ${String(l.publishedAt).slice(0, 10)}`)}  ${priceLine(l.pricesUsd as Partial<Record<Product, string>>)}`])
@@ -361,6 +362,8 @@ export function render(command: string, reply: Row): string[] {
 export function cliWords(message: string): string {
   return message
     .replace(/This MCP isn't connected yet\.[^\n]*?(?=$|\n)/, "Not connected yet. Run: buymychat connect")
+    // The CLI's topup draws on the budget only, so an unfunded pocket is funded on the connect page (BMC-90).
+    .replace("Call topup to fund it in MetaMask.", "Run: buymychat connect, and fund it on the page.")
     .replace("Buy it with buy.", "Buy it with buymychat buy.")
     .replace("Restart the MCP with a higher BUYMYCHAT_MAX_SPEND", "Run again with a higher BUYMYCHAT_MAX_SPEND")
     .replace("use search to find one", "use buymychat search to find one");

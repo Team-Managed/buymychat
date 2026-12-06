@@ -7,7 +7,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { normalize } from "viem/ens";
 import { approvalSigner, DEVICE_DOMAIN, DEVICE_TYPES, type DeviceApproval } from "./approval.ts";
 import { claimName } from "./claim.ts";
-import { loadOrCreateDevice, retireDevice, saveDevice, type DeviceFile } from "./device.ts";
+import { loadOrCreateDevice, readDevice, retireDevice, saveDevice, type DeviceFile, type DeviceOptions } from "./device.ts";
 import { HASHSCAN_URL, setupPocket, type FetchFn, type SetupOptions } from "./pocket.ts";
 import { loginPage } from "./login-page.ts";
 import { budgetCall } from "./owner-calls.ts";
@@ -22,7 +22,10 @@ export const APPROVAL_DAYS = 30;
 export const MIN_FUND_HBAR = 2;
 
 export type LoginOptions = SetupOptions & {
-  /** The ENS name this device will act for. Its ETH address record must be the MetaMask account that approves. */
+  /**
+   * The ENS name this device will act for. Its ETH address record must be the MetaMask account that approves. Optional
+   * (BMC-90): buying needs no name, and the API names the wallet's own name when it has one.
+   */
   name?: string;
   /** Claim <claimLabel>.buymychat.eth for the approving wallet first (BMC-59), and act for that name. */
   claimLabel?: string;
@@ -37,7 +40,8 @@ export type LoginOptions = SetupOptions & {
   timeoutMs?: number;
 };
 
-export type LoginResult = { name: string; device: Address; owner: Address; pocket: string; recoveryTx: string | null };
+/** name is null for a device with no name yet (it can buy, not sell); pocket is null when funding was skipped. */
+export type LoginResult = { name: string | null; device: Address; owner: Address; pocket: string | null; recoveryTx: string | null };
 
 export function ensResolver(rpcUrl = process.env.SEPOLIA_RPC_URL || undefined) {
   const client = createPublicClient({ chain: sepolia, transport: rpc(rpcUrl) });
@@ -88,10 +92,36 @@ export async function revokeThisDevice(device: DeviceFile, apiUrl: string, fetch
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * The wallet's own <label>.buymychat.eth as the API knows it (BMC-90): re-sending a device's stored approval needs no
+ * new signature, and the reply names the wallet's claimed name. Null when it has none or the API can't be reached.
+ */
+export async function walletName(approval: DeviceApproval, apiUrl: string, fetchFn: FetchFn = fetch): Promise<string | null> {
+  const reply = await fetchFn(`${apiUrl.replace(/\/+$/, "")}/api/devices`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(approval),
+    signal: AbortSignal.timeout(30_000),
+  })
+    .then((response) => (response.ok ? (response.json() as Promise<{ name?: unknown }>) : null))
+    .catch(() => null);
+  return typeof reply?.name === "string" ? reply.name : null;
+}
+
+/** A device connected without a name picks up its wallet's name once the wallet has one, claimed in any client. */
+export async function pickUpName(apiUrl: string, options: DeviceOptions & { fetchFn?: FetchFn } = {}): Promise<DeviceFile | null> {
+  const device = readDevice(options);
+  if (!device?.approval || device.name) return device;
+  const name = await walletName(device.approval, apiUrl, options.fetchFn);
+  if (!name) return device;
+  const named = { ...device, name };
+  saveDevice(named, options);
+  return named;
+}
+
 export function login(options: LoginOptions): Promise<LoginResult> {
   const given = options.claimLabel ? `${options.claimLabel}.buymychat.eth` : options.name;
-  if (!given) return Promise.reject(new Error("Log in with a name, or claim one."));
-  const name = normalize(given); // the API accepts only the normalized form
+  const name = given ? normalize(given) : null; // the API accepts only the normalized form
   const log = options.log ?? console.log;
   const resolveName = options.resolveName ?? ensResolver();
   const fetchFn: FetchFn = options.fetchFn ?? fetch;
@@ -133,7 +163,7 @@ export function login(options: LoginOptions): Promise<LoginResult> {
       log(`Claimed ${claimed.name} (Sepolia transaction ${claimed.txHash}).`);
       // Approving the device checks the name's ETH address, so wait until ENS shows the new name. A failed read is "not yet":
       // the name is already registered, so the page must not report the claim as failed.
-      for (let i = 0; i < 20 && !(await resolveName(name).catch(() => null)); i++) await sleep(3000);
+      for (let i = 0; i < 20 && !(await resolveName(claimed.name).catch(() => null)); i++) await sleep(3000);
       return claimed;
     },
     approval: async ({ owner, signature }) => {
@@ -141,12 +171,15 @@ export function login(options: LoginOptions): Promise<LoginResult> {
       const approval: DeviceApproval = { owner: getAddress(owner), device: device.address, expiresAt, signature };
       const signer = await approvalSigner(approval);
       if (!signer || !isAddressEqual(signer, approval.owner)) throw new Error("The signature doesn't match the connected account.");
-      const ensAddress = await resolveName(name);
-      if (!ensAddress || !isAddressEqual(ensAddress, approval.owner)) {
-        throw new Error(`${name}'s ETH address is ${ensAddress ?? "not set"}, but you approved as ${approval.owner}. Switch to that account in MetaMask, or log in with a name you control.`);
+      if (name) {
+        const ensAddress = await resolveName(name);
+        if (!ensAddress || !isAddressEqual(ensAddress, approval.owner)) {
+          throw new Error(`${name}'s ETH address is ${ensAddress ?? "not set"}, but you approved as ${approval.owner}. Switch to that account in MetaMask, or log in with a name you control.`);
+        }
       }
+      let registered: { name?: string | null };
       try {
-        await postJson(fetchFn, `${options.apiUrl}/api/devices`, { ...approval, name }, "The API refused the approval");
+        registered = await postJson(fetchFn, `${options.apiUrl}/api/devices`, { ...approval, ...(name ? { name } : {}) }, "The API refused the approval");
       } catch (error) {
         if (!(error instanceof ApiRefused) || error.status !== 410) throw error;
         // The owner removed this device; its key is never accepted again. Set it aside so the next login makes a new one.
@@ -154,10 +187,12 @@ export function login(options: LoginOptions): Promise<LoginResult> {
         fatal = new Error("This device key was removed by its owner. It has been set aside: run vault login again to make a new one.");
         throw fatal;
       }
-      device = { ...device, name, approval };
+      // Without a name, the API names the wallet's own when it has one; a device keeps its first owner, so its old name stays.
+      const actsFor = name ?? registered.name ?? device.name;
+      device = { ...device, ...(actsFor ? { name: actsFor } : {}), approval };
       saveDevice(device, options);
-      log(`Approved by ${approval.owner} for ${name}, until ${new Date(expiresAt * 1000).toISOString()}.`);
-      return { ok: true };
+      log(`Approved by ${approval.owner}${actsFor ? ` for ${actsFor}` : ""}, until ${new Date(expiresAt * 1000).toISOString()}.`);
+      return { ok: true, name: actsFor ?? null };
     },
     funded: async () => {
       log("Waiting for the pocket on Hedera…");
@@ -176,8 +211,9 @@ export function login(options: LoginOptions): Promise<LoginResult> {
       if (typeof hbar !== "number" || !(hbar > 0) || hbar > 1000) throw new Error("Choose a budget between 0 and 1000 HBAR.");
       return budgetCall(device.approval.owner, device.address, hbar);
     },
+    // Funding is optional (BMC-90): selling moves no money, so a seller may finish with no pocket.
     done: async () => {
-      if (!device.approval || !device.pocket) throw new Error("Approve the device and fund its pocket first.");
+      if (!device.approval) throw new Error("Approve the device first.");
       return { ok: true };
     },
   };
@@ -203,12 +239,12 @@ export function login(options: LoginOptions): Promise<LoginResult> {
         if (fatal) finish(fatal);
       }
     });
-    const timer = setTimeout(() => finish(new Error("Login timed out. Run vault login again.")), options.timeoutMs ?? 15 * 60_000);
+    const timer = setTimeout(() => finish(new Error("Login timed out. Connect again.")), options.timeoutMs ?? 15 * 60_000);
     function finish(error?: Error) {
       clearTimeout(timer);
       server.close();
       if (error) return reject(error);
-      resolve({ name, device: device.address, owner: device.approval!.owner, pocket: device.pocket!, recoveryTx });
+      resolve({ name: device.name ?? null, device: device.address, owner: device.approval!.owner, pocket: device.pocket ?? null, recoveryTx });
     }
     server.listen(0, "127.0.0.1", () => {
       const { port } = server.address() as { port: number };

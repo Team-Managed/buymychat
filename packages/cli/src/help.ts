@@ -5,7 +5,7 @@ const GROUPS: Array<[string, Array<[string, string]>]> = [
   [
     "Setup",
     [
-      ["connect [--claim <label> | --name <label>.buymychat.eth] [--fund <hbar>]", "connect MetaMask, get your name, connect this device and top it up"],
+      ["connect [--claim <label> | --name <label>.buymychat.eth] [--fund <hbar>]", "connect MetaMask and this device; a name (--claim or --name) only to sell, a funded pocket only to buy"],
       ["status", "this device, your name and its pocket"],
       ["topup <hbar>", "move HBAR from your wallet's budget into this device's pocket"],
       ["disconnect", "return the pocket's HBAR to your wallet and remove this device"],

@@ -116,6 +116,13 @@ test("the ENS checks: the address record must match the signer, and members are 
   assert.equal(await ensAddressCheck(counting, 0)("kunal.buymychat.eth", seller), true);
   assert.equal(lookups, 2); // with no time to live, every call looks up again
 
+  // A name that doesn't resolve yet (claimed a block ago) isn't remembered: the next call sees it (BMC-90).
+  let shown: string | null = null;
+  const lagging = ensAddressCheck({ getEnsAddress: async () => shown, getEnsText: async () => null } as unknown as EnsReader);
+  assert.equal(await lagging("new.buymychat.eth", seller), false);
+  shown = seller;
+  assert.equal(await lagging("new.buymychat.eth", seller), true);
+
   const members = ensMembersCheck(fake(null, " Kunal.buymychat.eth , tyra.buymychat.eth,"));
   assert.equal(await members("buymychat.tyra.buymychat.eth", "kunal.buymychat.eth"), true);
   assert.equal(await members("buymychat.tyra.buymychat.eth", "alice.eth"), false);

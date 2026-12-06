@@ -11,9 +11,10 @@ import {
   checkBrowserConnection,
   claimBuymychatName,
   connectBrowserDevice,
+  DeviceRefused,
+  nameBrowserDevice,
   connectMetaMask,
   currentMetaMaskAccount,
-  DeviceRefused,
   revokeBrowserDevice,
   sendHederaTransaction,
   waitForHederaReceipt,
@@ -135,8 +136,9 @@ function Purchases({ pocket }: { pocket: string }) {
 }
 
 /**
- * The wallet panel: everyone's onboarding, buyers and sellers alike (Agent context §7.12, §7.16). Connect MetaMask,
- * claim or reuse a <label>.buymychat.eth name, connect this browser, top up its pocket. Each step is skipped once done.
+ * The wallet panel: everyone's onboarding (Agent context §7.12, §7.16). Connect MetaMask, connect this browser, then
+ * top up its pocket to buy. A <label>.buymychat.eth name is needed only to sell (BMC-90): a wallet that has one gets
+ * it back from the API, and otherwise the panel offers to claim one. Each step is skipped once done.
  */
 export default function WalletPanel({
   onClose,
@@ -153,7 +155,6 @@ export default function WalletPanel({
   const [pocket, setPocket] = useState<BrowserPocketStatus | null>(null);
   const [nameMode, setNameMode] = useState<"claim" | "have">("claim");
   const [label, setLabel] = useState("");
-  const [name, setName] = useState("");
   const [amount, setAmount] = useState(String(MIN_FIRST_TOP_UP_HBAR));
   const [budget, setBudget] = useState("1");
   const [busy, setBusy] = useState("loading");
@@ -164,7 +165,7 @@ export default function WalletPanel({
     const { readBrowserDevice, pocketStatusForDevice } = await import("@buymychat/wallet/browser");
     const current = saved === undefined ? await readBrowserDevice() : saved;
     const check = await checkBrowserConnection(current);
-    const stillThere = check.state === "refused" ? await readBrowserDevice() : current;
+    const stillThere = check.device ?? (check.state === "refused" ? await readBrowserDevice() : current);
     setDevice(stillThere);
     setConnected(check.state === "connected");
     if (check.reason) setNotice(check.reason);
@@ -193,7 +194,6 @@ export default function WalletPanel({
     try {
       await action();
     } catch (error) {
-      if (error instanceof DeviceRefused && error.status === 403) setName("");
       setNotice(errorText(error));
     } finally {
       setBusy("");
@@ -207,32 +207,46 @@ export default function WalletPanel({
   const enough = requiredHbar === null || balance + 1e-8 >= requiredHbar;
   const ready = connected && Boolean(pocket?.pocket) && hasRecovery && enough;
   const minTopUp = pocket?.pocket ? 0.1 : MIN_FIRST_TOP_UP_HBAR;
+  const named = connected && Boolean(device?.name);
   const steps: Array<{ label: string; detail: string; done: boolean; logo?: PartnerName }> = [
     { label: "Connect", detail: "MetaMask", done: Boolean(wallet), logo: "metamask" },
-    { label: "Your ENS name", detail: "buymychat.eth", done: connected || Boolean(name), logo: "ens" },
     { label: "Connect", detail: "this browser", done: connected },
-    { label: "Top up", detail: "its pocket, on Hedera", done: connected && Boolean(pocket?.pocket) && hasRecovery, logo: "hedera" },
+    { label: "Top up", detail: "to buy, on Hedera", done: connected && Boolean(pocket?.pocket) && hasRecovery, logo: "hedera" },
+    { label: "Your name", detail: "to sell, on ENS", done: named, logo: "ens" },
   ];
 
   const connectWallet = () => run("wallet", async () => setWallet(await connectMetaMask()));
 
+  // The name goes to this browser's own wallet, so MetaMask must be on it; naming the browser needs no new signature.
   const claim = () => run("claim", async () => {
+    if (!device || !walletMatches) throw new Error(`Switch MetaMask to ${shortenAddress(owner)}, the wallet this browser is connected with.`);
     const claimed = await claimBuymychatName(label, wallet!, (stage) => setNotice(
       stage === "signing" ? "Sign the claim in MetaMask. There's no fee." : "Registering your name on Sepolia… about 15 to 30 seconds.",
     ));
-    setName(claimed.name);
-    setNotice(`${claimed.name} is yours. Now connect this browser.`);
+    // ENS can lag the claim by a block, so the API may not see the new name at once: try again for up to a minute.
+    let named: BrowserDevice | null = null;
+    for (let tries = 0; !named; tries++) {
+      try {
+        named = await nameBrowserDevice(device, claimed.name);
+      } catch (error) {
+        if (!(error instanceof DeviceRefused && error.status === 403) || tries >= 20) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+      }
+    }
+    await load(named);
+    setNotice(`${claimed.name} is yours, and this browser sells as it.`);
   });
 
   const useExisting = () => run("name", async () => {
     const value = label.trim().toLowerCase().replace(/\.buymychat\.eth$/, "");
     if (!/^[a-z0-9-]+$/.test(value)) throw new Error("Enter the label of your buymychat name, like alice for alice.buymychat.eth.");
-    setName(`${value}.buymychat.eth`);
+    await load(await nameBrowserDevice(device!, `${value}.buymychat.eth`));
   });
 
   const connectBrowser = () => run("browser", async () => {
-    const saved = await connectBrowserDevice(wallet!, name);
+    const saved = await connectBrowserDevice(wallet!);
     await load(saved);
+    if (saved.name) setNotice(`Connected. Your wallet's name is ${saved.name}.`);
   });
 
   const topUp = () => run("topup", async () => {
@@ -277,7 +291,6 @@ export default function WalletPanel({
     const closeTx = await closeBrowserPocket(device);
     await revokeBrowserDevice(device);
     if (closeTx) setLastTx(closeTx);
-    setName("");
     await load(null);
     setNotice("This browser is disconnected, and its pocket's HBAR went back to your wallet.");
   });
@@ -299,7 +312,7 @@ export default function WalletPanel({
         <div className={styles.heading}>
           <div>
             <p className={styles.kicker}>WALLET</p>
-            <h3 id="wallet-panel-title">{connected && device?.name ? <><PartnerLogo name="ens" size={24} /> <em>{device.name}</em></> : <>Set up your <em>wallet.</em></>}</h3>
+            <h3 id="wallet-panel-title">{named ? <><PartnerLogo name="ens" size={24} /> <em>{device!.name}</em></> : connected ? <>Your <em>wallet</em> {shortenAddress(owner)}</> : <>Set up your <em>wallet.</em></>}</h3>
           </div>
           <button type="button" className={styles.cancel} onClick={onClose}>Close</button>
         </div>
@@ -316,37 +329,12 @@ export default function WalletPanel({
 
         {busy === "loading" ? <p className={styles.intro}>Checking this browser…</p> : !wallet ? (
           <div className={styles.block}>
-            <p className={styles.intro}>Everyone starts here, buyers and sellers alike. MetaMask connects on Hedera testnet.</p>
             <button type="button" className={styles.primary} onClick={connectWallet} disabled={Boolean(busy)}><PartnerLogo name="metamask" decorative /> {busy === "wallet" ? "Connecting…" : "Connect MetaMask"}</button>
-          </div>
-        ) : !connected && !name ? (
-          <div className={styles.block}>
-            <div className={styles.tabs} role="group" aria-label="Your ENS name">
-              <button type="button" aria-pressed={nameMode === "claim"} onClick={() => setNameMode("claim")}>Claim a free name</button>
-              <button type="button" aria-pressed={nameMode === "have"} onClick={() => setNameMode("have")}>I already have one</button>
-            </div>
-            <label className={styles.ensName}>
-              <span className={styles.ensLabel}><PartnerLogo name="ens" size={16} decorative /><span>Your ENS name</span></span>
-              <span className={styles.nameInput}>
-                <input type="text" autoComplete="off" spellCheck={false} placeholder="alice" size={Math.max((label || "alice").length + 1, 6)} value={label} onChange={(event) => setLabel(event.target.value)} disabled={Boolean(busy)} />
-                <b>.buymychat.eth</b>
-              </span>
-            </label>
-            {nameMode === "claim" ? (
-              <>
-                <p className={styles.warning}>The name&apos;s address is set to this wallet, {shortenAddress(wallet)}, and can&apos;t be changed later. Every sale of your listings is paid to this name, so to this wallet. A lost wallet means a lost name.</p>
-                <button type="button" className={styles.primary} onClick={claim} disabled={Boolean(busy) || !label.trim()}>{busy === "claim" ? "Claiming…" : "Claim this name"}</button>
-                <p className={styles.fine}>One MetaMask signature, no fee: our server registers the name on Sepolia and pays the gas.</p>
-              </>
-            ) : (
-              <button type="button" className={styles.primary} onClick={useExisting} disabled={Boolean(busy) || !label.trim()}>Use this name</button>
-            )}
           </div>
         ) : !connected ? (
           <div className={styles.block}>
-            <p className={styles.intro}>Connect this browser as <PartnerLogo name="ens" size={14} /> <strong>{name}</strong>. MetaMask asks for one signature, with no fee. After that, this browser signs and pays by itself, without a popup each time.</p>
+            <p className={styles.intro}>One MetaMask signature, no fee.</p>
             <button type="button" className={styles.primary} onClick={connectBrowser} disabled={Boolean(busy)}>{busy === "browser" ? "Connecting…" : "Connect this browser"}</button>
-            <button type="button" className={styles.link} onClick={() => setName("")} disabled={Boolean(busy)}>Use another name</button>
           </div>
         ) : (
           <div className={styles.block}>
@@ -370,9 +358,35 @@ export default function WalletPanel({
           </div>
         )}
 
+        {connected && device && !device.name ? (
+          <div className={styles.block}>
+            <p className={styles.kicker}>TO SELL, GET A NAME</p>
+            <div className={styles.tabs} role="group" aria-label="Your ENS name">
+              <button type="button" aria-pressed={nameMode === "claim"} onClick={() => setNameMode("claim")}>Claim a free name</button>
+              <button type="button" aria-pressed={nameMode === "have"} onClick={() => setNameMode("have")}>I already have one</button>
+            </div>
+            <label className={styles.ensName}>
+              <span className={styles.ensLabel}><PartnerLogo name="ens" size={16} decorative /><span>Your ENS name</span></span>
+              <span className={styles.nameInput}>
+                <input type="text" autoComplete="off" spellCheck={false} placeholder="alice" size={Math.max((label || "alice").length + 1, 6)} value={label} onChange={(event) => setLabel(event.target.value)} disabled={Boolean(busy)} />
+                <b>.buymychat.eth</b>
+              </span>
+            </label>
+            {nameMode === "claim" ? (
+              <>
+                <p className={styles.warning}>The name&apos;s address is set to this wallet, {shortenAddress(owner)}, and can&apos;t be changed later. Every sale of your listings is paid to this name, so to this wallet. A lost wallet means a lost name.</p>
+                <button type="button" className={styles.primary} onClick={claim} disabled={Boolean(busy) || !label.trim()}>{busy === "claim" ? "Claiming…" : "Claim this name"}</button>
+                <p className={styles.fine}>One MetaMask signature, no fee: our server registers the name on Sepolia and pays the gas.</p>
+              </>
+            ) : (
+              <button type="button" className={styles.primary} onClick={useExisting} disabled={Boolean(busy) || !label.trim()}>{busy === "name" ? "Checking…" : "Use this name"}</button>
+            )}
+          </div>
+        ) : null}
+
         {connected && device ? (
           <div className={styles.summary}>
-            <p>Sales are paid to this name: <code>{owner}</code></p>
+            {device.name ? <p>Sales are paid to {device.name}: <code>{owner}</code></p> : <p>Wallet <code>{owner}</code></p>}
             <p>This browser <code>{shortenAddress(device.address)}</code> · <PartnerLogo name="hedera" size={13} /> pocket {pocket?.pocket ? <><code>{pocket.pocket}</code> · <strong>{formatHbar(balance)}</strong></> : "not topped up yet"}</p>
             {pocket?.pocket && hasRecovery && walletMatches ? (
               <div className={styles.actions}>

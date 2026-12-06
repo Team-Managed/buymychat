@@ -22,8 +22,13 @@ test("seller credentials come from the approved device file, never from .env", (
   saveDevice({ ...device, approval: { ...device.approval!, expiresAt: 1 } }, { dir: deviceDir() });
   assert.throws(() => sellerCredentials(), /approval has expired/);
 
+  // Connected without a name (BMC-90): buying works, and selling says how to get a name.
+  const { name: _name, ...nameless } = device;
+  saveDevice(nameless, { dir: deviceDir() });
+  assert.throws(() => sellerCredentials({ ...process.env, SELLER_ENS_NAME: undefined, CREATOR_ENS_NAME: undefined }), /Selling needs your own <label>\.buymychat\.eth name/);
+
   saveDevice({ ...device, approval: undefined }, { dir: deviceDir() });
-  assert.throws(() => sellerCredentials(), /Run: vault login/);
+  assert.throws(() => sellerCredentials(), /Run: buymychat connect/);
   delete process.env.BUYMYCHAT_API_URL;
   assert.throws(() => sellerCredentials(), /BUYMYCHAT_API_URL/);
 });

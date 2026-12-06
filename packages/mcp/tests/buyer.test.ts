@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { MIRROR_URL, type DeviceFile } from "@buymychat/wallet";
+import { MIRROR_URL, saveDevice, type DeviceFile } from "@buymychat/wallet";
 import { encodePaymentRequiredHeader, encodePaymentResponseHeader } from "@x402/core/http";
 import type { PaymentPayload } from "@x402/core/types";
-import { createBuyer, usdToTinybars, type Ens } from "../src/buyer.ts";
+import { createBuyer, deviceName, usdToTinybars, type Deps, type Ens } from "../src/buyer.ts";
 
 // A stand-in API, ENS and mirror node: one listing selling an Ask at $0.01 and a Pack at $0.25, with 1 HBAR = $0.05.
 const LISTING = "notes.seller.buymychat.eth";
@@ -14,7 +14,7 @@ const SELLER_WALLET = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"; // Hardhat a
 const ENDPOINT = `https://api.test/api/l/${LISTING}`;
 const TINYBARS = { ask: "20000000", pack: "500000000", chats: "200000000" }; // $0.01, $0.25 and $0.10 at the stand-in rate
 
-type Setup = { bought?: boolean; records?: Record<string, string>; amount?: string; payTo?: string; upfront?: boolean; env?: NodeJS.ProcessEnv; pocketTinybars?: number; connected?: boolean };
+type Setup = { bought?: boolean; records?: Record<string, string>; amount?: string; payTo?: string; upfront?: boolean; env?: NodeJS.ProcessEnv; pocketTinybars?: number; connected?: boolean; name?: string | null; walletName?: string | null; budgetHbar?: number; refill?: Deps["refill"] };
 
 function setup(options: Setup = {}) {
   const records: Record<string, string> = { url: ENDPOINT, "eth.buymychat.ask_price": "0.01", "eth.buymychat.pack_price": "0.25", ...options.records };
@@ -22,13 +22,18 @@ function setup(options: Setup = {}) {
     text: async (name, key) => (name === LISTING ? (records[key] ?? null) : null),
     address: async (name) => (name === "seller.buymychat.eth" ? SELLER_WALLET : null),
   };
-  const state = { paidStatus: 200, requests: [] as Array<{ url: string; paid: boolean }>, payments: 0 };
+  const state = { paidStatus: 200, requests: [] as Array<{ url: string; paid: boolean }>, payments: 0, registrations: 0, saved: [] as DeviceFile[] };
   const fetchFn = (async (input: string, init?: RequestInit) => {
     const url = String(input);
     if (url === `${MIRROR_URL}/network/exchangerate`) return Response.json({ current_rate: { cent_equivalent: 5, hbar_equivalent: 1 } });
     if (url === `${MIRROR_URL}/accounts/0.0.900`) return Response.json({ account: "0.0.900", evm_address: SELLER_WALLET.toLowerCase(), balance: { balance: 0 } });
     if (url === `${MIRROR_URL}/accounts/0.0.200`) return Response.json({ account: "0.0.200", balance: { balance: options.pocketTinybars ?? 10e8 } });
+    // The device's address finds its pocket, and here the owner is the same test address. Both allowances read the same.
+    if (url === `${MIRROR_URL}/accounts/${SELLER_WALLET}`) return Response.json({ account: "0.0.200", balance: { balance: options.pocketTinybars ?? 10e8 } });
+    if (url.startsWith(`${MIRROR_URL}/accounts/0.0.200/allowances/crypto`)) return Response.json({ allowances: options.budgetHbar ? [{ amount: options.budgetHbar * 1e8 }] : [] });
     if (url.startsWith(MIRROR_URL)) return new Response("{}", { status: 404 });
+    // The stored approval re-sent to the API (BMC-90): it names the wallet's own name, if it has one.
+    if (url === "https://api.test/api/devices") return (state.registrations++, Response.json({ name: options.walletName ?? null }));
     if (url.startsWith("https://api.test/api/sales?buyer=")) return Response.json({ sales: [{ listing: LISTING, kind: "pack", amount: "1", createdAt: "2026-12-06T00:00:00Z", hashscan: "https://hashscan.io/testnet/transaction/x" }] });
     if (options.bought && new Headers(init?.headers).has("BUYMYCHAT-SIGNATURE")) return Response.json({ listing: LISTING, markdown: "# Notes again", nodes: [] });
     const product = url.endsWith("/pack") ? "pack" : url.endsWith("/chats") ? "chats" : "ask";
@@ -51,7 +56,7 @@ function setup(options: Setup = {}) {
     privateKey: "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d", // Hardhat account 1's test key, never funded
     address: SELLER_WALLET,
     createdAt: "",
-    name: "buyer.buymychat.eth",
+    ...(options.name === null ? {} : { name: options.name ?? "buyer.buymychat.eth" }),
     approval: { owner: SELLER_WALLET, device: SELLER_WALLET, expiresAt: 2_000_000_000, signature: "0x00" },
     pocket: "0.0.200",
   };
@@ -61,10 +66,12 @@ function setup(options: Setup = {}) {
     fetchFn,
     env: options.env ?? {},
     device: () => (options.connected === false ? null : device),
+    save: (file) => state.saved.push(file),
     pay: async (_device, accepted, resource) => {
       state.payments++;
       return { x402Version: 2, accepted, resource, payload: { transaction: "signed" } } as PaymentPayload;
     },
+    ...(options.refill ? { refill: options.refill } : {}),
     log: () => {},
     dir,
   });
@@ -194,11 +201,79 @@ test("an upfront payment's 503 (the Broker's refund) is final: no retry with a s
 
 test("connect refuses or explains every case that can't open the MetaMask page", async () => {
   const offline = setup({ connected: false }).buyer;
-  assert.match(await offline.connect(), /^Not connected yet\. Ask the user which they want/);
   assert.match(await offline.connect("a.buymychat.eth", "b"), /not both/);
   await assert.rejects(offline.connect("alice.eth"), /Only your own <label>\.buymychat\.eth name works here/);
   await assert.rejects(offline.connect("nobody.buymychat.eth"), /isn't claimed yet\. To claim it for free, call connect with claimLabel "nobody"/);
   await assert.rejects(offline.connect(undefined, "seller"), /seller\.buymychat\.eth is already claimed/);
   await assert.rejects(offline.connect(undefined, "ab"), /3 to 32 characters/);
   assert.match(await setup().buyer.connect(), /^Connected as buyer\.buymychat\.eth/);
+});
+
+test("a device connected without a name can buy, picks up its wallet's name from the API, and says how to get one (BMC-90)", async () => {
+  const env = { BUYMYCHAT_API_URL: "https://api.test" };
+  const nameless = setup({ name: null, env });
+  assert.match(await nameless.buyer.connect(), /^Connected for the wallet 0x7099.*no name yet: buying works\. To sell, call connect with claimLabel/);
+  const status = (await nameless.buyer.status()) as Record<string, unknown>;
+  assert.equal(status.name, null);
+  assert.match(String(status.noName), /call connect with claimLabel/);
+  assert.equal((await nameless.buyer.ask("Q", LISTING)).paid?.usd, "0.01"); // buying needs no name
+  assert.deepEqual(nameless.state.saved, []);
+
+  // The wallet claimed a name in another client: the stored approval, re-sent, picks it up without a signature.
+  const claimed = setup({ name: null, walletName: "buyer.buymychat.eth", env });
+  assert.match(await claimed.buyer.connect(), /^Connected as buyer\.buymychat\.eth/);
+  assert.equal(claimed.state.saved[0]?.name, "buyer.buymychat.eth");
+
+  // A named device (every device connected before BMC-90) never asks the API again.
+  const named = setup({ env });
+  assert.match(await named.buyer.connect(), /^Connected as buyer\.buymychat\.eth/);
+  assert.equal(named.state.registrations, 0);
+});
+
+test("topup draws on the refill budget with no popup, refuses more than it holds, and leaves the spend cap alone", async () => {
+  // Over the budget: the wallet's refill check refuses it before any Hedera transaction is built.
+  await assert.rejects(setup({ budgetHbar: 2 }).buyer.topup(5), /Top-up failed: Only 2 HBAR is left in the refill budget/);
+  await assert.rejects(setup().buyer.topup(1), /Top-up failed: There's no refill budget/);
+  // Within it, the device refills itself. Topping up isn't a purchase: the cap stays where it was, and still stops a buy above it.
+  const refills: number[] = [];
+  const refill: Deps["refill"] = async (_file, hbar) => (refills.push(hbar), { txId: "0.0.200@1796500000.000000002", budgetLeftHbar: 2 - hbar });
+  const { buyer, state } = setup({ budgetHbar: 2, refill, env: { BUYMYCHAT_MAX_SPEND: "0.10" } });
+  assert.deepEqual(await setup({ pocketTinybars: 10.1e8, refill }).buyer.topup(0.2).then((r) => (r as { balanceHbar: number }).balanceHbar), 10.3);
+  refills.length = 0;
+  assert.deepEqual(await buyer.topup(2), {
+    name: "buyer.buymychat.eth",
+    pocket: "0.0.200",
+    toppedUpHbar: 2,
+    balanceHbar: 12,
+    budgetLeftHbar: 0,
+    hashscan: "https://hashscan.io/testnet/transaction/0.0.200@1796500000.000000002",
+  });
+  assert.deepEqual(refills, [2]);
+  assert.deepEqual((await buyer.balance()).session, { spentUsd: "0", maxSpendUsd: "0.10" });
+  await assert.rejects(buyer.buy(LISTING, "pack"), /over its \$0\.1 cap/);
+  assert.equal(state.payments, 0);
+});
+
+test("BUYMYCHAT_DEVICE picks this MCP's key file, so one machine can run two wallets; a bad name stops it at start", async (t) => {
+  assert.equal(deviceName({}), "mcp");
+  assert.equal(deviceName({ BUYMYCHAT_DEVICE: " mcp-buyer " }), "mcp-buyer");
+  assert.throws(() => deviceName({ BUYMYCHAT_DEVICE: "../cli" }), /BUYMYCHAT_DEVICE must be lowercase letters, digits and hyphens/);
+  assert.throws(() => deviceName({ BUYMYCHAT_DEVICE: "Buyer" }), /BUYMYCHAT_DEVICE/);
+
+  // A second key, mcp-buyer.json, beside the default mcp.json that doesn't exist here.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "bmc-mcp-device-"));
+  const saved = process.env.XDG_CONFIG_HOME;
+  t.after(() => (saved === undefined ? delete process.env.XDG_CONFIG_HOME : (process.env.XDG_CONFIG_HOME = saved)));
+  process.env.XDG_CONFIG_HOME = home;
+  const key: DeviceFile = {
+    privateKey: "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d", // Hardhat account 1's test key, never funded
+    address: SELLER_WALLET,
+    createdAt: "",
+    name: "two.buymychat.eth",
+    approval: { owner: SELLER_WALLET, device: SELLER_WALLET, expiresAt: 2_000_000_000, signature: "0x00" },
+  };
+  saveDevice(key, { device: "mcp-buyer", dir: path.join(home, "buymychat") });
+  const deps = { ens: { text: async () => null, address: async () => null }, fetchFn: (async () => new Response("{}", { status: 404 })) as typeof fetch, env: {}, log: () => {} };
+  assert.equal(((await createBuyer({ ...deps, deviceName: "mcp-buyer" }).status()) as { name: string }).name, "two.buymychat.eth");
+  assert.match(String(await createBuyer(deps).status()), /Not connected yet/);
 });

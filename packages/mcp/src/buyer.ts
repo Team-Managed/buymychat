@@ -1,4 +1,4 @@
-import { accountOf, createPayment, pocketStatus, HASHSCAN_URL, HBAR_ASSET, login, MIRROR_URL, readDevice, X402_NETWORK, type DeviceFile } from "@buymychat/wallet";
+import { accountOf, createPayment, pocketStatus, HASHSCAN_URL, HBAR_ASSET, login, MIRROR_URL, readDevice, refill as refillFromBudget, saveDevice, walletName, X402_NETWORK, type DeviceFile } from "@buymychat/wallet";
 import { chatsJsonl, installPack, signDownload, type ChatsRecord, type CodingAgent } from "@buymychat/vault";
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import type { PaymentRequirements } from "@x402/core/types";
@@ -14,8 +14,18 @@ import { normalize } from "viem/ens";
 // own url record, so no host is hard-coded. Prices come from each name's ENS records, never from our server alone.
 
 export const BROKER = "broker.buymychat.eth";
-/** This install's device name: its key is ~/.config/buymychat/mcp.json, apart from the CLI's. */
-export const DEVICE = "mcp";
+/** This install's default device name: its key is ~/.config/buymychat/mcp.json, apart from the CLI's. */
+export const DEFAULT_DEVICE = "mcp";
+
+/**
+ * BUYMYCHAT_DEVICE picks another device name, so its key is ~/.config/buymychat/<name>.json. Two MCP servers with
+ * different names give one machine two wallets, such as a seller and a buyer. Checked at start, like devicePath does.
+ */
+export function deviceName(env: NodeJS.ProcessEnv): string {
+  const name = env.BUYMYCHAT_DEVICE?.trim() || DEFAULT_DEVICE;
+  if (!/^[a-z0-9-]+$/.test(name)) throw new Error(`BUYMYCHAT_DEVICE must be lowercase letters, digits and hyphens, like mcp-buyer, not "${name}".`);
+  return name;
+}
 export const MAX_QUESTION_CHARS = 2_000;
 /** BUYMYCHAT_MAX_SPEND when it isn't set, in USD per session (one run of the MCP), as in .env.example. */
 export const DEFAULT_MAX_SPEND_USD = "0.50";
@@ -52,10 +62,16 @@ export type Deps = {
   ens: Ens;
   fetchFn: typeof fetch;
   env: NodeJS.ProcessEnv;
+  /** This install's device name (deviceName), which names its key file. Defaults to DEFAULT_DEVICE. */
+  deviceName?: string;
   /** This device's key file. Tests pass their own. */
   device?: () => DeviceFile | null;
+  /** Saves the device file once it learns its wallet's name (BMC-90). Tests pass their own. */
+  save?: (file: DeviceFile) => void;
   /** Signs an x402 payment from the pocket. Tests stand in for Hedera. */
   pay?: typeof createPayment;
+  /** Moves HBAR from the owner's refill budget into the pocket. Tests stand in for Hedera. */
+  refill?: typeof refillFromBudget;
   log?: (line: string) => void;
   /** The project folder bought products are saved in. Defaults to where the MCP client started this server. */
   dir?: string;
@@ -136,6 +152,7 @@ export function createBuyer(deps: Deps) {
   let origin: Promise<string> | undefined;
   let connecting: { name: string; url: string; code: string } | null = null;
   const log = deps.log ?? ((line: string) => console.error(line));
+  const DEVICE = deps.deviceName ?? DEFAULT_DEVICE;
   const device = deps.device ?? (() => readDevice({ device: DEVICE }));
   const pay = deps.pay ?? createPayment;
   const cap = spendCap(deps.env.BUYMYCHAT_MAX_SPEND);
@@ -250,12 +267,27 @@ export function createBuyer(deps: Deps) {
 
   function connected(): DeviceFile & { pocket: string } {
     const file = device();
-    if (!file?.approval || !file.pocket) throw new Error("This MCP isn't connected yet. Run the connect tool first: it opens MetaMask to get your name, connect this device and top it up.");
+    if (!file?.approval) throw new Error("This MCP isn't connected yet. Call connect first: it approves this device in MetaMask and funds its pocket. Buying needs no name.");
+    if (!file.pocket) throw new Error("This device's pocket isn't funded yet, so it can't pay. Call topup to fund it in MetaMask.");
     return file as DeviceFile & { pocket: string };
   }
 
+  /**
+   * A device connected without a name (BMC-90) picks up its wallet's own <label>.buymychat.eth once the wallet has one,
+   * claimed in any client: it re-sends its stored approval, which needs no new signature, and the API names it.
+   */
+  async function refreshName(): Promise<DeviceFile | null> {
+    const file = device();
+    if (!file?.approval || file.name) return file;
+    const name = await walletName(file.approval, await api(), deps.fetchFn);
+    if (!name) return file;
+    const named = { ...file, name };
+    (deps.save ?? ((next: DeviceFile) => saveDevice(next, { device: DEVICE })))(named);
+    return named;
+  }
+
   const topUp = (file: DeviceFile) =>
-    `Top up: in MetaMask on Hedera testnet, send HBAR to this device's pocket at ${file.address}. The pocket is a small hot wallet on this machine, so top up only what you plan to spend.`;
+    `Top up: call topup with hbar to draw on the owner's refill budget, or in MetaMask on Hedera testnet send HBAR to this device's pocket at ${file.address}. The pocket is a small hot wallet on this machine, so top up only what you plan to spend.`;
 
   /**
    * Fetches a paid route. On a 402 it checks the offer against ENS, pays once from the pocket and asks again with
@@ -335,31 +367,34 @@ export function createBuyer(deps: Deps) {
   }
 
   /**
-   * Onboarding (Agent context §7.16): a name, then this device, then its pocket, all in MetaMask on a local page.
-   * It never just fails: without a name or a label it asks the user which they want.
+   * Onboarding (Agent context §7.16, BMC-90): this device, then its pocket, in MetaMask on a local page. A name is
+   * needed only to sell: with name the device acts for it, with claimLabel the page claims it first, and with neither
+   * the device connects for the wallet alone, which is enough to buy (the API names the wallet's own name if it has one).
    */
   async function connect(name?: string, claimLabel?: string): Promise<string> {
-    const file = device();
-    if (!name && !claimLabel) {
-      if (file?.approval && file.pocket) return `Connected as ${file.name} (device ${file.address}, pocket ${file.pocket}). To connect with a different name, pass name or claimLabel.`;
-      return [
-        "Not connected yet. Ask the user which they want:",
-        "- They already have a <label>.buymychat.eth name: call connect with name.",
-        "- They want a free one: call connect with claimLabel (3 to 32 characters, no dots). Its ETH address is set to their MetaMask wallet and locked, and every sale they make pays it.",
-      ].join("\n");
-    }
     if (name && claimLabel) return "Pass name or claimLabel, not both: name if they already have a <label>.buymychat.eth name, claimLabel to claim a new one.";
+    const file = name || claimLabel ? device() : await refreshName();
+    if (!name && !claimLabel && file?.approval && file.pocket) {
+      return file.name
+        ? `Connected as ${file.name} (device ${file.address}, pocket ${file.pocket}).`
+        : `Connected for the wallet ${file.approval.owner} (device ${file.address}, pocket ${file.pocket}), with no name yet: buying works. To sell, call connect with claimLabel to claim a free <label>.buymychat.eth, or with name if the user already has one.`;
+    }
+    return openPage(name, claimLabel);
+  }
+
+  /** The local MetaMask page: claim the name (with claimLabel), approve this device, and fund its pocket (optional). */
+  async function openPage(name?: string, claimLabel?: string): Promise<string> {
     if (connecting) return `A connect page is already open for ${connecting.name}: ${connecting.url} (it shows the code ${connecting.code}).`;
 
-    let target: string;
+    let target: string | null = null;
     if (name) {
       target = normalize(name.trim());
       if (!target.endsWith(NAME_SUFFIX) || target.split(".").length !== 3) {
         throw new Error(`Only your own <label>.buymychat.eth name works here, not ${target}. To get one for free, call connect with claimLabel.`);
       }
       if (!(await deps.ens.address(target))) throw new Error(`${target} isn't claimed yet. To claim it for free, call connect with claimLabel "${target.split(".")[0]}".`);
-    } else {
-      const label = normalize(claimLabel!.trim());
+    } else if (claimLabel) {
+      const label = normalize(claimLabel.trim());
       if (label.includes(".") || [...label].length < 3 || [...label].length > 32) throw new Error("A label is 3 to 32 characters with no dots, like alice.");
       target = `${label}${NAME_SUFFIX}`;
       if (await deps.ens.address(target)) throw new Error(`${target} is already claimed. If it's yours, call connect with name "${target}".`);
@@ -368,7 +403,7 @@ export function createBuyer(deps: Deps) {
     const apiUrl = await api();
     const page = await new Promise<{ url: string; code: string }>((resolve, reject) => {
       login({
-        ...(name ? { name: target } : { claimLabel: target.split(".")[0] }),
+        ...(name && target ? { name: target } : target ? { claimLabel: target.split(".")[0] } : {}),
         apiUrl,
         device: DEVICE,
         resolveName: deps.ens.address,
@@ -376,17 +411,19 @@ export function createBuyer(deps: Deps) {
         log,
         onUrl: (url, code) => resolve({ url, code }),
       })
-        .then((done) => log(`Connected ${done.name}: device ${done.device}, pocket ${done.pocket}.`), (error: Error) => (reject(error), log(`connect ended: ${error.message}`)))
+        .then((done) => log(`Connected ${done.name ?? done.owner}: device ${done.device}, pocket ${done.pocket ?? "not funded"}.`), (error: Error) => (reject(error), log(`connect ended: ${error.message}`)))
         .finally(() => (connecting = null));
     });
-    connecting = { name: target, ...page };
+    connecting = { name: target ?? "this wallet", ...page };
     return [
       `Open this page in the browser that has MetaMask: ${page.url}`,
       `It should show the code ${page.code}. The steps there:`,
       ...(claimLabel ? [`- Claim ${target}: one signature, no fee. Its ETH address is set to the MetaMask account that signs and locked, so nobody can change it, and every sale you make pays it.`] : []),
-      `- Approve this device for ${target}: one signature.`,
-      "- Top up its pocket with HBAR on Hedera testnet. The pocket is a small hot wallet on this machine, so top up only what you plan to spend.",
-      "Then come back here and buy. The page stays open for 15 minutes.",
+      `- Approve this device${target ? ` for ${target}` : ""}: one signature.`,
+      "- To buy: top up its pocket with HBAR on Hedera testnet. The pocket is a small hot wallet on this machine, so top up only what you plan to spend. To only sell, skip it.",
+      target
+        ? "Then come back here. The page stays open for 15 minutes."
+        : "Then come back here and buy. Selling also needs a name: if the wallet has one, the device picks it up; otherwise call connect with claimLabel. The page stays open for 15 minutes.",
     ].join("\n");
   }
 
@@ -476,25 +513,43 @@ export function createBuyer(deps: Deps) {
 
   /** Onboarding status: the name, this device, its pocket's balance and refill budget, and this session's spend cap. */
   async function status() {
-    const file = device();
-    if (!file?.approval || !file.name) return "Not connected yet. Call connect: it gets your <label>.buymychat.eth name, connects this device and tops it up, in MetaMask.";
+    const file = await refreshName();
+    if (!file?.approval) return "Not connected yet. Call connect: it approves this device in MetaMask and funds its pocket to buy. Selling also needs a name (connect with claimLabel).";
     const expired = file.approval.expiresAt * 1000 <= Date.now();
     return {
-      name: file.name,
+      name: file.name ?? null,
+      ...(file.name ? {} : { noName: "No <label>.buymychat.eth name yet: buying works. To sell, call connect with claimLabel to claim one for free, or with name if the user already has one." }),
+      wallet: file.approval.owner,
       approvedUntil: new Date(file.approval.expiresAt * 1000).toISOString(),
       ...(expired ? { expired: "This device's approval has expired. Call connect with your name to approve it again." } : {}),
       ...(await pocketStatus(file, { fetchFn: deps.fetchFn })),
       session: cap.status(),
-      ...(file.pocket ? {} : { next: "The pocket isn't funded yet. Call topup." }),
+      ...(file.pocket ? {} : { next: "The pocket isn't funded yet, so it can't buy. Call topup. Selling needs no pocket." }),
     };
   }
 
-  /** The connect page again, for this device's own name: approve it (one signature) and fund its pocket in MetaMask. */
-  async function topup(): Promise<string> {
+  /**
+   * With hbar: moves it from the refill budget the owner approved in MetaMask into the pocket, signed by this device with
+   * no popup, as the CLI's topup does. It never goes past that allowance: refill checks it first and the ledger enforces
+   * it. Topping up isn't a purchase, so it leaves this session's spend cap alone. Without hbar: the connect page again,
+   * where the owner approves this device (one signature) and funds its pocket in MetaMask.
+   */
+  async function topup(hbar?: number): Promise<string | Record<string, unknown>> {
     const file = device();
-    if (!file?.approval || !file.name) throw new Error("This MCP isn't connected yet. Call connect first.");
-    return `Top up ${file.name}'s pocket (${file.address}).\n${await connect(file.name)}`;
+    if (!file?.approval) throw new Error("This MCP isn't connected yet. Call connect first.");
+    if (hbar === undefined) return `Top up ${file.name ?? "this device"}'s pocket (${file.address}).\n${await openPage(file.name)}`;
+    // Read before the refill: the mirror node shows the new balance only a few seconds later.
+    const before = file.pocket ? ((await accountOf(file.pocket, { fetchFn: deps.fetchFn }))?.balanceHbar ?? 0) : 0;
+    let done: { txId: string; budgetLeftHbar: number };
+    try {
+      done = await (deps.refill ?? refillFromBudget)(file, hbar, { fetchFn: deps.fetchFn });
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      // A failure while waiting for the receipt may come after the transfer was sent, so the agent checks before a retry.
+      throw new Error(`Top-up failed: ${why} Call balance before trying again. Call topup without hbar for the MetaMask page, where the owner funds the pocket or sets a bigger budget.`);
+    }
+    return { name: file.name ?? null, pocket: file.pocket, toppedUpHbar: hbar, balanceHbar: Number((before + hbar).toFixed(8)), budgetLeftHbar: done.budgetLeftHbar, hashscan: `${HASHSCAN_URL}/transaction/${done.txId}` };
   }
 
-  return { search, preview, ask, connect, buy, download, purchases, balance, status, topup, api, prices, getJson };
+  return { search, preview, ask, connect, buy, download, purchases, balance, status, topup, api, prices, getJson, refreshName };
 }

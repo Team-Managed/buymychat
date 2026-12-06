@@ -66,7 +66,7 @@ export type SetupOptions = DeviceOptions & MirrorOptions & { tries?: number; del
  */
 export async function setupPocket(device: DeviceFile, options: SetupOptions = {}) {
   const owner = device.approval?.owner;
-  if (!owner) throw new Error("This device has no owner approval yet. Run vault login.");
+  if (!owner) throw new Error("This device has no owner approval yet. Connect it first.");
   const pocket = await waitForAccount(device.address, options);
   const ownerAccount = await waitForAccount(owner, options);
   const saved: DeviceFile = { ...device, pocket };
@@ -96,9 +96,9 @@ export async function setupPocket(device: DeviceFile, options: SetupOptions = {}
 export async function refill(device: DeviceFile, hbar: number, options: MirrorOptions = {}): Promise<{ txId: string; budgetLeftHbar: number }> {
   if (!(hbar > 0)) throw new Error("Refill a positive amount of HBAR.");
   const status = await pocketStatus(device, options);
-  if (!status.pocket || !status.ownerAccount) throw new Error("This device has no pocket yet. Run vault login.");
+  if (!status.pocket || !status.ownerAccount) throw new Error("This device has no pocket yet. Fund it on the connect page first.");
   const budget = status.budgetHbar ?? 0;
-  if (budget === 0) throw new Error("There's no refill budget. The owner can set one in MetaMask during vault login.");
+  if (budget === 0) throw new Error("There's no refill budget. The owner can set one in MetaMask on the connect page.");
   if (hbar > budget) throw new Error(`Only ${budget} HBAR is left in the refill budget.`);
   const client = deviceClient({ ...device, pocket: status.pocket });
   try {

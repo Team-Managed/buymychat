@@ -11,7 +11,7 @@ With no command, it opens an interactive menu. Every step is also a subcommand f
 ## Get set up
 
 ```sh
-npx buymychat connect --claim alice     # or --name alice.buymychat.eth if you have one
+npx buymychat connect                   # to buy; add --claim alice (or --name alice.buymychat.eth) to sell
 ```
 
 `connect` opens a page on `127.0.0.1` where you use MetaMask to:

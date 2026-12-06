@@ -7,7 +7,7 @@ import { chatHash, claudeCodeProjectDir, markMessagesImported, openGraphDb, upse
 import type { DeviceFile } from "@buymychat/wallet";
 import { recoverTypedDataAddress, toHex } from "viem";
 import { createBuyer, type Ens } from "../src/buyer.ts";
-import { createSeller, listingLabel, type SellerDeps } from "../src/seller.ts";
+import { chatTitle, createSeller, listingLabel, type SellerDeps } from "../src/seller.ts";
 
 // A stand-in API and ENS, and a draft listing "demo" in a temporary project: its own node, a chat, one clean decision
 // and one whose quote still holds an email address.
@@ -114,9 +114,10 @@ test("a chat is imported once, from Claude Code or Codex; its nodes move to anot
       { type: "response_item", payload: { type: "message", id: "cu1", role: "user", content: [{ type: "input_text", text: "Why HBAR?" }] } },
     ].map((line) => JSON.stringify(line)).join("\n") + "\n",
   );
-  const listed = (await seller.importChats("demo")) as { chats: Array<{ id: string; source: string }> };
+  const listed = (await seller.importChats("demo")) as { chats: Array<{ id: string; source: string; title?: string }> };
   const hash = chatHash("claude-code", "s1");
   assert.deepEqual(listed.chats.map((chat) => [chat.id, chat.source]).sort(), [[chatHash("codex", "cx1"), "codex"], [hash, "claude-code"]].sort());
+  assert.deepEqual(Object.fromEntries(listed.chats.map((chat) => [chat.source, chat.title])), { "claude-code": "hi", codex: "Why HBAR?" });
   const onlyCodex = (await seller.importChats("demo", undefined, undefined, undefined, "codex")) as { chats: Array<{ id: string }> };
   assert.deepEqual(onlyCodex.chats.map((chat) => chat.id), [chatHash("codex", "cx1")]);
 
@@ -145,6 +146,35 @@ test("a chat is imported once, from Claude Code or Codex; its nodes move to anot
     bodies.map((body) => [body.listing, (body.nodes as Array<{ id: string }>).map((node) => node.id).sort()]),
     [[LISTING, ["demo"]], [`other.${SELLER}`, ["c1", "d1", "other"]]],
   );
+});
+
+test("import's chat titles: the agent's own title first, else the first typed message, redacted and cut short", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bmc-mcp-title-"));
+  const file = path.join(dir, "s2.jsonl");
+  const line = (record: object) => JSON.stringify({ sessionId: "s2", cwd: dir, ...record });
+  const user = (uuid: string, content: string) => line({ type: "user", uuid, message: { role: "user", content } });
+  const chat = { sessionId: "s2", chatHash: chatHash("claude-code", "s2"), projectId: "p", transcriptPath: file, source: "claude-code" as const };
+  // A command wrapper is skipped; the first typed message is redacted, made one line and cut to 80 characters.
+  fs.writeFileSync(file, [user("u1", "<command-name>/clear</command-name>"), user("u2", `Mail dev@example.com about the\n${"very ".repeat(30)}long plan`)].join("\n") + "\n");
+  const typed = chatTitle(chat, { repoRoot: dir });
+  assert.ok(typed);
+  assert.ok(typed.startsWith("Mail ") && !typed.includes("dev@example.com") && !typed.includes("\n"), typed);
+  assert.ok(typed.length <= 80 && typed.endsWith("…"), typed);
+  // Rules-only redaction runs before a title is returned: an email, a home path and a key-like string never show.
+  const secrets = path.join(dir, "s3.jsonl");
+  fs.writeFileSync(secrets, user("u3", "Mail dev@example.com, open /Users/alice/notes.md, key sk-proj-ABCDEF1234567890abcd").replaceAll('"s2"', '"s3"') + "\n");
+  assert.equal(
+    chatTitle({ ...chat, sessionId: "s3", transcriptPath: secrets }, { repoRoot: dir }),
+    "Mail [REDACTED:email], open [REDACTED:path], key [REDACTED:secret]",
+  );
+  // So does a discovered title.
+  assert.equal(chatTitle({ ...chat, title: "Ask ops@example.com" }, { repoRoot: dir }), "Ask [REDACTED:email]");
+  // Claude Code's own title wins, the latest one; a discovered title (Antigravity's) wins over both.
+  fs.appendFileSync(file, [line({ type: "ai-title", aiTitle: "Old title" }), line({ type: "ai-title", aiTitle: "Pay sellers in HBAR" })].join("\n") + "\n");
+  assert.equal(chatTitle(chat, { repoRoot: dir }), "Pay sellers in HBAR");
+  assert.equal(chatTitle({ ...chat, title: "Antigravity's own" }, { repoRoot: dir }), "Antigravity's own");
+  // A chat that can't be read gets no title instead of failing the list.
+  assert.equal(chatTitle({ ...chat, transcriptPath: path.join(dir, "missing.jsonl") }, { repoRoot: dir }), undefined);
 });
 
 test("review lists proposed nodes with their quotes, and approval needs a clean leak scan", async () => {
@@ -249,4 +279,20 @@ test("a bad price is reported before the connection check, so an agent that isn'
   await assert.rejects(seller.price({ listing: "demo", askPrice: "free" }), /The Ask price "free" must be a positive USD amount/);
   await assert.rejects(seller.publish({ listing: "demo", packPrice: "0" }), /The Pack price "0" must be a positive USD amount/);
   await assert.rejects(seller.price({ listing: "demo", askPrice: "0.05" }), /isn't connected yet/);
+});
+
+test("a device connected without a name can't sell until its wallet has one, and is told how to get one (BMC-90)", async () => {
+  const ens: Ens = { text: async () => null, address: async () => null };
+  const device = {
+    privateKey: "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d" as const, // Hardhat account 1's test key, never funded
+    address: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8" as const,
+    createdAt: "",
+    approval: { owner: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8" as const, device: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8" as const, expiresAt: 2_000_000_000, signature: "0x00" as const },
+  };
+  // The API says the wallet has no name yet.
+  const fetchFn = (async (url: string) => (String(url).endsWith("/api/devices") ? Response.json({ name: null }) : Response.json({}))) as typeof fetch;
+  const deps = { ens, fetchFn, env: { BUYMYCHAT_API_URL: API }, device: () => device, save: () => {}, log: () => {} };
+  const seller = createSeller(deps, createBuyer(deps));
+  await assert.rejects(seller.myListings(), /Selling needs your own <label>\.buymychat\.eth name.*call connect with claimLabel/);
+  await assert.rejects(seller.price({ listing: "demo", askPrice: "0.05" }), /Selling needs your own <label>\.buymychat\.eth name/);
 });

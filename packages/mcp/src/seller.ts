@@ -1,4 +1,4 @@
-import { readDevice, signCalls } from "@buymychat/wallet";
+import { signCalls } from "@buymychat/wallet";
 import {
   checkGithub,
   checkLabel,
@@ -31,8 +31,11 @@ import {
   moveNodes,
   openGraphDb,
   parseChatFileWithMeta,
+  parseChatTextWithMeta,
   postToApi,
   proposedNodes,
+  readCodexFile,
+  redact,
   rejectNodes,
   ReviewRefused,
   setReviewStatus,
@@ -41,7 +44,9 @@ import {
   updateNodeTitleAndBody,
   withTransaction,
   type callModel,
+  type ManualRedactionRule,
   type SourceId,
+  type SourcedChat,
 } from "@buymychat/vault";
 import fs from "node:fs";
 import path from "node:path";
@@ -50,7 +55,7 @@ import { createPublicClient, http, type Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 import { normalize } from "viem/ens";
-import { DEVICE, type createBuyer, type Deps } from "./buyer.ts";
+import type { createBuyer, Deps } from "./buyer.ts";
 
 // The seller tools (BMC-65, Agent context §7.16): import chats into a listing, review its nodes, publish it, and
 // manage it, from any MCP client. Like the CLI, this runs on the seller's machine: raw chats are read and redacted
@@ -106,17 +111,60 @@ export function projectName(root: string): string {
   return path.basename(root);
 }
 
+/** How much of a chat is parsed for its first message, and how long a listed title may be. */
+const TITLE_HEAD_CHARS = 256 * 1024;
+const TITLE_MAX_CHARS = 80;
+
+/** Claude Code writes its own short title as ai-title records; the latest one wins, as in the parser. */
+function latestAiTitle(raw: string): string | undefined {
+  const at = raw.lastIndexOf('"aiTitle"');
+  if (at < 0) return undefined;
+  const end = raw.indexOf("\n", at);
+  try {
+    const record = JSON.parse(raw.slice(raw.lastIndexOf("\n", at) + 1, end < 0 ? undefined : end)) as { type?: unknown; aiTitle?: unknown };
+    return record.type === "ai-title" && typeof record.aiTitle === "string" ? record.aiTitle : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A short title for import's chat list, so the agent can tell chats apart: the agent's own title (Antigravity's, or
+ * Claude Code's ai-title), else the first thing the user typed. Made on this machine with rules-only redaction, no
+ * model call, and shown only to the local agent. Undefined when the chat can't be read.
+ */
+export function chatTitle(chat: SourcedChat, options: { repoRoot: string; manualRedactions?: ManualRedactionRule[] }): string | undefined {
+  try {
+    let text = chat.title?.trim();
+    if (!text) {
+      const raw = chat.source === "codex" ? readCodexFile(chat.transcriptPath) : fs.readFileSync(chat.transcriptPath, "utf8");
+      // The head is enough for the first message; a line cut in half is skipped by the parser.
+      const head = parseChatTextWithMeta(raw.slice(0, TITLE_HEAD_CHARS), { sessionId: chat.sessionId, source: chat.source });
+      // Skips tool results, side chains and command or system wrappers (<command-name>, <system-reminder>…).
+      text = latestAiTitle(raw) ?? head.turns.find((turn) => turn.role === "user" && !turn.isSidechain && /^\s*[^\s<]/.test(turn.text))?.text;
+    }
+    if (!text?.trim()) return undefined;
+    const line = redact([{ id: "title", parentId: null, chatHash: chat.chatHash, role: "user", text, timestamp: "" }], options).turns[0]!.text.replace(/\s+/g, " ").trim();
+    return line.length > TITLE_MAX_CHARS ? `${line.slice(0, TITLE_MAX_CHARS - 1).trimEnd()}…` : line;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBuyer>) {
   const repo = deps.dir ?? process.cwd();
-  const device = deps.device ?? (() => readDevice({ device: DEVICE }));
   const ensClient = deps.ensClient ?? createPublicClient({ chain: sepolia, transport: http(deps.env.SEPOLIA_RPC_URL || undefined) });
   const sign = deps.sign ?? signCalls;
   const log = deps.log ?? ((line: string) => console.error(line));
 
-  /** The connected seller: their name, and this device's key, which signs model calls and publishes. */
-  function seller() {
-    const file = device();
-    if (!file?.approval || !file.name) throw new Error("This MCP isn't connected yet. Call connect first: selling needs your <label>.buymychat.eth name.");
+  /**
+   * The connected seller: their name, and this device's key, which signs model calls and publishes. A device connected
+   * without a name (BMC-90) first asks the API for its wallet's own name, so a name claimed in any client is picked up.
+   */
+  async function seller() {
+    const file = await buyer.refreshName();
+    if (!file?.approval) throw new Error("This MCP isn't connected yet. Call connect first. Selling needs your <label>.buymychat.eth name: pass claimLabel to claim one for free, or name if you have one.");
+    if (!file.name) throw new Error("Selling needs your own <label>.buymychat.eth name, and this device has none yet. Ask the user: if they already have one, call connect with name; otherwise ask for a label and call connect with claimLabel to claim one for free (one signature). Buying works without it.");
     if (file.approval.expiresAt * 1000 <= Date.now()) throw new Error("This device's approval has expired. Call connect with your name to approve it again.");
     // wallet: the MetaMask account that holds the seller's name and signs its ENS records.
     return { name: file.name, account: privateKeyToAccount(file.privateKey), wallet: file.approval.owner };
@@ -143,11 +191,15 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
     const root = folder ? path.resolve(repo, folder) : repo;
     const found = (await discoverChats({ repoRoot: root, ...(source ? { source } : {}) })).chats;
     if (!chats?.length) {
+      const redaction = { repoRoot: root, manualRedactions: loadManualRedactions(path.join(root, "data", "redactions.json")) };
       const listed = found
         .map((chat) => ({ chat, stat: fs.statSync(chat.transcriptPath) }))
         .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs)
         .slice(0, MAX_LISTED_CHATS)
-        .map(({ chat, stat }) => ({ id: chat.chatHash, source: chat.source, lastActive: stat.mtime.toISOString(), sizeKb: Math.round(stat.size / 1024) }));
+        .map(({ chat, stat }) => {
+          const title = chatTitle(chat, redaction);
+          return { id: chat.chatHash, ...(title ? { title } : {}), source: chat.source, lastActive: stat.mtime.toISOString(), sizeKb: Math.round(stat.size / 1024) };
+        });
       return {
         chats: listed,
         ...(found.length > listed.length ? { more: found.length - listed.length } : {}),
@@ -158,7 +210,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
     const unknown = picked.filter((chat) => typeof chat === "string");
     if (unknown.length > 0) throw new Error(`Not chats of this project: ${unknown.join(", ")}. Call import without chats to list them.`);
 
-    const { name, account } = seller();
+    const { name, account } = await seller();
     const modelCall = deps.modelCall ?? createBrowserModelCaller({ apiUrl: await buyer.api(), seller: name, account, fetchFn: deps.fetchFn });
     const settings = {
       manualRedactions: loadManualRedactions(path.join(root, "data", "redactions.json")),
@@ -307,7 +359,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
     const id = listingLabel(input.listing);
     checkPrices(input);
     const tags = (input.tags ?? []).map((tag) => tag.replace(/,/g, " ").trim()).filter(Boolean);
-    const { name, account, wallet } = seller();
+    const { name, account, wallet } = await seller();
     const listing = `${id}.${name}`;
     if (await members(listing)) throw new Error(`${listing} is a project, so it can't also be a listing. Pick another label.`);
     let project: string | undefined;
@@ -369,7 +421,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
    */
   async function price(input: { listing: string } & Prices & Extras) {
     checkPrices(input);
-    const { name, wallet } = seller();
+    const { name, wallet } = await seller();
     const listing = `${listingLabel(input.listing)}.${name}`;
     if ([input.askPrice, input.packPrice, input.chatsPrice, input.github, input.links].every((value) => value === undefined)) {
       throw new Error("Give at least one price (askPrice, packPrice, chatsPrice), github or links.");
@@ -400,7 +452,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
 
   /** Creates <label>.<seller> as a project, with the seller as its first member. Refuses a name that's already a listing. */
   async function projectCreate(input: { label: string; description?: string; members?: string[] } & Extras) {
-    const { name, wallet } = seller();
+    const { name, wallet } = await seller();
     const label = listingLabel(input.label, "project");
     const project = `${label}.${name}`;
     if (await members(project)) throw new Error(`${project} is already a project. Change its members with project_members.`);
@@ -421,7 +473,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
     const next = [...new Set([...current, ...memberNames(input.add)])].filter((member) => !remove.has(member));
     if (next.length === 0) throw new Error("A project needs at least one member.");
     // Any owner of the project signs: the seller's wallet is asked, and MetaMask refuses one that can't change it.
-    return signingLink(`Change ${project}'s members (${current.join(", ")} → ${next.join(", ")})`, await membersCalls(project, next, { client: ensClient }), seller().wallet);
+    return signingLink(`Change ${project}'s members (${current.join(", ")} → ${next.join(", ")})`, await membersCalls(project, next, { client: ensClient }), (await seller()).wallet);
   }
 
   /**
@@ -429,7 +481,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
    * returns the MetaMask link that empties the listing's ENS records; our API refuses a withdrawn listing either way.
    */
   async function withdraw(label: string, chat?: string, clearRecords = false) {
-    const { name, account, wallet } = seller();
+    const { name, account, wallet } = await seller();
     const listing = `${listingLabel(label)}.${name}`;
     const result = await postToApi<Record<string, unknown>>(await buyer.api(), "/api/withdraw", await signWithdraw({ seller: name, listing, chat: chat?.trim() }, account), deps.fetchFn);
     return {
@@ -443,7 +495,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
 
   /** The seller's published listings (BMC-61), each with the products it sells at their ENS prices. */
   async function myListings() {
-    const { name } = seller();
+    const { name } = await seller();
     const { listings } = await buyer.getJson<{ listings: Array<Record<string, unknown>> }>(`${await buyer.api()}/api/listings?seller=${encodeURIComponent(name)}`);
     return {
       seller: name,
@@ -462,7 +514,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
 
   /** The seller's settled sales (BMC-61), newest first, each with its HashScan link. Counts and links only: no revenue. */
   async function sales(label?: string) {
-    const { name } = seller();
+    const { name } = await seller();
     const params = new URLSearchParams({ seller: name, ...(label ? { listing: `${listingLabel(label)}.${name}` } : {}) });
     const body = await buyer.getJson<{ sales: Array<Record<string, unknown>> }>(`${await buyer.api()}/api/sales?${params}`);
     return {
@@ -473,7 +525,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
   }
 
   /** What a seller tool signs and sends with: the seller's name, this device's key, our API and the project folder (BMC-67's Chats tools too). */
-  const credentials = async () => ({ ...seller(), apiUrl: await buyer.api(), repo });
+  const credentials = async () => ({ ...(await seller()), apiUrl: await buyer.api(), repo });
 
   return { credentials, importChats, reviewList, reviewSet, reviewMove, publish, price, projectCreate, projectMembers, withdraw, myListings, sales };
 }

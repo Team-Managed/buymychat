@@ -2,16 +2,16 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { createBuyer, sepoliaEns } from "./buyer.ts";
+import { createBuyer, deviceName, sepoliaEns } from "./buyer.ts";
 import { registerChatsTools } from "./chats-tools.ts";
 import { createSeller } from "./seller.ts";
 
 // The buyer MCP (BMC-23, Agent context §7.6): find, preview, ask and buy BuyMyChat listings from any MCP client.
-// It is a device (§7.15): its own key in ~/.config/buymychat/mcp.json and its own pocket on Hedera testnet.
-// stdout carries the MCP protocol, so nothing in this process may print to it: log to stderr only.
+// It is a device (§7.15): its own key in ~/.config/buymychat/mcp.json (or <BUYMYCHAT_DEVICE>.json) and its own pocket
+// on Hedera testnet. stdout carries the MCP protocol, so nothing in this process may print to it: log to stderr only.
 
 const server = new McpServer({ name: "buymychat", version: "0.1.0" });
-const deps = { ens: sepoliaEns(), fetchFn: fetch, env: process.env };
+const deps = { ens: sepoliaEns(), fetchFn: fetch, env: process.env, deviceName: deviceName(process.env) };
 const buyer = createBuyer(deps);
 const seller = createSeller(deps, buyer);
 
@@ -52,10 +52,10 @@ server.registerTool(
 server.registerTool(
   "connect",
   {
-    description: "Onboard this MCP so it can buy: get a <label>.buymychat.eth name (claim a free one, or use the one you have), connect this device and top up its pocket, all in MetaMask on a local page. Pass name or claimLabel; with neither it says what to ask the user.",
+    description: "Onboard this MCP in MetaMask on a local page: approve this device (one signature) and, to buy, top up its pocket (skip it to only sell). Buying needs no name. Selling needs the user's own <label>.buymychat.eth: pass claimLabel to claim a free one, or name if they already have one. With neither, the device connects for the wallet alone and picks up the wallet's name if it already has one. To onboard a seller, ask the user for a label and pass claimLabel.",
     inputSchema: {
-      name: z.string().optional().describe("Your existing <label>.buymychat.eth name (a returning user on a new device)"),
-      claimLabel: z.string().optional().describe("Claim <claimLabel>.buymychat.eth for free first"),
+      name: z.string().optional().describe("The user's existing <label>.buymychat.eth name (a returning seller on a new device)"),
+      claimLabel: z.string().optional().describe("Claim <claimLabel>.buymychat.eth for free first. Needed only to sell"),
     },
   },
   ({ name, claimLabel }) => reply(() => buyer.connect(name, claimLabel)),
@@ -114,8 +114,11 @@ server.registerTool(
 
 server.registerTool(
   "topup",
-  { description: "Returns a local link where the user tops up this device's pocket with HBAR in MetaMask (Hedera testnet). Show the link and the code to the user. Needs a connected device." },
-  () => reply(() => buyer.topup()),
+  {
+    description: "Top up this device's pocket with HBAR (Hedera testnet). With hbar, it moves that much from the refill budget the owner set in MetaMask, signed by this device with no popup, so the agent can keep buying on its own; it refuses more than the budget holds, and it never changes this session's spend cap. Without hbar, it returns a local link where the user funds the pocket (or sets a budget) in MetaMask: show the link and the code to the user. Needs a connected device.",
+    inputSchema: { hbar: z.number().positive().max(1000).optional().describe("HBAR to move from the refill budget into the pocket, like 2") },
+  },
+  ({ hbar }) => reply(() => buyer.topup(hbar)),
 );
 
 // Seller tools (BMC-65). A listing is named by its label here: the seller's name is this device's.
@@ -124,7 +127,7 @@ const label = z.string().describe("The listing's label: its permanent id and the
 server.registerTool(
   "import",
   {
-    description: "Import the seller's chats into a listing: each chat is read and redacted on this machine, then the model extracts its nodes (decisions, dead ends, fixes, files) as proposed drafts for review. Without chats it lists this project's chats and imports nothing: ask the user which ones belong in the listing. Only this project's chats (this repo, its git worktrees and subfolders) unless the user names another folder. Costs model calls; takes about a minute per chat.",
+    description: "Import the seller's chats into a listing: each chat is read and redacted on this machine, then the model extracts its nodes (decisions, dead ends, fixes, files) as proposed drafts for review. Without chats it lists this project's chats, each with a short title (the coding agent's own title or the first message, redacted on this machine), and imports nothing: show them and ask the user which ones belong in the listing. Only this project's chats (this repo, its git worktrees and subfolders) unless the user names another folder. Costs model calls; takes about a minute per chat.",
     inputSchema: {
       listing: label,
       title: z.string().max(120).optional().describe("The listing's title. Needed for a new listing; on an existing one it renames the title"),

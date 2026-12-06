@@ -74,6 +74,35 @@ test("login: the owner approves in the page, the API gets the approval, and the 
   assert.equal(readDevice({ dir })?.name, "kunal.buymychat.eth");
 });
 
+test("login without a name: no ENS check, the API's name for the wallet is kept, and finishing needs no pocket", async () => {
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bmc-login-")), "buymychat");
+  const registered: Array<Record<string, unknown>> = [];
+  const fetchFn = (async (url: string, init?: RequestInit) => {
+    registered.push(JSON.parse(String(init?.body)));
+    // The wallet already claimed a name, so the API names it.
+    return url === `${API}/api/devices` ? Response.json({ ok: true, name: "buyer.buymychat.eth" }) : new Response("no", { status: 500 });
+  }) as FetchFn;
+  let pageUrl = "";
+  const done = login({
+    apiUrl: API, dir, fetchFn, openBrowser: false,
+    resolveName: async () => { throw new Error("a login without a name never reads ENS"); },
+    log: (line) => { pageUrl ||= line.match(/http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]+/)?.[0] ?? ""; },
+  });
+  for (let i = 0; i < 50 && !pageUrl; i++) await new Promise((r) => setTimeout(r, 10));
+  const config = JSON.parse((await (await fetch(pageUrl)).text()).match(/const config = (.*);\n/)![1]!);
+  assert.equal(config.name, null);
+  const post = (route: string, body: unknown = {}) => fetch(`${pageUrl}/${route}`, { method: "POST", body: JSON.stringify(body) });
+  const signature = await OWNER.signTypedData({
+    domain: DEVICE_DOMAIN, types: DEVICE_TYPES, primaryType: "AuthorizeDevice",
+    message: { owner: OWNER.address, device: config.device, expiresAt: BigInt(config.typedData.message.expiresAt) },
+  });
+  const approved = await post("approval", { owner: OWNER.address, signature });
+  assert.equal((await approved.json()).name, "buyer.buymychat.eth");
+  assert.equal("name" in registered[0]!, false); // sent without a name
+  assert.equal((await post("done")).status, 200); // no pocket needed
+  assert.deepEqual(await done, { name: "buyer.buymychat.eth", device: config.device, owner: OWNER.address, pocket: null, recoveryTx: null });
+});
+
 test("login with claimLabel: the page signs ClaimName, the API registers the name, then the device is approved for it", async () => {
   const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bmc-claim-")), "buymychat");
   const claims: Array<Record<string, unknown>> = [];
@@ -165,4 +194,26 @@ test("login sets a removed device's key aside and stops, so the next login makes
   assert.equal(readDevice({ dir }), null); // set aside, not deleted
   assert.ok(fs.readdirSync(path.dirname(devicePath({ dir }))).some((f) => f.startsWith("cli.removed-")));
   assert.notEqual(loadOrCreateDevice({ dir }).address, old.address);
+});
+
+test("a device connected without a name picks up its wallet's name from the API, and a named device never asks (BMC-90)", async () => {
+  const { pickUpName } = await import("../src/login.ts");
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bmc-pickup-")), "buymychat");
+  const device = loadOrCreateDevice({ dir });
+  const approval = { owner: OWNER.address, device: device.address, expiresAt: 2_000_000_000, signature: "0x00" as const };
+  const { saveDevice } = await import("../src/device.ts");
+  saveDevice({ ...device, approval }, { dir });
+  let asked = 0;
+  const fetchFn = (async (url: string, init?: RequestInit) => {
+    asked++;
+    assert.equal(url, `${API}/api/devices`);
+    assert.equal("name" in JSON.parse(String(init?.body)), false); // the stored approval alone, no new signature
+    return Response.json({ name: "buyer.buymychat.eth" });
+  }) as FetchFn;
+  assert.equal((await pickUpName(`${API}/`, { dir, fetchFn }))?.name, "buyer.buymychat.eth");
+  assert.equal(readDevice({ dir })?.name, "buyer.buymychat.eth");
+  await pickUpName(API, { dir, fetchFn });
+  assert.equal(asked, 1); // named now, so no second request
+  // No device, or an API that's down, changes nothing.
+  assert.equal(await pickUpName(API, { dir: path.join(dir, "none"), fetchFn }), null);
 });

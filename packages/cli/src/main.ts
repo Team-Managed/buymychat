@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { runCli } from "@buymychat/vault/cli";
+import { pickUpName } from "@buymychat/wallet";
 import { BROKER, sepoliaEns } from "buymychat-mcp/buyer";
 import { cliWords, createSession, defaultContext } from "./commands.ts";
 import { helpText } from "./help.ts";
@@ -27,6 +28,8 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
   await apiFromEns();
+  // A device connected without a name picks up the name its wallet claimed in any client (BMC-90): one request, only then.
+  if (process.env.BUYMYCHAT_API_URL) await pickUpName(process.env.BUYMYCHAT_API_URL).catch(() => null);
   if (argv.length === 0) {
     if (!process.stdin.isTTY || !process.stdout.isTTY) {
       console.log(helpText());
