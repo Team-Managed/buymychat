@@ -101,6 +101,15 @@
   .metrics strong { font-size: 16px; }
 }
 
+/* BMC-85: keep Sell page explanations comfortably readable. */
+.panelIntro { font-size: 16px; }
+.dropZone small,.fieldLabel,.fieldLabel > span,.field,.field > span,.tinyNote,.signedNote,.aiLockNote,.notice p,.evidenceDetails summary,.evidenceDetails blockquote,.publishFields .field small,.publishPending p,.importHelp,.refusedList,.fieldHint,.fieldError,.deviceNote,.chatChip,.chatChipActive,.checkLabel,.extractBar small,.fullChatBox p { font-size: 16px; }
+.fieldLabel,.field,.dropZone small,.tinyNote,.signedNote,.aiLockNote,.notice p,.evidenceDetails blockquote,.publishPending p,.importHelp,.refusedList,.fieldHint,.fieldError,.deviceNote,.extractBar small,.fullChatBox p { line-height: 1.65; }
+.metrics span { font-size: 15px; }
+.ensPreview > div { font-size: 15px; }
+.ensPreview span { font-size: 16px; }
+.chatTable { font-size: 16px; }
+
 /* /sell workbench (BMC-63): the import → review → publish flow inside the seller page. */
 .workbench { --lab-line: color-mix(in srgb, var(--foreground) 14%, transparent); display: grid; gap: 16px; }
 .workbench .panel { border-radius: var(--radius-md); }
@@ -224,3 +233,10 @@
 .completePanel > div, .doneShare { min-width: 0; }
 .doneShare :global(.ui-command) { min-width: 0; }
 .doneShare :global(.ui-command code) { min-width: 0; }
+
+/* BMC-85: keep explanatory copy and form guidance comfortably readable. */
+.notice p,.evidenceDetails summary,.evidenceDetails blockquote,.publishFields .field small,.publishPending p,.importHelp,.refusedList,.fieldHint,.fieldError,.deviceNote,.chatChip,.chatChipActive,.checkLabel,.extractBar small,.fullChatBox p,.overwriteWarning p,.overwriteWarning ul,.priceField small,.newListingFields .field small,.licence summary { font-size:16px; }
+.overwriteWarning small { font-size:15px; }
+.notice p,.evidenceDetails blockquote,.publishPending p,.refusedList,.fieldHint,.fieldError,.fullChatBox p { line-height:1.65; }
+.chatTable { font-size:16px; }
+.chatTable th { font-size:12px; }

@@ -153,3 +153,15 @@
 .memberList code { color: var(--foreground); font: 13px ui-monospace, SFMono-Regular, Consolas, monospace; }
 .memberAdd { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .memberAdd .input { margin: 0; }
+
+/* BMC-85: align dashboard help text and table copy with the shared body scale. */
+.profileCard > p:last-child,.notice,.header .lede,.sectionNav a,.readyStrip small,.errorText,.draftList li,.draftList a { font-size:14px; }
+.profileCard > p:last-child,.notice,.header .lede { line-height:1.65; }
+.table { font-size:14px; }
+.table th { font-size:12px; }
+.rowCopy h3 small { font-size:14px; }
+.rowCopy p,.profileCard > p:last-child,.notice,.header .lede,.readyStrip small,.priceNote,.loading,.errorState,.metrics span,.errorText,.draftList li,.draftList a,.muted,.editor label,.editorActions .errorText,.editorActions .muted { font-size:16px; }
+.rowCopy p,.profileCard > p:last-child,.notice,.header .lede,.priceNote,.errorState { line-height:1.65; }
+.listingName,.listingMeta { font-size:14px; }
+.table { font-size:15px; }
+.sectionNav a { font-size:15px; }
