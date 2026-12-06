@@ -723,9 +723,6 @@ export function getListingSubgraph(
   return { nodes, edges, provenance };
 }
 
-/** @deprecated Use getListingSubgraph; kept until the BMC-63, BMC-64 and BMC-65 branches merge main. */
-export const getFeatureSubgraph = getListingSubgraph;
-
 /** The listing a node is in (a top node's is its own label), or null for chats and unassigned nodes. */
 export function getNodeListing(db: DatabaseSync, nodeId: string): string | null {
   return asNullableString(db.prepare("SELECT listing FROM nodes WHERE id = ?").get(nodeId)?.listing);
