@@ -132,6 +132,37 @@ pnpm typecheck && pnpm test
 
 Run every Claude Code chat for this project from this folder or one of its git worktrees. Claude Code stores chats by folder, so import reads this project's chats and no other repo's.
 
+## Use it from anywhere
+
+Every flow works end to end from each client, and all of them call the same public API. Raw chats never reach our server from any of them: the CLI and the MCP read chats from disk, the web app reads the files you pick inside the browser, and each redacts on the device before anything leaves it. Drafts stay on the device until you approve them.
+
+| Step | Web | CLI (`buymychat`) | MCP (`buymychat-mcp`) | API |
+| --- | --- | --- | --- | --- |
+| Get a name and connect this device | wallet panel | `connect --claim <label>` | `connect` | `POST /api/names`, `POST /api/devices` |
+| Top up | wallet panel | `topup <hbar>` | `topup` | Hedera |
+| Import chats into a listing | `/sell` | `import --listing <label> --title "<title>"` | `import` | `/api/model/*` (redacted text only) |
+| Review | `/sell` | `review <label>` | `review_list`, `review_set`, `review_move` | none, on the device |
+| Project and members | `/sell` | `project create`, `project members` | `project_create`, `project_members` | ENS, from your wallet |
+| Publish | `/sell` | `publish <label> [--project <name>]` | `publish` | `POST /api/publish`, then ENS |
+| Price | `/sell` | `price <label> --ask/--pack/--chats <usd>` | `price` | ENS, from your wallet |
+| Sell Chats | "Also sell the full chat" in `/sell` | `chats export`, `chats approve` | `chats_prepare`, `chats_approve` | one signed upload per chat |
+| My listings and sales | `/sell` | `listings`, `sales` | `my_listings`, `sales` | `/api/listings?seller=`, `/api/sales` |
+| Withdraw | `/sell` | `withdraw <label> [--chat <chatHash>]` | `withdraw` | `POST /api/withdraw` |
+| Search | `/listings` | `search <text>` | `search` (hosted MCP too) | `/api/listings?q=` |
+| Preview | `/l/<name>` | `preview <listing>` | `preview` (hosted MCP too) | `/api/l/<name>/preview` |
+| Ask | `/l/<name>`, Broker box on `/listings` | `ask [<listing>] "<question>"` | `ask` | `POST /api/l/<name>/ask`, `POST /api/broker/ask` (x402) |
+| Buy a Pack or Chats | `/l/<name>` | `buy <listing> pack\|chats` | `buy` | `GET /api/l/<name>/pack`, `/chats` (x402) |
+| Purchases, download again | wallet panel | `purchases`, `download` | `purchases`, `download` | `/api/sales?buyer=<wallet>` |
+
+**Any x402 agent** can buy without a name or an install. Every paid route answers `402 Payment Required` with the price in HBAR, the seller name's address as `payTo` and Blocky402 as the facilitator, in the `PAYMENT-REQUIRED` header:
+
+```sh
+curl -i https://buymychat.vercel.app/api/l/x402-hedera-blocky402.kunal.buymychat.eth/pack
+# HTTP/2 402 ... payment-required: <base64 JSON: scheme exact, network hedera:testnet, amount, payTo 0x9923…2ECb>
+```
+
+Sign that payment with any x402 client for Hedera, pointed at the facilitator `https://api.testnet.blocky402.com`, and send the same request again with the `PAYMENT-SIGNATURE` header. Free routes need nothing: `curl "https://buymychat.vercel.app/api/listings?q=x402"`.
+
 ## Status
 
 Work is tracked in Linear, in the BuyMyChat workspace (team `BMC`). Live demo, HashScan ledger, HCS topics, ENS names and the demo video will be linked here before submission.
