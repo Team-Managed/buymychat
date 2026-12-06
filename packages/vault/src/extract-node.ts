@@ -30,10 +30,10 @@ export type ChatImportResult = {
   skippedTurns: number;
 };
 
-/** The listing an import goes to, and the title for a new one (the deprecated feature names still count). */
+/** The listing an import goes to, and the title for a new one. */
 function importTarget(db: DatabaseSync, options: ExtractOptions): { label?: string; title?: string } {
-  const label = options.listing ?? options.featureId;
-  const title = (options.listingTitle ?? options.featureTitle)?.trim();
+  const label = options.listing;
+  const title = options.listingTitle?.trim();
   if (label && !title && !getNodeById(db, label)) {
     throw new Error(`No listing ${label} yet. Add a title to create it (--title "<title>").`);
   }
