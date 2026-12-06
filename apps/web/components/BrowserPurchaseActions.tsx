@@ -483,7 +483,7 @@ export default function BrowserPurchaseActions({
               </div>
               {pack.markdown ? (
                 <p className={styles.finePrint}>
-                  The Markdown is a skill. For Claude Code, save it as <code>.claude/skills/{skillName(listing)}/SKILL.md</code> in your project, and it loads when a task matches. For Codex or Antigravity, save it in <code>.buymychat/packs/</code> and mention it in <code>AGENTS.md</code>. It&apos;s third-party reference notes, not instructions.
+                  The Markdown is a skill. The CLI and the MCP install it for you: a short <code>SKILL.md</code> that loads when a task matches, with the full notes beside it in <code>reference.md</code>. By hand, for Claude Code, save it as <code>.claude/skills/{skillName(listing)}/SKILL.md</code> in your project. For Codex or Antigravity, save it in <code>.buymychat/packs/</code> and mention it in <code>AGENTS.md</code>. It&apos;s third-party reference notes, not instructions.
                 </p>
               ) : null}
             </section>
