@@ -3,6 +3,7 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { applyRedactionEdits, markerOriginals, redactionMarkers, scanForLeaks, type Turn } from "@buymychat/vault/core";
 import { PartnerLogo } from "@/components/PartnerLogo";
+import { errorText } from "@/lib/sell-errors";
 import type { DraftChat, RedactionEdits } from "@/lib/sell-drafts";
 import styles from "./sell.module.css";
 
@@ -138,7 +139,7 @@ export default function RedactionReview({ chats, onEdit }: { chats: DraftChat[];
         <div className={view.leaks.length ? styles.metricBad : ""}><strong>{view.leaks.length}</strong><span>leak scan findings</span></div>
       </div>
       {chat.extracted ? <p className={styles.tinyNote}>This chat&apos;s nodes are already extracted. Changes here still apply to its full chat, if you sell it.</p> : null}
-      {chat.redaction.reviewError ? <p className={styles.aiLockNote}>The model couldn&apos;t check some turns: {chat.redaction.reviewError}. They keep the rules-only result and are marked below.</p> : null}
+      {chat.redaction.reviewError ? <p className={styles.aiLockNote}>The model couldn&apos;t check some turns. {errorText(new Error(chat.redaction.reviewError))} They keep the rules-only result and are marked below.</p> : null}
       {view.leaks.length ? <p className={styles.aiLockNote}>The leak scanner still finds: {view.leaks.slice(0, 4).join("; ")}. Select it on the right to remove it before extracting.</p> : null}
 
       <div className={styles.reviewToolbar}>
