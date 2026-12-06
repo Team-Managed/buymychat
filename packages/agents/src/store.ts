@@ -27,7 +27,12 @@ export type ListingSummary = {
   synthetic: boolean;
   nodeCount: number;
   publishedAt: string;
+  /** The coding agents whose chats the listing quotes (BMC-94): claude-code, codex, antigravity. */
+  agents: string[];
 };
+
+/** The coding agents a chat node may name (SourceId, BMC-78). Antigravity's chats used to say local-agent. */
+const AGENT_IDS = new Set(["claude-code", "codex", "antigravity"]);
 
 export type NodeTitle = { id: string; type: string; title: string };
 
@@ -111,7 +116,8 @@ export async function countOtherListings(sql: Sql, seller: string, label: string
 
 const SUMMARY_COLUMNS = `l.listing, l.seller, l.label, l.project, l.synthetic, l.published_at,
   (SELECT n.title FROM nodes n WHERE n.seller = l.seller AND n.label = l.label AND n.id = l.label) AS title,
-  (SELECT count(*) FROM nodes n WHERE n.seller = l.seller AND n.label = l.label)::int AS node_count`;
+  (SELECT count(*) FROM nodes n WHERE n.seller = l.seller AND n.label = l.label)::int AS node_count,
+  (SELECT array_agg(DISTINCT n.data->>'source') FROM nodes n WHERE n.seller = l.seller AND n.label = l.label AND n.type = 'chat') AS agents`;
 
 function toSummary(row: Record<string, unknown>): ListingSummary {
   return {
@@ -123,6 +129,8 @@ function toSummary(row: Record<string, unknown>): ListingSummary {
     synthetic: Boolean(row.synthetic),
     nodeCount: Number(row.node_count),
     publishedAt: new Date(row.published_at as string).toISOString(),
+    // The seller writes a chat node's data, so only known agents are shown.
+    agents: [...new Set(((row.agents as unknown[] | null) ?? []).map((id) => (id === "local-agent" ? "antigravity" : String(id))))].filter((id) => AGENT_IDS.has(id)).sort(),
   };
 }
 
