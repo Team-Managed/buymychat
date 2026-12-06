@@ -14,8 +14,18 @@ import { normalize } from "viem/ens";
 // own url record, so no host is hard-coded. Prices come from each name's ENS records, never from our server alone.
 
 export const BROKER = "broker.buymychat.eth";
-/** This install's device name: its key is ~/.config/buymychat/mcp.json, apart from the CLI's. */
-export const DEVICE = "mcp";
+/** This install's default device name: its key is ~/.config/buymychat/mcp.json, apart from the CLI's. */
+export const DEFAULT_DEVICE = "mcp";
+
+/**
+ * BUYMYCHAT_DEVICE picks another device name, so its key is ~/.config/buymychat/<name>.json. Two MCP servers with
+ * different names give one machine two wallets, such as a seller and a buyer. Checked at start, like devicePath does.
+ */
+export function deviceName(env: NodeJS.ProcessEnv): string {
+  const name = env.BUYMYCHAT_DEVICE?.trim() || DEFAULT_DEVICE;
+  if (!/^[a-z0-9-]+$/.test(name)) throw new Error(`BUYMYCHAT_DEVICE must be lowercase letters, digits and hyphens, like mcp-buyer, not "${name}".`);
+  return name;
+}
 export const MAX_QUESTION_CHARS = 2_000;
 /** BUYMYCHAT_MAX_SPEND when it isn't set, in USD per session (one run of the MCP), as in .env.example. */
 export const DEFAULT_MAX_SPEND_USD = "0.50";
@@ -52,6 +62,8 @@ export type Deps = {
   ens: Ens;
   fetchFn: typeof fetch;
   env: NodeJS.ProcessEnv;
+  /** This install's device name (deviceName), which names its key file. Defaults to DEFAULT_DEVICE. */
+  deviceName?: string;
   /** This device's key file. Tests pass their own. */
   device?: () => DeviceFile | null;
   /** Signs an x402 payment from the pocket. Tests stand in for Hedera. */
@@ -138,6 +150,7 @@ export function createBuyer(deps: Deps) {
   let origin: Promise<string> | undefined;
   let connecting: { name: string; url: string; code: string } | null = null;
   const log = deps.log ?? ((line: string) => console.error(line));
+  const DEVICE = deps.deviceName ?? DEFAULT_DEVICE;
   const device = deps.device ?? (() => readDevice({ device: DEVICE }));
   const pay = deps.pay ?? createPayment;
   const cap = spendCap(deps.env.BUYMYCHAT_MAX_SPEND);

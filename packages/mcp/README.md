@@ -37,6 +37,20 @@ pnpm install && pnpm --filter buymychat-mcp build
 claude mcp add buymychat -- node /path/to/buymychat/packages/mcp/dist/server.js
 ```
 
+### Two wallets on one machine
+
+Each MCP server is one device with one wallet. To sell with one wallet and buy with another on the same laptop, add two servers with different `BUYMYCHAT_DEVICE` values. Each gets its own key file, so each connects its own wallet. Claude Code saves a server for the folder you add it from:
+
+```sh
+# The seller, in the project whose chats you sell
+cd ~/code/my-project
+claude mcp add buymychat -- npx -y buymychat-mcp
+
+# The buyer, in another project, with its own key in ~/.config/buymychat/mcp-buyer.json
+cd ~/code/other-project
+claude mcp add buymychat -e BUYMYCHAT_DEVICE=mcp-buyer -- npx -y buymychat-mcp
+```
+
 ## Sample question
 
 > Search BuyMyChat for x402 payments on Hedera, then ask the best listing: why does a new pocket's first payment fail, and how was it fixed?
@@ -44,7 +58,7 @@ claude mcp add buymychat -- node /path/to/buymychat/packages/mcp/dist/server.js
 `search` and `preview` are free. Asking or buying needs a connected device first. Ask your agent to connect BuyMyChat, and it calls `connect`, which opens a page on `127.0.0.1` where you use MetaMask to:
 
 1. Claim a free `<label>.buymychat.eth`, or use the one you already have. A claimed name's ETH address is set to your wallet and locked, and every sale you make as a seller pays it.
-2. Approve this device. It gets its own key in `~/.config/buymychat/mcp.json`, readable only by you.
+2. Approve this device. It gets its own key in `~/.config/buymychat/mcp.json` (or `<BUYMYCHAT_DEVICE>.json`), readable only by you.
 3. Top up its pocket, a small Hedera account the device pays from.
 
 ## Sell a chat
@@ -100,6 +114,7 @@ ENS changes (`publish`'s records, `price`, `project_create`, `project_members`, 
 | Variable | Default | Use |
 | --- | --- | --- |
 | `BUYMYCHAT_MAX_SPEND` | `0.50` | The spend cap per run, in USD |
+| `BUYMYCHAT_DEVICE` | `mcp` | This server's device name: its key is `~/.config/buymychat/<name>.json`. Use another name for a second wallet on the same machine (lowercase letters, digits and hyphens) |
 | `SEPOLIA_RPC_URL` | viem's public Sepolia RPC | Your own Sepolia endpoint for ENS reads |
 | `BUYMYCHAT_API_URL` | the host in `broker.buymychat.eth`'s `url` record | Point the server at another BuyMyChat API |
 

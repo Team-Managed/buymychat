@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { MIRROR_URL, type DeviceFile } from "@buymychat/wallet";
+import { MIRROR_URL, saveDevice, type DeviceFile } from "@buymychat/wallet";
 import { encodePaymentRequiredHeader, encodePaymentResponseHeader } from "@x402/core/http";
 import type { PaymentPayload } from "@x402/core/types";
-import { createBuyer, usdToTinybars, type Deps, type Ens } from "../src/buyer.ts";
+import { createBuyer, deviceName, usdToTinybars, type Deps, type Ens } from "../src/buyer.ts";
 
 // A stand-in API, ENS and mirror node: one listing selling an Ask at $0.01 and a Pack at $0.25, with 1 HBAR = $0.05.
 const LISTING = "notes.seller.buymychat.eth";
@@ -227,4 +227,28 @@ test("topup draws on the refill budget with no popup, refuses more than it holds
   assert.deepEqual((await buyer.balance()).session, { spentUsd: "0", maxSpendUsd: "0.10" });
   await assert.rejects(buyer.buy(LISTING, "pack"), /over its \$0\.1 cap/);
   assert.equal(state.payments, 0);
+});
+
+test("BUYMYCHAT_DEVICE picks this MCP's key file, so one machine can run two wallets; a bad name stops it at start", async (t) => {
+  assert.equal(deviceName({}), "mcp");
+  assert.equal(deviceName({ BUYMYCHAT_DEVICE: " mcp-buyer " }), "mcp-buyer");
+  assert.throws(() => deviceName({ BUYMYCHAT_DEVICE: "../cli" }), /BUYMYCHAT_DEVICE must be lowercase letters, digits and hyphens/);
+  assert.throws(() => deviceName({ BUYMYCHAT_DEVICE: "Buyer" }), /BUYMYCHAT_DEVICE/);
+
+  // A second key, mcp-buyer.json, beside the default mcp.json that doesn't exist here.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "bmc-mcp-device-"));
+  const saved = process.env.XDG_CONFIG_HOME;
+  t.after(() => (saved === undefined ? delete process.env.XDG_CONFIG_HOME : (process.env.XDG_CONFIG_HOME = saved)));
+  process.env.XDG_CONFIG_HOME = home;
+  const key: DeviceFile = {
+    privateKey: "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d", // Hardhat account 1's test key, never funded
+    address: SELLER_WALLET,
+    createdAt: "",
+    name: "two.buymychat.eth",
+    approval: { owner: SELLER_WALLET, device: SELLER_WALLET, expiresAt: 2_000_000_000, signature: "0x00" },
+  };
+  saveDevice(key, { device: "mcp-buyer", dir: path.join(home, "buymychat") });
+  const deps = { ens: { text: async () => null, address: async () => null }, fetchFn: (async () => new Response("{}", { status: 404 })) as typeof fetch, env: {}, log: () => {} };
+  assert.equal(((await createBuyer({ ...deps, deviceName: "mcp-buyer" }).status()) as { name: string }).name, "two.buymychat.eth");
+  assert.match(String(await createBuyer(deps).status()), /Not connected yet/);
 });

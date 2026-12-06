@@ -55,7 +55,7 @@ import { createPublicClient, http, type Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 import { normalize } from "viem/ens";
-import { DEVICE, type createBuyer, type Deps } from "./buyer.ts";
+import { DEFAULT_DEVICE, type createBuyer, type Deps } from "./buyer.ts";
 
 // The seller tools (BMC-65, Agent context §7.16): import chats into a listing, review its nodes, publish it, and
 // manage it, from any MCP client. Like the CLI, this runs on the seller's machine: raw chats are read and redacted
@@ -153,7 +153,7 @@ export function chatTitle(chat: SourcedChat, options: { repoRoot: string; manual
 
 export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBuyer>) {
   const repo = deps.dir ?? process.cwd();
-  const device = deps.device ?? (() => readDevice({ device: DEVICE }));
+  const device = deps.device ?? (() => readDevice({ device: deps.deviceName ?? DEFAULT_DEVICE }));
   const ensClient = deps.ensClient ?? createPublicClient({ chain: sepolia, transport: http(deps.env.SEPOLIA_RPC_URL || undefined) });
   const sign = deps.sign ?? signCalls;
   const log = deps.log ?? ((line: string) => console.error(line));
