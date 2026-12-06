@@ -124,7 +124,7 @@ const label = z.string().describe("The listing's label: its permanent id and the
 server.registerTool(
   "import",
   {
-    description: "Import the seller's chats into a listing: each chat is read and redacted on this machine, then the model extracts its nodes (decisions, dead ends, fixes, files) as proposed drafts for review. Without chats it lists this project's chats and imports nothing: ask the user which ones belong in the listing. Only this project's chats (this repo, its git worktrees and subfolders) unless the user names another folder. Costs model calls; takes about a minute per chat.",
+    description: "Import the seller's chats into a listing: each chat is read and redacted on this machine, then the model extracts its nodes (decisions, dead ends, fixes, files) as proposed drafts for review. Without chats it lists this project's chats, each with a short title (the coding agent's own title or the first message, redacted on this machine), and imports nothing: show them and ask the user which ones belong in the listing. Only this project's chats (this repo, its git worktrees and subfolders) unless the user names another folder. Costs model calls; takes about a minute per chat.",
     inputSchema: {
       listing: label,
       title: z.string().max(120).optional().describe("The listing's title. Needed for a new listing; on an existing one it renames the title"),

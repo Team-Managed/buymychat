@@ -75,7 +75,7 @@ Every sale pays your own `<label>.buymychat.eth` name, so no tool asks for a pay
 | `buy({ listing, product, agent? })` | Buys a Pack (`pack`) or the redacted full chats (`chats`). A Pack is installed for your coding agent: a Claude Code skill in `.claude/skills/<name>/SKILL.md` (the default when the project has `.claude/`), or `.buymychat/packs/<name>.md` with one pointer line in `AGENTS.md` for Codex and Antigravity. Chats go to `.buymychat/chats/` |
 | `balance()` | The pocket's balance, its refill budget, what this session spent, and how to top up |
 | `download({ listing, product, agent? })`, `purchases()` | Download a Pack or Chats again for free, at its current version, from any device of the wallet that bought it; and that wallet's purchases. `buy` does the same when the wallet already bought it, so nobody pays twice |
-| `import({ listing, title?, chats?, folder? })` | Seller: imports the picked chats into a listing. Without `chats` it lists this project's chats and imports nothing |
+| `import({ listing, title?, chats?, folder? })` | Seller: imports the picked chats into a listing. Without `chats` it lists this project's chats, each with a short title (the coding agent's own, or the first message, redacted on your machine), and imports nothing |
 | `review_list({ listing? })`, `review_set({ listing, nodeIds, status })` | Seller: the proposed nodes with their quotes; approve or reject them |
 | `publish({ listing, project?, askPrice?, packPrice?, chatsPrice?, tags?, github?, links?, replace? })` | Seller: publishes the approved nodes, then the ENS records step. A missing price means that product isn't for sale |
 | `price({ listing, askPrice?, packPrice?, chatsPrice?, github?, links? })` | Seller: changes a listing's prices or links on ENS |
