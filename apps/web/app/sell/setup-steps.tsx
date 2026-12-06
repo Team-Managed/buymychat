@@ -54,7 +54,7 @@ export default function SetupSteps({
   const steps: Step[] = [
     { key: "wallet", logo: "metamask", title: "Connect MetaMask", detail: "Your wallet approves this browser and receives every sale.", done: Boolean(wallet || device?.approval) },
     { key: "device", logo: "metamask", title: "Connect this browser", detail: "One signature. After that, this browser signs model calls and the publish without popups.", done: browserConnected },
-    { key: "name", logo: "ens", title: "Your ENS name", detail: "Needed to sell. Claim your free <label>.buymychat.eth, or use the one your wallet already has. Its address is locked to your wallet.", done: connected },
+    { key: "name", logo: "ens", title: "Your ENS name", detail: "Claim a free <label>.buymychat.eth, or use your wallet's.", done: connected },
     { key: "topup", logo: "hedera", title: "Top up", detail: "Optional for selling. Buying from this browser pays from its pocket.", done: Boolean(pocket?.pocket && pocket.balanceHbar > 0), optional: true },
   ];
 
@@ -94,7 +94,7 @@ export default function SetupSteps({
         <button type="button" className={styles.buttonPrimary} onClick={onOpenWallet}>
           {browserConnected ? "Get your name" : "Set up your wallet"} <span aria-hidden="true">→</span>
         </button>
-        <p>Buying needs only MetaMask and this browser. Selling also needs your own name, in the web, the CLI and the MCP. Every sale of every listing is paid to it.</p>
+        <p>Every sale is paid to your name.</p>
       </aside>
     </div>
   );

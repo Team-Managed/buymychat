@@ -44,14 +44,14 @@ export function loginPage(config: LoginPageConfig): string {
 <main>
   <h1>Allow this device?</h1>
   <p class="muted" id="intro-named">BuyMyChat on this computer (the CLI or an MCP) wants to publish and pay for <b id="name"></b>. Hedera testnet only.</p>
-  <p class="muted" id="intro-unnamed" hidden>BuyMyChat on this computer (the CLI or an MCP) wants to pay for your wallet from its own small pocket. Selling also needs a name: if your wallet has one, the device uses it, and you can claim one for free later. Hedera testnet only.</p>
+  <p class="muted" id="intro-unnamed" hidden>BuyMyChat on this computer (the CLI or an MCP) wants to pay for your wallet. Hedera testnet only.</p>
   <p>Check that your terminal or agent shows this code: <span class="code" id="code"></span></p>
   <p class="muted">Device <span class="mono" id="device"></span></p>
   <ol>
     <li>Connect MetaMask on Hedera testnet.<br><button id="connect">Connect</button><span class="out" id="connect-out"></span></li>
     <li id="claim-step">Claim <b id="claim-name"></b> for free. MetaMask asks you to sign; there's no fee. Its ETH address is set to the account you sign with and locked: nobody can change it, and every sale you make pays it.<br><button id="claim" disabled>Claim</button><span class="out" id="claim-out"></span></li>
     <li>Approve the device. MetaMask asks you to sign a message; there's no fee.<br><button id="approve" disabled>Approve</button><span class="out" id="approve-out"></span></li>
-    <li>Fund its pocket with <input id="fund" type="number" step="0.1"> HBAR, to buy from this device. It pays for itself from this, and you can take it back at any time. Selling needs no pocket.<br>
+    <li>Fund its pocket with <input id="fund" type="number" step="0.1"> HBAR, to buy. You can take it back at any time.<br>
       <button id="send" disabled>Fund the pocket</button><button class="link" id="skip" disabled>It's already funded</button><button class="link" id="no-fund" disabled>Skip: I'm only selling</button><span class="out" id="fund-out"></span></li>
     <li>Optional: let the device top itself up by up to <input id="budget" type="number" step="0.1" value="1"> HBAR from your wallet. Each budget change costs about 1.5 testnet HBAR, so you can also just fund the pocket again later.<br>
       <button id="set-budget" disabled>Set a refill budget</button><span class="out" id="budget-out"></span></li>
@@ -129,7 +129,7 @@ step("approve", "approve-out", async () => {
   const typedData = { ...config.typedData, message: { ...config.typedData.message, owner: me } };
   const signature = await eth.request({ method: "eth_signTypedData_v4", params: [me, JSON.stringify(typedData)] });
   const r = await post("approval", { owner: me, signature });
-  return r.name ? "Approved for " + r.name + "." : "Approved. Your wallet has no name yet: buying works now, and selling needs one (claim it for free when you first sell).";
+  return r.name ? "Approved for " + r.name + "." : "Approved.";
 }, ["send", "skip", "no-fund"]);
 async function setup() {
   const r = await post("funded");

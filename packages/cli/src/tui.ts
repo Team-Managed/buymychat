@@ -108,6 +108,13 @@ export async function runTui(base: Context = defaultContext()): Promise<number> 
       const s = await vault(["status"]);
       note(`Name    ${s.name ? ens(String(s.name)) : dim("none yet (needed only to sell)")}\nPocket  ${s.pocket ?? "none yet"}  ${ens(`${s.balanceHbar ?? 0} HBAR`)}\n${dim(String(s.hashscan ?? ""))}`, "This device");
     },
+    // An approved device that skipped funding (BMC-90) opens the same page again, for its own name or none.
+    async fund() {
+      const name = ctx.device()?.name;
+      log.step("A page opens in your browser: approve again, then fund the pocket in MetaMask.");
+      const done = await vault(name ? ["connect", "--name", name] : ["connect"], (line) => log.message(mint(line)));
+      note(`Pocket  ${done.pocket ?? dim("not funded")}`, "This device");
+    },
     async topup() {
       const hbar = await ask(text({ message: "HBAR to move from your wallet's budget into the pocket", placeholder: "5", validate: (v) => (Number(v) > 0 ? undefined : "A number of HBAR, like 5.") }));
       const s = spinner();
@@ -257,6 +264,7 @@ export async function runTui(base: Context = defaultContext()): Promise<number> 
         { value: "balance", label: "Setup · Balance" },
         { value: "status", label: "Setup · This device" },
         { value: "topup", label: "Setup · Top up" },
+        ...(connected && !device?.pocket ? [{ value: "fund", label: "Setup · Fund the pocket", hint: "to buy; opens MetaMask" }] : []),
         ...(connected ? [{ value: "connect", label: device?.name ? "Setup · Connect again" : "Setup · Get a name to sell", hint: device?.name ? "after removing this device" : "claim a free <label>.buymychat.eth" }, { value: "disconnect", label: "Setup · Disconnect" }] : []),
         { value: "quit", label: "Quit" },
       ],

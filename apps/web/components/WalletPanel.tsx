@@ -316,12 +316,11 @@ export default function WalletPanel({
 
         {busy === "loading" ? <p className={styles.intro}>Checking this browser…</p> : !wallet ? (
           <div className={styles.block}>
-            <p className={styles.intro}>Everyone starts here, buyers and sellers alike. MetaMask connects on Hedera testnet.</p>
             <button type="button" className={styles.primary} onClick={connectWallet} disabled={Boolean(busy)}><PartnerLogo name="metamask" decorative /> {busy === "wallet" ? "Connecting…" : "Connect MetaMask"}</button>
           </div>
         ) : !connected ? (
           <div className={styles.block}>
-            <p className={styles.intro}>Connect this browser to {shortenAddress(wallet)}. MetaMask asks for one signature, with no fee. After that, this browser signs and pays by itself, without a popup each time. Buying needs no name; if your wallet already has a buymychat name, this browser picks it up.</p>
+            <p className={styles.intro}>One MetaMask signature, no fee.</p>
             <button type="button" className={styles.primary} onClick={connectBrowser} disabled={Boolean(busy)}>{busy === "browser" ? "Connecting…" : "Connect this browser"}</button>
           </div>
         ) : (
@@ -348,8 +347,7 @@ export default function WalletPanel({
 
         {connected && device && !device.name ? (
           <div className={styles.block}>
-            <p className={styles.kicker}>TO SELL</p>
-            <p className={styles.intro}>Selling needs your own <PartnerLogo name="ens" size={14} /> name. Every sale of your listings is paid to it. Buying works without one.</p>
+            <p className={styles.kicker}>TO SELL, GET A NAME</p>
             <div className={styles.tabs} role="group" aria-label="Your ENS name">
               <button type="button" aria-pressed={nameMode === "claim"} onClick={() => setNameMode("claim")}>Claim a free name</button>
               <button type="button" aria-pressed={nameMode === "have"} onClick={() => setNameMode("have")}>I already have one</button>
