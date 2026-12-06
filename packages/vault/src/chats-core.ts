@@ -2,7 +2,7 @@ import { sha256, toBytes } from "viem";
 import { postToApi } from "./api-client.ts";
 import { signPublishChat, type TypedDataSigner } from "./sign.ts";
 import { redactChatCore, scanForLeaks, type ContextualPiiOptions, type RedactOptions } from "./redact-core.ts";
-import { antigravitySource, claudeCodeSource } from "./sources-core.ts";
+import { antigravitySource, CHAT_SOURCES, claudeCodeSource } from "./sources-core.ts";
 import type { ParsedChat, RedactionSpan, Turn } from "./types.ts";
 
 export function sha256Bytes(bytes: Uint8Array): string {
@@ -316,7 +316,8 @@ export async function exportChatsCore(
   chat: ParsedChat,
   options: RedactOptions & ContextualPiiOptions = {},
 ): Promise<ChatsExport> {
-  const stripped = dropThirdPartyOutput(chat.turns);
+  const source = chat.meta.source === "local-agent" ? "antigravity" : chat.meta.source;
+  const stripped = dropThirdPartyOutput(chat.turns, CHAT_SOURCES[source].localTools);
   const redacted = await redactChatCore({ ...chat, turns: stripped.turns }, options);
   if (redacted.unreviewedTurnIds.length > 0) {
     throw new ChatsRefused(

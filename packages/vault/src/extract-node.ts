@@ -125,7 +125,7 @@ export async function importChat(
   chat: ParsedChat,
   options: ExtractOptions & RedactOptions & ContextualPiiOptions = {},
 ): Promise<ImportChatResult> {
-  importTarget(db, options); // checked before any model call: redaction already costs one, and a mistyped label must cost nothing
+  const { label, title } = importTarget(db, options); // checked before any model call: redaction already costs one, and a mistyped label must cost nothing
   const done = importedMessageIds(db, chat.turns.map((turn) => turn.id));
   const fresh = chat.turns.filter((turn) => !done.has(turn.id));
   const result: ImportChatResult = {
@@ -160,7 +160,11 @@ export async function importChat(
     result.unreviewedTurnIds.push(...redacted.unreviewedTurnIds);
     result.reviewError ??= redacted.reviewError;
   }
-  // Messages with no text and no tool call never go to the model; mark them, so they don't count as new next time.
-  withTransaction(db, () => markMessagesImported(db, chat.meta.chatHash, fresh.map((turn) => turn.id)));
+  withTransaction(db, () => {
+    // Messages with no text and no tool call never go to the model; mark them, so they don't count as new next time.
+    markMessagesImported(db, chat.meta.chatHash, fresh.map((turn) => turn.id));
+    // Nothing new to read (say, the chat is already in another listing): the new listing is still made, so nodes can move to it.
+    if (label && title && !getNodeById(db, label)) upsertNode(db, { id: label, type: "listing", title, synthetic: chat.meta.synthetic, listing: label });
+  });
   return result;
 }

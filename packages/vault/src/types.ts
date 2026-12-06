@@ -57,7 +57,8 @@ export type ChatMetadata = {
   parentConversationId?: string;
   rootConversationId?: string;
   transcriptPath: string;
-  source: "local-agent" | "claude-code";
+  /** The coding agent. Antigravity is `local-agent` here (its chats hash as `antigravity`). */
+  source: "local-agent" | "claude-code" | "codex";
   synthetic: boolean;
 };
 
