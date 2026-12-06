@@ -209,12 +209,14 @@ test("connect refuses or explains every case that can't open the MetaMask page",
 
 test("topup draws on the refill budget with no popup, refuses more than it holds, and leaves the spend cap alone", async () => {
   // Over the budget: the wallet's refill check refuses it before any Hedera transaction is built.
-  await assert.rejects(setup({ budgetHbar: 2 }).buyer.topup(5), /Not topped up: Only 2 HBAR is left in the refill budget/);
-  await assert.rejects(setup().buyer.topup(1), /Not topped up: There's no refill budget/);
+  await assert.rejects(setup({ budgetHbar: 2 }).buyer.topup(5), /Top-up failed: Only 2 HBAR is left in the refill budget/);
+  await assert.rejects(setup().buyer.topup(1), /Top-up failed: There's no refill budget/);
   // Within it, the device refills itself. Topping up isn't a purchase: the cap stays where it was, and still stops a buy above it.
   const refills: number[] = [];
   const refill: Deps["refill"] = async (_file, hbar) => (refills.push(hbar), { txId: "0.0.200@1796500000.000000002", budgetLeftHbar: 2 - hbar });
   const { buyer, state } = setup({ budgetHbar: 2, refill, env: { BUYMYCHAT_MAX_SPEND: "0.10" } });
+  assert.deepEqual(await setup({ pocketTinybars: 10.1e8, refill }).buyer.topup(0.2).then((r) => (r as { balanceHbar: number }).balanceHbar), 10.3);
+  refills.length = 0;
   assert.deepEqual(await buyer.topup(2), {
     name: "buyer.buymychat.eth",
     pocket: "0.0.200",

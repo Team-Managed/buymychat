@@ -521,9 +521,10 @@ export function createBuyer(deps: Deps) {
       done = await (deps.refill ?? refillFromBudget)(file, hbar, { fetchFn: deps.fetchFn });
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
-      throw new Error(`Not topped up: ${why} Call topup without hbar for the MetaMask page, where the owner funds the pocket or sets a bigger budget.`);
+      // A failure while waiting for the receipt may come after the transfer was sent, so the agent checks before a retry.
+      throw new Error(`Top-up failed: ${why} Call balance before trying again. Call topup without hbar for the MetaMask page, where the owner funds the pocket or sets a bigger budget.`);
     }
-    return { name: file.name, pocket: file.pocket, toppedUpHbar: hbar, balanceHbar: before + hbar, budgetLeftHbar: done.budgetLeftHbar, hashscan: `${HASHSCAN_URL}/transaction/${done.txId}` };
+    return { name: file.name, pocket: file.pocket, toppedUpHbar: hbar, balanceHbar: Number((before + hbar).toFixed(8)), budgetLeftHbar: done.budgetLeftHbar, hashscan: `${HASHSCAN_URL}/transaction/${done.txId}` };
   }
 
   return { search, preview, ask, connect, buy, download, purchases, balance, status, topup, api, prices, getJson };
