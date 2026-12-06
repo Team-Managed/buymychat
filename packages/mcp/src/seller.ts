@@ -21,7 +21,7 @@ import {
 import {
   buildPublishBody,
   createBrowserModelCaller,
-  discoverClaudeCodeChats,
+  discoverChats,
   getNodeById,
   importChat,
   ImportRefused,
@@ -41,6 +41,7 @@ import {
   updateNodeTitleAndBody,
   withTransaction,
   type callModel,
+  type SourceId,
 } from "@buymychat/vault";
 import fs from "node:fs";
 import path from "node:path";
@@ -134,18 +135,19 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
   /**
    * Imports the picked chats into a listing: parse, redact on this machine, extract nodes, and save them as proposed.
    * Without chats it lists the project's chats and imports nothing, because every import costs model calls.
+   * Without a source, Claude Code's and Codex's chats are listed together (BMC-78).
    */
-  async function importChats(label: string, title?: string, chats?: string[], folder?: string) {
+  async function importChats(label: string, title?: string, chats?: string[], folder?: string, source?: SourceId) {
     const id = listingLabel(label);
     // Only this project's chats (the repo, its worktrees and subfolders), unless the user names another folder.
     const root = folder ? path.resolve(repo, folder) : repo;
-    const found = discoverClaudeCodeChats({ repoRoot: root }).chats;
+    const found = (await discoverChats({ repoRoot: root, ...(source ? { source } : {}) })).chats;
     if (!chats?.length) {
       const listed = found
         .map((chat) => ({ chat, stat: fs.statSync(chat.transcriptPath) }))
         .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs)
         .slice(0, MAX_LISTED_CHATS)
-        .map(({ chat, stat }) => ({ id: chat.chatHash, lastActive: stat.mtime.toISOString(), sizeKb: Math.round(stat.size / 1024) }));
+        .map(({ chat, stat }) => ({ id: chat.chatHash, source: chat.source, lastActive: stat.mtime.toISOString(), sizeKb: Math.round(stat.size / 1024) }));
       return {
         chats: listed,
         ...(found.length > listed.length ? { more: found.length - listed.length } : {}),
@@ -169,7 +171,7 @@ export function createSeller(deps: SellerDeps, buyer: ReturnType<typeof createBu
       if (!existing && !title?.trim()) throw new Error(`${id} is a new listing, so it needs a title too. Ask the user for one.`);
       const results: Array<Record<string, unknown>> = [];
       for (const chat of picked as Exclude<(typeof picked)[number], string>[]) {
-        const parsed = parseChatFileWithMeta(chat.transcriptPath, { sessionId: chat.sessionId, projectId: chat.projectId, repoRoot: root, synthetic: false, source: "claude-code" });
+        const parsed = parseChatFileWithMeta(chat.transcriptPath, { sessionId: chat.sessionId, projectId: chat.projectId, repoRoot: root, synthetic: false, source: chat.source });
         try {
           // Only messages no earlier import read are redacted and extracted, a chunk at a time (BMC-79), so a chat already
           // imported into another listing costs nothing here: its nodes move with review_move instead.

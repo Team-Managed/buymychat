@@ -130,9 +130,10 @@ server.registerTool(
       title: z.string().max(120).optional().describe("The listing's title. Needed for a new listing; on an existing one it renames the title"),
       chats: z.array(z.string()).max(20).optional().describe("The chat ids to import, as listed by import without chats"),
       folder: z.string().optional().describe("Another project folder to read chats from, only when the user names it"),
+      source: z.enum(["claude-code", "codex", "antigravity"]).optional().describe("Only this coding agent's chats. Leave it out for Claude Code's and Codex's together; Antigravity only when the user asks"),
     },
   },
-  ({ listing, title, chats, folder }) => reply(() => seller.importChats(listing, title, chats, folder)),
+  ({ listing, title, chats, folder, source }) => reply(() => seller.importChats(listing, title, chats, folder, source)),
 );
 
 server.registerTool(
