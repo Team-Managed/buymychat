@@ -239,7 +239,7 @@ export function login(options: LoginOptions): Promise<LoginResult> {
         if (fatal) finish(fatal);
       }
     });
-    const timer = setTimeout(() => finish(new Error("Login timed out. Run vault login again.")), options.timeoutMs ?? 15 * 60_000);
+    const timer = setTimeout(() => finish(new Error("Login timed out. Connect again.")), options.timeoutMs ?? 15 * 60_000);
     function finish(error?: Error) {
       clearTimeout(timer);
       server.close();

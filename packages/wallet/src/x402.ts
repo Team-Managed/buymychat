@@ -33,7 +33,7 @@ export async function createPayment(
   if (options.maxHbar !== undefined && hbar > options.maxHbar) {
     throw new Error(`This request costs ${hbar} HBAR, above the ${options.maxHbar} HBAR cap.`);
   }
-  if (!device.pocket) throw new Error("This device has no pocket yet. Run vault login.");
+  if (!device.pocket) throw new Error("This device has no pocket yet. Fund it on the connect page first.");
   const pocket = await accountOf(device.pocket, options);
   if (!pocket || pocket.balanceHbar < hbar) {
     throw new Error(`The pocket holds ${pocket?.balanceHbar ?? 0} HBAR, less than the ${hbar} HBAR this costs. Run vault refill, or fund it again.`);
@@ -46,7 +46,7 @@ export async function createPayment(
 /** A Hedera client that pays and signs as the pocket, with the device key alone. Close it when done. */
 // Lives here, not in pocket.ts, so the browser entry (browser.ts re-exports this file) pulls in no Node module.
 export function deviceClient(device: DeviceFile): Client {
-  if (!device.pocket) throw new Error("This device has no pocket yet. Run vault login.");
+  if (!device.pocket) throw new Error("This device has no pocket yet. Fund it on the connect page first.");
   return Client.forTestnet().setOperator(AccountId.fromString(device.pocket), PrivateKey.fromStringECDSA(device.privateKey.slice(2)));
 }
 
