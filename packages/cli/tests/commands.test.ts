@@ -8,6 +8,7 @@ import { SIGNED_TYPES, SIGNING_DOMAIN } from "@buymychat/vault";
 import { recoverTypedDataAddress } from "viem";
 import { encodePaymentRequiredHeader, encodePaymentResponseHeader } from "@x402/core/http";
 import type { PaymentPayload } from "@x402/core/types";
+import { BROKER } from "buymychat-mcp/buyer";
 import { cliWords, createSession, priceArgv, type Context } from "../src/commands.ts";
 
 // A stand-in API, ENS and mirror node: one listing selling an Ask at $0.01 and Chats at $1, with 1 HBAR = $0.05.
@@ -53,7 +54,8 @@ function setup(options: { answer?: boolean; env?: NodeJS.ProcessEnv; owned?: boo
   };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bmc-cli-"));
   const ctx: Context = {
-    ens: { text: async (name, key) => (name === LISTING ? (records[key] ?? null) : null), address: async (name) => (name === "seller.buymychat.eth" ? WALLET : null) },
+    // Asks go to the Broker (BMC-92): here it answers at the same stand-in route and is paid at the same address.
+    ens: { text: async (name, key) => (name === LISTING || name === BROKER ? (records[key] ?? null) : null), address: async (name) => (name === "seller.buymychat.eth" || name === BROKER ? WALLET : null) },
     fetchFn,
     env: { BUYMYCHAT_API_URL: API, ...options.env },
     device: () => device,
@@ -73,12 +75,12 @@ function setup(options: { answer?: boolean; env?: NodeJS.ProcessEnv; owned?: boo
 
 test("ask shows the exact HBAR price and pays only after a yes; --yes skips the question", async () => {
   const declined = setup({ answer: false });
-  await assert.rejects(declined.session.run(["ask", LISTING, "How do I pay?"]), /Not paid/);
-  assert.deepEqual(declined.state.asked, [`Pay 0.2 HBAR from this device's pocket for an Ask of ${LISTING}?`]);
+  await assert.rejects(declined.session.run(["ask", "How do I pay?"]), /Not paid/);
+  assert.deepEqual(declined.state.asked, ["Pay 0.2 HBAR from this device's pocket for the Broker's answer across all listings?"]);
   assert.equal(declined.state.payments, 0);
 
   const { session, state } = setup();
-  assert.equal(await session.run(["ask", LISTING, "How do I pay?", "--yes"]), 0);
+  assert.equal(await session.run(["ask", "How do I pay?", "--yes"]), 0);
   assert.deepEqual(state.asked, []);
   assert.equal(state.payments, 1);
   assert.doesNotMatch(state.printed.join("\n"), /\u001b\]52/); // a seller's escape code never reaches the terminal
@@ -88,8 +90,8 @@ test("ask shows the exact HBAR price and pays only after a yes; --yes skips the 
 
 test("the session's spend cap counts every purchase, and its error speaks to CLI users", async () => {
   const { session, state } = setup({ env: { BUYMYCHAT_MAX_SPEND: "0.01" } });
-  await session.run(["ask", LISTING, "One", "--yes"]);
-  const error = await session.run(["ask", LISTING, "Two", "--yes"]).catch((e: Error) => e);
+  await session.run(["ask", "One", "--yes"]);
+  const error = await session.run(["ask", "Two", "--yes"]).catch((e: Error) => e);
   assert.match(cliWords(String((error as Error).message)), /over its \$0\.01 cap \(BUYMYCHAT_MAX_SPEND\)\. Run again with a higher BUYMYCHAT_MAX_SPEND/);
   assert.equal(state.payments, 1);
 });
@@ -221,4 +223,10 @@ test("project create builds the project's records with the seller as first membe
   assert.deepEqual(signed, [`Create the project tools.seller.buymychat.eth (1 call) from ${WALLET}`]);
   assert.deepEqual(asked, [`${API}/api/l/tools.seller.buymychat.eth`]);
   fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("asking one listing explains that Asks go through the Broker, and pays nothing (BMC-92)", async () => {
+  const { session, state } = setup();
+  await assert.rejects(session.run(["ask", LISTING, "How do I pay?", "--yes"]), /Asks are sold through the Broker[\s\S]*buymychat ask "How do I pay\?"[\s\S]*buy .* pack/);
+  assert.equal(state.payments, 0);
 });

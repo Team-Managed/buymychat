@@ -10,7 +10,7 @@
 .hero-copy h1,.hero-copy h1 em,.hero-copy .hero-lede{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif}
 .hero-copy h1{font-size:clamp(38px,4.4vw,58px);line-height:1.05;letter-spacing:-.04em}
 .hero-copy h1 em{font-style:normal}
-.hero-copy .hero-lede{max-width:520px;margin:20px 0 28px;font-size:16px;line-height:1.6}
+.hero-copy .hero-lede{max-width:520px;margin:20px auto 28px;color:var(--brand-red);font-size:clamp(18px,1.6vw,22px);font-weight:700;line-height:1.4}
 .hero-copy .hero-command{margin-top:22px}
 .hero-actions{justify-content:center}
 .hero-agent-inline{display:inline-flex;align-items:center;gap:10px;vertical-align:baseline;color:var(--mint-pale)}
@@ -54,3 +54,4 @@
   .home-page .built-on-group{gap:12px}
   .home-page .built-on-group ul{gap:10px 14px}
 }
+

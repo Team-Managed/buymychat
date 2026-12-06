@@ -10,7 +10,7 @@ import { maxSpendUsd } from "@/lib/api";
 
 export const metadata: Metadata = {
   title: "Listings · BuyMyChat",
-  description: "Browse listings and buy an Ask, a Pack or the Chats from their sellers.",
+  description: "Browse listings, buy a Pack or the Chats from their sellers, or ask the Broker.",
 };
 
 // ?q= searches node titles, ?seller= (or ?owner=, its other name) and ?project= filter, the same as GET /api/listings.
@@ -33,7 +33,7 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
           <div>
             <p className={styles.kicker}>LISTINGS</p>
             <h1>Useful work,<br /><em>already figured out.</em></h1>
-            <p className={styles.lede}>Browse real published listings. Preview the graph, then buy an Ask, the Pack or the Chats on its listing page.</p>
+            <p className={styles.lede}>Browse real published listings. Preview the graph, then buy the Pack or the Chats on its listing page, or ask the Broker.</p>
           </div>
           <a className={styles.sellLink} href="/sell">Have build chats to share? <span>Start selling ↗</span></a>
         </header>

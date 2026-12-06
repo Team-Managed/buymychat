@@ -51,9 +51,8 @@ async function prices(listing: string) {
  * The paid route for one product on our own API: an Ask is a POST with the question, a Pack or Chats a GET. Never the
  * listing's ENS url record, which the seller writes freely and could point anywhere.
  */
-function paidRoute(origin: string, listing: string, product: "ask" | "pack" | "chats") {
-  const url = `${origin}/api/l/${listing}/${product}`;
-  return product === "ask" ? { method: "POST", url, body: { question: "<your question>" } } : { method: "GET", url };
+function paidRoute(origin: string, listing: string, product: "pack" | "chats") {
+  return { method: "GET", url: `${origin}/api/l/${listing}/${product}` };
 }
 
 function server(origin: string): McpServer {
@@ -146,15 +145,15 @@ function server(origin: string): McpServer {
   mcp.registerTool(
     "how_to_buy",
     {
-      description: `How to buy one product of a listing: its paid route, its USD price, and three ways to pay (the buymychat-mcp package, the buymychat CLI, or x402 directly). It never pays. Ask is one answered question, Pack all the nodes as one file, Chats the redacted full chats. ${FREE}`,
-      inputSchema: { listing, product: z.enum(["ask", "pack", "chats"]) },
+      description: `How to buy a listing's Pack (all its nodes as one file) or Chats (the redacted full chats): the paid route, the USD price, and three ways to pay (the buymychat-mcp package, the buymychat CLI, or x402 directly). It never pays. Questions are sold only through the broker, which buys answers from the best listings: POST /api/broker/ask, or ask({ question }) in buymychat-mcp. ${FREE}`,
+      inputSchema: { listing, product: z.enum(["pack", "chats"]) },
     },
     async ({ listing: name, product }) => {
       const page = await loadListing(name);
       if (page.state !== "published") return refusal(page, name.trim().toLowerCase());
       if (!page.ens) return { isError: true, content: [{ type: "text" as const, text: "ENS couldn't be read just now, so the price isn't known. Try again." }] };
       const usd = page.prices[product];
-      if (usd === null) return { isError: true, content: [{ type: "text" as const, text: `${page.name} doesn't sell ${product === "ask" ? "Asks" : product === "pack" ? "a Pack" : "Chats"} right now. Call listing to see what it sells.` }] };
+      if (usd === null) return { isError: true, content: [{ type: "text" as const, text: `${page.name} doesn't sell ${product === "pack" ? "a Pack" : "Chats"} right now. Call listing to see what it sells.` }] };
       const route = paidRoute(origin, page.name, product);
       return reply({
         listing: page.name,
@@ -168,12 +167,12 @@ function server(origin: string): McpServer {
             way: "buymychat-mcp, for any MCP client",
             // Any name works; buymychat may already be this hosted server, and the package does everything it does.
             install: "claude mcp add buymychat-local -- npx -y buymychat-mcp",
-            then: product === "ask" ? `ask({ listing: "${page.name}", question })` : `buy({ listing: "${page.name}", product: "${product}" })`,
+            then: `buy({ listing: "${page.name}", product: "${product}" })`,
             note: "Connect once with MetaMask (a free <label>.buymychat.eth name and a small Hedera pocket); it then pays from the pocket under a spend cap, and checks the price against ENS first.",
           },
           {
             way: "buymychat CLI",
-            command: product === "ask" ? `npx -y buymychat ask ${page.name} "<question>"` : `npx -y buymychat buy ${page.name} ${product}`,
+            command: `npx -y buymychat buy ${page.name} ${product}`,
           },
           {
             way: "x402 directly, for an agent with its own Hedera account",

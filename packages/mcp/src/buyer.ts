@@ -394,12 +394,13 @@ export function createBuyer(deps: Deps) {
     return new Error(`${name} answered HTTP ${response.status}${why}.`);
   }
 
-  async function ask(question: string, listing?: string) {
+  /** One question, answered by the Broker from the best listings (BMC-92): listings sell Asks only to the Broker. */
+  async function ask(question: string) {
     const q = question.trim();
     if (!q) throw new Error("Ask a question.");
     if (q.length > MAX_QUESTION_CHARS) throw new Error(`A question may be at most ${MAX_QUESTION_CHARS} characters; this one has ${q.length}.`);
-    const name = listing ? listingName(listing) : BROKER;
-    const sale: Sale = { name, payee: listing ? sellerOf(name) : BROKER, product: "ask" };
+    const name = BROKER;
+    const sale: Sale = { name, payee: BROKER, product: "ask" };
     const init = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: q }) };
     const { response, paid } = await payFor(`${await urlRecord(name)}/ask`, init, sale);
     if (!response.ok) throw await failure(response, name);

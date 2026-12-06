@@ -12,14 +12,14 @@ import { HttpError } from "./auth.ts";
 import type { Sql } from "./db.ts";
 import { ANSWER_MODEL, ANSWER_SCHEMA, MAX_QUESTION_CHARS } from "./knowledge.ts";
 import { hbar, recordEntries, REFUND_NOTE, submitPending, type LedgerEntry } from "./ledger.ts";
-import { offerFor, sell, usdToTinybars, type Offer, type Paid, type PaidDeps } from "./paid.ts";
+import { BROKER_HEADER, offerFor, sell, usdToTinybars, type Offer, type Paid, type PaidDeps } from "./paid.ts";
 import { respond } from "./publish.ts";
 import { rankListings } from "./store.ts";
 
 // The broker (BMC-15, Agent context 7.5), the agent we submit for Hedera's Most Profitable Agent prize. A buyer pays it
 // through x402 for one question. It ranks the published listings by title, buys one answer from each of the best
 // from its own Hedera account, merges them into one cited answer and keeps the difference. It buys over HTTP from
-// /api/l/<name>/ask like any outside agent, so every ask is a real x402 payment on Hedera.
+// /api/l/<name>/ask over x402 with its broker key (BMC-92: only the broker may), so every ask is a real payment on Hedera.
 // Imported as @buymychat/agents/broker, so free routes never load the Hedera SDK.
 
 /** The broker's ENS name. Its eth.buymychat.price is what a buyer pays; its ETH address must be the broker's own account. */
@@ -122,10 +122,11 @@ export function brokerPrice(floor: { amount: bigint; priceUsd: string }, asks: A
   return amount > floor.amount ? { amount, priceUsd: toUsd(usd > toUnits(floor.priceUsd) ? usd : toUnits(floor.priceUsd)) } : floor;
 }
 
+// Listings sell Asks only to the broker (BMC-92), so every request to one carries the broker's key.
 const postQuestion = (deps: BrokerDeps, url: string, question: string, timeoutMs: number, headers: Record<string, string> = {}) =>
   (deps.fetchFn ?? fetch)(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...headers },
+    headers: { "Content-Type": "application/json", ...(deps.brokerKey ? { [BROKER_HEADER]: deps.brokerKey } : {}), ...headers },
     body: JSON.stringify({ question }),
     signal: AbortSignal.timeout(timeoutMs),
   });

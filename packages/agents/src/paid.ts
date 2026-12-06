@@ -1,4 +1,5 @@
 import "server-only";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { DOWNLOAD_HEADERS, SIGNATURE_MAX_AGE_SECONDS, SIGNED_TYPES, SIGNING_DOMAIN, type OpenAiClientOptions } from "@buymychat/vault";
 import {
   FacilitatorResponseError,
@@ -159,7 +160,30 @@ export type PaidDeps = {
   openAi?: OpenAiClientOptions;
   /** Finds the paying pocket's device, so a sale records the buyer's wallet (BMC-76). Without it, none is recorded. */
   accountAlias?: AccountAlias;
+  /** brokerAskKey(): Asks are sold only through the broker (BMC-92). Null or missing sells no Ask at all. */
+  brokerKey?: string | null;
 };
+
+/** The header the broker sends to a listing's Ask route (BMC-92). */
+export const BROKER_HEADER = "BuyMyChat-Broker";
+
+/**
+ * The key that proves an Ask request comes from our broker (BMC-92). It's derived from the broker's own server secret,
+ * so there's no extra setting, and it never leaves the server. Null when the broker's key isn't set.
+ */
+export function brokerAskKey(env: NodeJS.ProcessEnv = process.env): string | null {
+  const key = env.BROKER_PRIVATE_KEY?.trim();
+  return key ? createHmac("sha256", key).update("buymychat:broker-ask").digest("hex") : null;
+}
+
+function fromBroker(request: Request, key: string | null | undefined): boolean {
+  const sent = Buffer.from(request.headers.get(BROKER_HEADER) ?? "");
+  return Boolean(key) && sent.length === Buffer.byteLength(key!) && timingSafeEqual(sent, Buffer.from(key!));
+}
+
+/** What anyone but the broker gets from a listing's Ask route: the way to ask instead, before any 402. */
+export const ASK_THROUGH_BROKER =
+  "Asks are sold through the broker: POST /api/broker/ask with { question } (or ask in the MCP or CLI without a listing). It buys answers from the best listings and pays their sellers. This listing's Pack and Chats are sold here directly.";
 
 /**
  * Free checks, before anyone is asked to pay: a bad question, an unpublished listing or a missing ENS record gets
@@ -409,6 +433,8 @@ async function downloadAgain(request: Request, listing: string, product: Product
 
 /** The whole paid route: free checks, then the 402 or the verified sale. A Pack or Chats bought before come free. */
 export async function handlePaid(request: Request, name: string, product: Product, deps: PaidDeps): Promise<Response> {
+  // Only the broker buys Asks (BMC-92), so nobody else is ever offered a 402 for one.
+  if (product === "ask" && !fromBroker(request, deps.brokerKey)) return Response.json({ error: ASK_THROUGH_BROKER }, { status: 403 });
   // Asks are never served again: each Ask is a new question.
   if (product !== "ask") {
     const again = await downloadAgain(request, name.toLowerCase(), product, deps);

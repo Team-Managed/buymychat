@@ -25,8 +25,7 @@ npx buymychat connect                   # to buy; add --claim alice (or --name a
 ```sh
 npx buymychat search "x402 hedera"
 npx buymychat preview x402-hedera-blocky402.kunal.buymychat.eth
-npx buymychat ask x402-hedera-blocky402.kunal.buymychat.eth "Why does a new pocket's first payment fail?"
-npx buymychat ask "How do I pay x402 on Hedera?"            # the Broker asks across all listings
+npx buymychat ask "How do I pay x402 on Hedera?"            # the Broker buys answers from the best listings
 npx buymychat buy x402-hedera-blocky402.kunal.buymychat.eth pack
 ```
 

@@ -4,10 +4,12 @@ import type { Prices } from "./listing-data";
 import { usdLabel } from "@/lib/listing-ens";
 
 // The one place this page puts its buy buttons: BMC-43's buy panel, which onboards when the wallet isn't ready.
-// A product shows only when it has a price on ENS (Agent context 7.8): null hides it in the panel.
+// A product shows only when it has a price on ENS (Agent context 7.8): null hides it in the panel. Asks are sold
+// through the broker (BMC-92), so a listing with an Ask price points there instead of asking it directly.
 export default function ListingBuy({ listing, synthetic, prices, maxSpendUsd }: { listing: string; synthetic: boolean; prices: Prices; maxSpendUsd: number }) {
-  if (!prices.ask && !prices.pack && !prices.chats) {
-    return <EmptyState title="Nothing for sale right now" description="This listing has no prices on ENS at the moment, so it can't be bought. Its graph stays free to browse." />;
+  const askBroker = prices.ask ? <p><a href="/listings#broker">Ask the broker →</a></p> : null;
+  if (!prices.pack && !prices.chats) {
+    return askBroker ?? <EmptyState title="Nothing for sale right now" description="This listing has no prices on ENS at the moment, so it can't be bought. Its graph stays free to browse." />;
   }
   return (
     <div>
@@ -15,11 +17,12 @@ export default function ListingBuy({ listing, synthetic, prices, maxSpendUsd }: 
         listing={listing}
         synthetic={synthetic}
         maxSpendUsd={maxSpendUsd}
-        askPrice={usdLabel(prices.ask)}
+        askPrice={null}
         packPrice={usdLabel(prices.pack)}
         chatsPrice={usdLabel(prices.chats)}
-        title={prices.chats ? "Ask, or buy the Pack or the Chats" : undefined}
+        title={`Buy ${[prices.pack && "the Pack", prices.chats && "the Chats"].filter(Boolean).join(" or ")}`}
       />
+      {askBroker}
     </div>
   );
 }
