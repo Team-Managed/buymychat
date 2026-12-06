@@ -5,8 +5,8 @@ export function SiteNav() {
   return (
     <header className="home-nav wrap sharedHomeNav">
         <a className="home-brand" href="/" aria-label="BuyMyChat home">
-          <img src="/brand/app-icon.svg" alt="" />
-          <span>buymychat<span className="home-brand-dot">.</span></span>
+          <img src="/brand/app-icon.svg" alt="" aria-hidden="true" width="64" height="64" />
+          <span>BuyMyChat</span>
         </a>
         <nav aria-label="Main navigation">
           <a href="/listings">Listings</a>
@@ -28,7 +28,7 @@ export function SiteFooter() {
           <div className="footer-top">
             <div className="footer-brand-col">
               <a className="home-brand" href="/">
-                <img src="/brand/app-icon.svg" alt="" />
+                <img src="/brand/wordmark-light.svg" alt="BuyMyChat" width="420" height="76" />
               </a>
               <p>Sell what your coding-agent chats learned before they expire. Agents buy it with x402 on Hedera.</p>
             </div>
@@ -52,7 +52,6 @@ export function SiteFooter() {
           </div>
           <div className="footer-bottom">
             <span>© {new Date().getFullYear()} BuyMyChat · Built from our own project chats</span>
-            <a href="/listings">Explore <span>↗</span></a>
           </div>
         </div>
         <HeroPixelBridge side="right" />
