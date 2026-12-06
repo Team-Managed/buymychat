@@ -32,10 +32,12 @@ export function installPack(
   const file = path.join(folder, claude ? "SKILL.md" : `${name}.md`);
   const reference = path.join(folder, claude ? "reference.md" : `${name}.reference.md`);
   const json = path.join(folder, claude ? "pack.json" : `${name}.json`);
-  const listed = (pack.json as { nodes?: unknown } | null)?.nodes;
-  const nodes = Array.isArray(listed) ? (listed as Array<{ id: string; type: string; title: string }>) : [];
+  const { nodes: listed, excerpts } = (pack.json ?? {}) as { nodes?: unknown; excerpts?: unknown };
+  const nodes = Array.isArray(listed) ? (listed as Array<{ id: string; type: string; title: string; body?: string }>) : [];
+  // The Pack's quotes, for Key facts: a URL often survives only in what was said.
+  const quotes = Array.isArray(excerpts) ? (excerpts as Array<{ nodeId: string; text: string }>).filter((quote) => typeof quote?.text === "string") : [];
   fs.mkdirSync(folder, { recursive: true });
-  fs.writeFileSync(file, skillSummary({ ...pack, nodes }, path.basename(reference)));
+  fs.writeFileSync(file, skillSummary({ ...pack, nodes, quotes }, path.basename(reference)));
   fs.writeFileSync(reference, skillReference(pack.markdown, pack));
   fs.writeFileSync(json, JSON.stringify(pack.json, null, 2));
   if (claude) return { agent, name, file, reference, json };

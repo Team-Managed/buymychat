@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { detectAgent, installPack, skillName, SKILL_SUMMARY_MAX_CHARS, withSkillHeader } from "../src/index.ts";
+import { detectAgent, installPack, keyFacts, skillName, SKILL_SUMMARY_MAX_CHARS, withSkillHeader } from "../src/index.ts";
 
 const pack = (listing: string) => ({ listing, title: "x402 on Hedera", synthetic: false, markdown: "# x402 on Hedera\n\nBody.\n", json: { listing } });
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "bmc-pack-"));
@@ -76,4 +76,31 @@ test("SKILL.md stays a short summary on a 231-node listing, and the full Pack go
   // A huge seller title, or a node list that isn't a list, still fits.
   const odd = installPack(tmp(), { listing: "odd.kunal.buymychat.eth", title: "t".repeat(5_000), synthetic: false, markdown, json: { nodes: "not a list" } }, "claude-code");
   assert.ok(fs.readFileSync(odd.file, "utf8").length <= SKILL_SUMMARY_MAX_CHARS);
+});
+
+test("Key facts pull URLs, packages with versions, Hedera ids and env var names, each once with its node, and lead the summary", () => {
+  // The same kinds of facts the real x402-hedera-blocky402 listing carries; its paid bodies stay out of the repo.
+  const nodes = [
+    { id: "d1", type: "decision", title: "Pin the x402 packages", body: "Use @x402/core@~2.33.0 and @x402/hedera@~2.33.0. Later notes say @x402/core alone." },
+    { id: "f1", type: "fix", title: "Fund the pocket first", body: "Set BROKER_ACCOUNT_ID, then pay from 0.0.11741196." },
+    { id: "f2", type: "fix", title: "Same package again", body: "Upgrade @x402/core@~2.33.0." },
+    { id: "x1", type: "file", title: "src/paid.ts", body: "https://not-a-fact.example from a file node" },
+  ];
+  const quotes = [{ nodeId: "f1", text: "the mirror is https://testnet.mirrornode.hedera.com/api/v1." }];
+  assert.deepEqual(keyFacts(nodes, quotes), [
+    { fact: "@x402/core@~2.33.0", nodeId: "d1" },
+    { fact: "@x402/hedera@~2.33.0", nodeId: "d1" },
+    { fact: "0.0.11741196", nodeId: "f1" },
+    { fact: "BROKER_ACCOUNT_ID", nodeId: "f1" },
+    { fact: "https://testnet.mirrornode.hedera.com/api/v1", nodeId: "f1" },
+  ]);
+
+  const dir = tmp();
+  fs.mkdirSync(path.join(dir, ".claude"));
+  const many = Array.from({ length: 231 }, (_, i) => ({ id: `n${i}`, type: ["decision", "dead_end", "fix"][i % 3]!, title: `Step ${i} of the work`, body: `Set ENV_NUMBER_${i} and use @scope/pkg${i}@1.0.${i}.` }));
+  const installed = installPack(dir, { listing: "x402.kunal.buymychat.eth", title: "x402", synthetic: false, markdown: "# x402\n", json: { nodes: [...nodes, ...many], excerpts: quotes } });
+  const summary = fs.readFileSync(installed.file, "utf8");
+  assert.ok(summary.length <= SKILL_SUMMARY_MAX_CHARS, `${summary.length} characters`);
+  assert.ok(summary.indexOf("## Key facts") < summary.indexOf("## Decisions"), "Key facts come first");
+  assert.match(summary, /- `@x402\/core@~2\.33\.0` \[node:d1\]/);
 });
