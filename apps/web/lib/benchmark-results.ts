@@ -1,6 +1,7 @@
 export const PACK_BENCHMARK = {
   date: "December 6, 2026",
-  // Token and time numbers come from one of the five tasks; the suite* numbers cover all five.
+  // suite* numbers cover all five tasks (benchmarks/bmc-32/results.json, "suite"). cold and pack below are the
+  // featured task alone, the one task of five where the Pack also saved tokens and time.
   featuredTask: "Hedera wallet flow",
   featuredRunsPerCondition: 3,
   suiteTasks: 5,
@@ -9,6 +10,14 @@ export const PACK_BENCHMARK = {
   suiteAreas: 5,
   suiteRunsPerCondition: 15,
   suitePackActivationPct: 100,
+  suiteMedianTokens: {
+    cold: 283_083,
+    pack: 406_079,
+  },
+  suiteMedianSeconds: {
+    cold: 76.4,
+    pack: 92,
+  },
   suiteMeanWebSearches: {
     cold: 1.67,
     pack: 0.8,
