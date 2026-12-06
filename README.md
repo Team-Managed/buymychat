@@ -181,6 +181,22 @@ Sign that payment with any x402 client for Hedera, pointed at the facilitator `h
 
 **Revenue so far is ours.** As of Dec 6, 13:30 IST, the live listing has five sales: four Asks and one Pack, 6.52 HBAR in total, made on Dec 5. All five are our own test buys, paid from our own pockets to our own seller name. There's no outside revenue yet, and the broker hasn't sold a paid answer yet.
 
-## Status
+## Live links
 
-Work is tracked in Linear, in the BuyMyChat workspace (team `BMC`). Live demo, HashScan ledger, HCS topics, ENS names and the demo video will be linked here before submission.
+Everything runs on testnets: Hedera testnet for payments, Sepolia for ENS.
+
+- **The app and its API:** [buymychat.vercel.app](https://buymychat.vercel.app), and the hosted MCP at `https://buymychat.vercel.app/api/mcp`.
+- **ENS names (Sepolia):**
+  - [`kunal.buymychat.eth`](https://sepolia.app.ens.domains/kunal.buymychat.eth), a seller name. It resolves to `0x99230d725DaEFb3571917661755feBB309822ECb`, and every sale of Kunal's listings pays that address.
+  - [`x402-hedera-blocky402.kunal.buymychat.eth`](https://sepolia.app.ens.domains/x402-hedera-blocky402.kunal.buymychat.eth), our live listing, with its prices in `eth.buymychat.ask_price` and `pack_price`.
+  - [`buymychat.kunal.buymychat.eth`](https://sepolia.app.ens.domains/buymychat.kunal.buymychat.eth), the project for this codebase. Its `eth.buymychat.members` is `kunal.buymychat.eth,tyra.buymychat.eth`.
+  - [`broker.buymychat.eth`](https://sepolia.app.ens.domains/broker.buymychat.eth), the broker. It resolves to `0x0bF46da0c6b846AfFE63C6F4A00740bD73f03eA8`.
+- **HashScan (Hedera testnet):**
+  - [`0.0.11738850`](https://hashscan.io/testnet/account/0.0.11738850), the Hedera account of `kunal.buymychat.eth`'s address, where sales land now.
+  - [`0.0.11712677`](https://hashscan.io/testnet/account/0.0.11712677), where the five sales of Dec 5 landed, before sales moved to the seller name's address.
+  - [`0.0.11702582`](https://hashscan.io/testnet/account/0.0.11702582), the broker's account, the Hedera account of `broker.buymychat.eth`'s address.
+  - [`0.0.11744516`](https://hashscan.io/testnet/topic/0.0.11744516), the broker's HCS ledger topic.
+- **Sales with HashScan links:** [`/api/sales`](https://buymychat.vercel.app/api/sales).
+
+Both addresses above were checked against ENS on Sepolia, and both Hedera accounts against the mirror node, on Dec 6.
+
