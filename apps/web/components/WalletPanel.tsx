@@ -26,6 +26,8 @@ export const WALLET_CHANGED = "buymychat:wallet-changed";
 
 // The first top-up creates the pocket's Hedera account and pays for its recovery allowance.
 const MIN_FIRST_TOP_UP_HBAR = 2;
+/** What the top-up offers: an Ask (~1 HBAR) and a Pack (~5 HBAR) with room to spare, after the ~1 HBAR allowance. */
+const DEFAULT_TOP_UP_HBAR = 10;
 const FAUCET = "https://portal.hedera.com/faucet";
 
 function hbarValue(hbar: number) {
@@ -138,16 +140,20 @@ function Purchases({ pocket }: { pocket: string }) {
 /**
  * The wallet panel: everyone's onboarding (Agent context §7.12, §7.16). Connect MetaMask, connect this browser, then
  * top up its pocket to buy. A <label>.buymychat.eth name is needed only to sell (BMC-90): a wallet that has one gets
- * it back from the API, and otherwise the panel offers to claim one. Each step is skipped once done.
+ * it back from the API, and otherwise the panel offers to claim one, only when opened to sell. Each step is skipped
+ * once done: a funded pocket skips the top-up unless a purchase needs more.
  */
 export default function WalletPanel({
   onClose,
   onReady,
   requiredHbar = null,
+  purpose = "buy",
 }: {
   onClose: () => void;
   onReady?: () => void;
   requiredHbar?: number | null;
+  /** "sell" (the /sell page) also offers the name step; anything else only connects and tops up. */
+  purpose?: "buy" | "sell";
 }) {
   const [wallet, setWallet] = useState<Address | null>(null);
   const [device, setDevice] = useState<BrowserDevice | null>(null);
@@ -155,7 +161,8 @@ export default function WalletPanel({
   const [pocket, setPocket] = useState<BrowserPocketStatus | null>(null);
   const [nameMode, setNameMode] = useState<"claim" | "have">("claim");
   const [label, setLabel] = useState("");
-  const [amount, setAmount] = useState(String(MIN_FIRST_TOP_UP_HBAR));
+  const [amount, setAmount] = useState(String(DEFAULT_TOP_UP_HBAR));
+  const [topUpOpen, setTopUpOpen] = useState(false);
   const [budget, setBudget] = useState("1");
   const [busy, setBusy] = useState("loading");
   const [notice, setNotice] = useState("");
@@ -208,11 +215,14 @@ export default function WalletPanel({
   const ready = connected && Boolean(pocket?.pocket) && hasRecovery && enough;
   const minTopUp = pocket?.pocket ? 0.1 : MIN_FIRST_TOP_UP_HBAR;
   const named = connected && Boolean(device?.name);
+  const selling = purpose === "sell";
+  const funded = Boolean(pocket?.pocket) && hasRecovery && balance > 0;
+  const showTopUp = !funded || !enough || topUpOpen;
   const steps: Array<{ label: string; detail: string; done: boolean; logo?: PartnerName }> = [
     { label: "Connect", detail: "MetaMask", done: Boolean(wallet), logo: "metamask" },
     { label: "Connect", detail: "this browser", done: connected },
     { label: "Top up", detail: "to buy, on Hedera", done: connected && Boolean(pocket?.pocket) && hasRecovery, logo: "hedera" },
-    { label: "Your name", detail: "to sell, on ENS", done: named, logo: "ens" },
+    ...(selling ? [{ label: "Your name", detail: "to sell, on ENS", done: named, logo: "ens" as const }] : []),
   ];
 
   const connectWallet = () => run("wallet", async () => setWallet(await connectMetaMask()));
@@ -336,7 +346,7 @@ export default function WalletPanel({
             <p className={styles.intro}>One MetaMask signature, no fee.</p>
             <button type="button" className={styles.primary} onClick={connectBrowser} disabled={Boolean(busy)}>{busy === "browser" ? "Connecting…" : "Connect this browser"}</button>
           </div>
-        ) : (
+        ) : !showTopUp ? null : (
           <div className={styles.block}>
             {requiredHbar !== null && !enough ? <p className={styles.lowBalance}>This purchase needs {formatHbar(requiredHbar)}. The pocket has {formatHbar(balance)}.</p> : null}
             <p className={styles.intro}>Top up this browser&apos;s pocket from MetaMask. It pays for your Asks, Packs and Chats. Keep it small: its key lives in this browser.</p>
@@ -358,7 +368,7 @@ export default function WalletPanel({
           </div>
         )}
 
-        {connected && device && !device.name ? (
+        {selling && connected && device && !device.name ? (
           <div className={styles.block}>
             <p className={styles.kicker}>TO SELL, GET A NAME</p>
             <div className={styles.tabs} role="group" aria-label="Your ENS name">
@@ -387,7 +397,8 @@ export default function WalletPanel({
         {connected && device ? (
           <div className={styles.summary}>
             {device.name ? <p>Sales are paid to {device.name}: <code>{owner}</code></p> : <p>Wallet <code>{owner}</code></p>}
-            <p>This browser <code>{shortenAddress(device.address)}</code> · <PartnerLogo name="hedera" size={13} /> pocket {pocket?.pocket ? <><code>{pocket.pocket}</code> · <strong>{formatHbar(balance)}</strong></> : "not topped up yet"}</p>
+            <p>This browser <code>{shortenAddress(device.address)}</code> · <PartnerLogo name="hedera" size={13} /> pocket {pocket?.pocket ? <><code>{pocket.pocket}</code> · <strong>{formatHbar(balance)}</strong></> : "not topped up yet"}
+              {!showTopUp ? <> · <button type="button" className={styles.link} onClick={() => setTopUpOpen(true)} disabled={Boolean(busy)}>Top up more</button></> : null}</p>
             {pocket?.pocket && hasRecovery && walletMatches ? (
               <div className={styles.actions}>
                 <label className={styles.amount}>

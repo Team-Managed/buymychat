@@ -10,7 +10,7 @@ import { createSeller } from "./seller.ts";
 // It is a device (§7.15): its own key in ~/.config/buymychat/mcp.json (or <BUYMYCHAT_DEVICE>.json) and its own pocket
 // on Hedera testnet. stdout carries the MCP protocol, so nothing in this process may print to it: log to stderr only.
 
-const server = new McpServer({ name: "buymychat", version: "0.1.1" });
+const server = new McpServer({ name: "buymychat", version: "0.1.2" });
 const deps = { ens: sepoliaEns(), fetchFn: fetch, env: process.env, deviceName: deviceName(process.env) };
 const buyer = createBuyer(deps);
 const seller = createSeller(deps, buyer);

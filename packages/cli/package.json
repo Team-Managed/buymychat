@@ -1,6 +1,6 @@
 {
   "name": "buymychat",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "BuyMyChat from the terminal: sell what you learned with your coding agent, and buy what others learned, paid in HBAR over x402 on Hedera testnet.",
   "keywords": [

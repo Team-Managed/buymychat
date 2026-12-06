@@ -80,7 +80,7 @@ export default function SellerDashboard() {
         )}
       </section>
 
-      {showWallet ? <WalletPanel onClose={() => setShowWallet(false)} onReady={() => setShowWallet(false)} /> : null}
+      {showWallet ? <WalletPanel purpose="sell" onClose={() => setShowWallet(false)} onReady={() => setShowWallet(false)} /> : null}
     </main>
   );
 }
