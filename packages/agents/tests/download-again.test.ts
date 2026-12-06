@@ -47,12 +47,12 @@ async function setup() {
 function publish(sql: Awaited<ReturnType<typeof testSql>>, body: string) {
   return replaceListing(sql, {
     seller: "kunal.buymychat.eth",
-    featureId: "f-x402",
+    label: "f-x402",
     project: "buymychat.kunal.buymychat.eth",
     listing: LISTING,
     synthetic: false,
     contentHash: "0xabc",
-    nodes: [{ id: "f-x402", type: "feature", title: "x402 on Hedera", body, data: {}, createdAt: at }],
+    nodes: [{ id: "f-x402", type: "listing", title: "x402 on Hedera", body, data: {}, createdAt: at }],
     edges: [],
     provenance: [],
   });
@@ -154,7 +154,7 @@ test("any connected device of the buying wallet downloads the Pack again, free, 
   const again = await handlePaid(packRequest(await signDownload(LISTING, "pack", BROWSER)), LISTING, "pack", d);
   const pack = await again.json();
   assert.equal(again.status, 200, JSON.stringify(pack));
-  assert.equal(pack.feature.body, "PAID BODY v2");
+  assert.equal(pack.body, "PAID BODY v2");
   assert.deepEqual(calls, [], "no payment was asked for");
   assert.equal(again.headers.get("PAYMENT-RESPONSE"), null);
   // Upper case in the path, as the route receives it, still matches the lowercase signed name.
@@ -216,12 +216,12 @@ test("Chats bought once download again too, as Chats and not as a Pack", async (
   const chat = "aaaa0000aaaa0000";
   await replaceListing(sql, {
     seller: "kunal.buymychat.eth",
-    featureId: "f-x402",
+    label: "f-x402",
     project: "buymychat.kunal.buymychat.eth",
     listing: LISTING,
     synthetic: false,
     contentHash: "0xabc",
-    nodes: [{ id: "f-x402", type: "feature", title: "x402 on Hedera", body: "PAID BODY", data: {}, createdAt: at }],
+    nodes: [{ id: "f-x402", type: "listing", title: "x402 on Hedera", body: "PAID BODY", data: {}, createdAt: at }],
     edges: [],
     provenance: [{ nodeId: "f-x402", chatHash: chat, messageId: "m1", quote: "q" }],
   });

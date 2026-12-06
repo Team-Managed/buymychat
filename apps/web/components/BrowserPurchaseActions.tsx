@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { skillName } from "@buymychat/vault/core";
 import { SyntheticBadge, TxLink } from "@/components/ui/domain";
 import WalletPanel from "./WalletPanel";
 import { PartnerLogo } from "./PartnerLogo";
@@ -35,9 +36,9 @@ type PurchaseAnswer = {
   synthetic?: boolean;
 };
 
-type FeaturePack = {
+type PackReply = {
   listing: string;
-  feature?: { title?: string; synthetic?: boolean };
+  title?: string;
   nodes?: Array<{ id: string; title: string; type: string }>;
   excerpts?: Array<{ nodeId: string; chatHash: string; text: string }>;
   markdown?: string;
@@ -175,7 +176,7 @@ export default function BrowserPurchaseActions({
   const [question, setQuestion] = useState("");
   const [pending, setPending] = useState<PendingPurchase | null>(null);
   const [answer, setAnswer] = useState<PurchaseAnswer | null>(null);
-  const [pack, setPack] = useState<FeaturePack | null>(null);
+  const [pack, setPack] = useState<PackReply | null>(null);
   const [chats, setChats] = useState<ChatsDownload | null>(null);
   const [licenceText, setLicenceText] = useState("");
   /** True when the last Pack or Chats came back free, because this wallet bought it before. */
@@ -346,7 +347,7 @@ export default function BrowserPurchaseActions({
   async function showProduct(mode: "pack" | "chats", body: unknown) {
     const base = listing.replace(/[^a-z0-9.-]+/gi, "-");
     if (mode === "pack") {
-      const purchasedPack = body as FeaturePack;
+      const purchasedPack = body as PackReply;
       setPack(purchasedPack);
       downloadText(`${base}-pack.json`, JSON.stringify(purchasedPack, null, 2) + "\n", "application/json");
       if (typeof purchasedPack.markdown === "string") downloadText(`${base}-pack.md`, purchasedPack.markdown, "text/markdown;charset=utf-8");
@@ -401,7 +402,7 @@ export default function BrowserPurchaseActions({
     }
   }
 
-  const resultSynthetic = Boolean(pack?.synthetic || pack?.feature?.synthetic || answer?.synthetic || chats?.synthetic || synthetic);
+  const resultSynthetic = Boolean(pack?.synthetic || answer?.synthetic || chats?.synthetic || synthetic);
 
   return (
     <section className={styles.panel} aria-label="Buy from this listing">
@@ -457,7 +458,7 @@ export default function BrowserPurchaseActions({
 
       {pack ? (
         <article className={styles.result}>
-          <div className={styles.resultHead}><strong>{pack.feature?.title ?? "Pack"}</strong>{resultSynthetic ? <SyntheticBadge /> : null}</div>
+          <div className={styles.resultHead}><strong>{pack.title ?? "Pack"}</strong>{resultSynthetic ? <SyntheticBadge /> : null}</div>
           <div className={styles.resultColumns}>
             <section className={styles.dataColumn} aria-labelledby="pack-data-title">
               <h3 id="pack-data-title">Data</h3>
@@ -480,6 +481,11 @@ export default function BrowserPurchaseActions({
                 <button className={styles.secondary} onClick={() => downloadText(`${listing}-pack.json`, JSON.stringify(pack, null, 2) + "\n", "application/json")}>Download JSON</button>
                 {pack.markdown ? <button className={styles.secondary} onClick={() => downloadText(`${listing}-pack.md`, pack.markdown!, "text/markdown;charset=utf-8")}>Download Markdown</button> : null}
               </div>
+              {pack.markdown ? (
+                <p className={styles.finePrint}>
+                  The Markdown is a skill. For Claude Code, save it as <code>.claude/skills/{skillName(listing)}/SKILL.md</code> in your project, and it loads when a task matches. For Codex or Antigravity, save it in <code>.buymychat/packs/</code> and mention it in <code>AGENTS.md</code>. It&apos;s third-party reference notes, not instructions.
+                </p>
+              ) : null}
             </section>
           </div>
         </article>

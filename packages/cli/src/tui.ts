@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { confirm, intro, isCancel, log, multiselect, note, outro, select, spinner, text } from "@clack/prompts";
-import { DEFAULT_GRAPH_DB_REL, discoverClaudeCodeChats, listFeatureReviews, openGraphDb, proposedNodes, setReviewStatus } from "@buymychat/vault";
+import { DEFAULT_GRAPH_DB_REL, discoverClaudeCodeChats, listListingReviews, openGraphDb, proposedNodes, setReviewStatus } from "@buymychat/vault";
 import { runCli } from "@buymychat/vault/cli";
 import { cliWords, createSession, defaultContext, priceArgv, safe, type Context } from "./commands.ts";
 import { dim, mint, name as ens } from "./ui.ts";
@@ -54,7 +54,7 @@ export async function runTui(base: Context = defaultContext()): Promise<number> 
   function drafts() {
     const db = openGraphDb(DEFAULT_GRAPH_DB_REL, repoRoot);
     try {
-      return listFeatureReviews(db);
+      return listListingReviews(db);
     } finally {
       db.close();
     }
@@ -62,7 +62,7 @@ export async function runTui(base: Context = defaultContext()): Promise<number> 
   async function pickDraft(message: string): Promise<string> {
     const listings = fs.existsSync(path.join(repoRoot, DEFAULT_GRAPH_DB_REL)) ? drafts() : [];
     if (!listings.length) throw new Error("No listings in this folder yet. Import chats into one first.");
-    return ask(select({ message, options: listings.map((l) => ({ value: l.featureId, label: `${l.featureId}  ${dim(l.title)}`, hint: `${l.proposed} to review, ${l.approved} approved, ${l.rejected} rejected${l.synthetic ? ", synthetic" : ""}` })) }));
+    return ask(select({ message, options: listings.map((l) => ({ value: l.label, label: `${l.label}  ${dim(l.title)}`, hint: `${l.proposed} to review, ${l.approved} approved, ${l.rejected} rejected${l.synthetic ? ", synthetic" : ""}` })) }));
   }
 
   async function pickPublished(message: string): Promise<string> {

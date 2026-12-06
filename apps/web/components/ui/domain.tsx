@@ -39,6 +39,7 @@ const nodeStyles: Record<string, string> = {
   library: 'library',
   commit: 'commit',
   feature: 'feature',
+  listing: 'feature',
   chat: 'chat',
   problem: 'problem',
 };
@@ -50,7 +51,9 @@ const nodeLabels: Record<string, string> = {
   file: 'File',
   library: 'Library',
   commit: 'Commit',
-  feature: 'Feature',
+  // The listing's top node: type `feature` until BMC-79 renames it `listing`. The UI never says feature (§9).
+  feature: 'Listing',
+  listing: 'Listing',
   chat: 'Chat',
   problem: 'Problem',
 };
@@ -63,12 +66,13 @@ const nodeMarks: Record<string, string> = {
   library: '⌘',
   commit: '▤',
   feature: '◇',
+  listing: '◇',
   chat: '◷',
   problem: '!',
 };
 
 export function NodeTypeChip({ type }: { type: string }) {
-  const key = nodeStyles[type] ? type : 'feature';
+  const key = nodeStyles[type] ? type : 'listing';
 
   return (
     <span className={'ui-node-chip ui-node-chip--' + nodeStyles[key]}>

@@ -16,6 +16,7 @@ const GROUPS: Array<[string, Array<[string, string]>]> = [
     [
       ['import --listing <label> [--title "<title>"]', "read this repo's chats, redact them here and extract nodes into a draft listing"],
       ["review [<label>] [--reject <nodeId>]... [--approve-all]", "approve or reject a listing's nodes"],
+      ["review --move <nodeId>... --to <label>", "move nodes to another listing (a chat is imported once)"],
       ["publish <label> [--project <name>] [--ask <usd>] [--pack <usd>] [--chats <usd>] [--tags a,b] [--github <repo>] [--link Label=https://…]", "publish <label>.<your-name>, then write its ENS records from your wallet (a price left out isn't for sale)"],
       ["price <label> [--ask <usd>] [--pack <usd>] [--chats <usd>]", "show the prices, or change the ones you name (--pack \"\" stops selling the Pack)"],
       ["chats export", "make this repo's chats sellable: strict redaction and a full review"],
@@ -33,8 +34,8 @@ const GROUPS: Array<[string, Array<[string, string]>]> = [
       ["search <text>", "find listings by what they cover"],
       ["preview <listing>", "a listing's free node titles, prices and links"],
       ['ask [<listing>] "<question>"', "one paid answer from a listing, or from the Broker across all listings"],
-      ["buy <listing> pack|chats", "pay, then save the Pack or the Chats in .buymychat/"],
-      ["download <listing> pack|chats", "get something you bought again, free, on any of your devices"],
+      ["buy <listing> pack|chats [--agent <a>]", "pay, then install the Pack for your coding agent (claude-code, codex, antigravity) or save the Chats"],
+      ["download <listing> pack|chats [--agent <a>]", "get something you bought again, free, on any of your devices"],
       ["balance", "this device's pocket, budget and what this run spent"],
       ["purchases [--before <next>]", "everything your wallet bought, from any of its devices"],
     ],

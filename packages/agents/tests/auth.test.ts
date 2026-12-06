@@ -15,12 +15,12 @@ const isController: ControllerCheck = async (owner, signer) =>
   owner === "kunal.buymychat.eth" && isAddressEqual(signer, SELLER_KEY.address);
 
 const body: PublishBody = {
-  owner: "kunal.buymychat.eth",
-  featureId: "feat",
+  seller: "kunal.buymychat.eth",
+  label: "x402",
   project: "",
   listing: "x402.kunal.buymychat.eth",
   synthetic: false,
-  nodes: [{ id: "feat", type: "feature", title: "x402", body: "", data: {}, createdAt: "2026-12-05T10:00:00Z" }],
+  nodes: [{ id: "x402", type: "listing", title: "x402", body: "", data: {}, createdAt: "2026-12-05T10:00:00Z" }],
   edges: [],
   provenance: [],
 };
@@ -29,14 +29,18 @@ const status = (code: number) => (error: unknown) => error instanceof HttpError 
 
 test("verifyPublish accepts the seller's signature and rejects anything else", async () => {
   const signed = await signPublish(body, SELLER_KEY, now);
-  assert.equal((await verifyPublish(signed, { isController, now })).featureId, "feat");
+  assert.equal((await verifyPublish(signed, { isController, now })).label, "x402");
 
   await assert.rejects(verifyPublish(await signPublish(body, STRANGER, now), { isController, now }), status(403));
   await assert.rejects(verifyPublish({ ...signed, synthetic: true }, { isController, now }), status(400)); // body changed after signing
   await assert.rejects(verifyPublish(signed, { isController, now: new Date(now.getTime() + 301_000) }), status(403)); // too old
-  const otherListing = await signPublish({ ...body, listing: "x402.tyra.buymychat.eth" }, SELLER_KEY, now);
-  await assert.rejects(verifyPublish(otherListing, { isController, now }), status(400));
-  await assert.rejects(verifyPublish({ owner: "kunal.buymychat.eth" }, { isController, now }), status(400));
+  // The listing is named after its label, under the seller's own name.
+  for (const listing of ["x402.tyra.buymychat.eth", "other.kunal.buymychat.eth", "a.x402.kunal.buymychat.eth"]) {
+    await assert.rejects(verifyPublish(await signPublish({ ...body, listing }, SELLER_KEY, now), { isController, now }), status(400));
+  }
+  await assert.rejects(verifyPublish({ seller: "kunal.buymychat.eth" }, { isController, now }), status(400));
+  // Old clients sign owner and featureId (before BMC-79): refused as malformed.
+  await assert.rejects(verifyPublish({ ...signed, owner: signed.seller, seller: undefined }, { isController, now }), status(400));
   await assert.rejects(verifyPublish(await signPublish({ ...body, project: "My App" }, SELLER_KEY, now), { isController, now }), status(400));
 });
 
@@ -80,9 +84,9 @@ test("names must be in normalized ENS form, so one seller can't get a second dai
   const anyCase: ControllerCheck = async (owner, signer) => isController(owner.toLowerCase(), signer);
   const shouty = await signModelCall("KUNAL.buymychat.eth", "redact", { batch: [], publicNames: [] }, SELLER_KEY, now);
   await assert.rejects(verifyModelCall(shouty, { isController: anyCase, now }), status(400));
-  const mixedOwner = await signPublish({ ...body, owner: "Kunal.buymychat.eth", listing: "x402.Kunal.buymychat.eth" }, SELLER_KEY, now);
+  const mixedOwner = await signPublish({ ...body, seller: "Kunal.buymychat.eth", listing: "x402.Kunal.buymychat.eth" }, SELLER_KEY, now);
   await assert.rejects(verifyPublish(mixedOwner, { isController: anyCase, now }), status(400));
-  const mixedListing = await signPublish({ ...body, listing: "X402.kunal.buymychat.eth" }, SELLER_KEY, now);
+  const mixedListing = await signPublish({ ...body, label: "X402", listing: "X402.kunal.buymychat.eth" }, SELLER_KEY, now);
   await assert.rejects(verifyPublish(mixedListing, { isController: anyCase, now }), status(400));
 });
 

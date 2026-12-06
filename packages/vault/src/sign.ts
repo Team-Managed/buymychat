@@ -3,8 +3,8 @@ import type { LocalAccount } from "viem/accounts";
 import type { PublishBody } from "./publish.ts";
 
 // Requests from a seller's laptop to our API are signed with EIP-712 by the computer's device key, which the
-// owner approved with vault login (BMC-54). The server recovers the signer and checks that it, or the owner who
-// approved it, controls the owner's ENS name.
+// seller's wallet approved with vault login (BMC-54). The server recovers the signer and checks that it, or the
+// wallet that approved it, controls the seller's ENS name.
 // Publish, chat uploads and model calls use different struct types, so a signature for one can't be replayed as another.
 
 export const SIGNATURE_MAX_AGE_SECONDS = 300;
@@ -12,9 +12,10 @@ export const SIGNATURE_MAX_AGE_SECONDS = 300;
 export const SIGNING_DOMAIN = { name: "BuyMyChat", version: "1" } as const;
 
 export const SIGNED_TYPES = {
+  // BMC-79: seller and the listing's label, which is its id. Clients signing owner and featureId stopped working.
   Publish: [
-    { name: "owner", type: "string" },
-    { name: "featureId", type: "string" },
+    { name: "seller", type: "string" },
+    { name: "label", type: "string" },
     { name: "contentHash", type: "bytes32" },
     { name: "signedAt", type: "uint256" },
   ],
@@ -27,7 +28,7 @@ export const SIGNED_TYPES = {
     { name: "signedAt", type: "uint256" },
   ],
   ModelCall: [
-    { name: "owner", type: "string" },
+    { name: "seller", type: "string" },
     { name: "task", type: "string" },
     { name: "contentHash", type: "bytes32" },
     { name: "signedAt", type: "uint256" },
@@ -52,7 +53,7 @@ export type TypedDataSigner = Pick<LocalAccount, "signTypedData">;
 
 export type Signed = { contentHash: Hex; signedAt: number; signature: Hex };
 export type SignedPublish = PublishBody & Signed;
-export type SignedModelCall = { owner: string; task: ModelTask; input: unknown } & Signed;
+export type SignedModelCall = { seller: string; task: ModelTask; input: unknown } & Signed;
 /** `jsonl` is the approved export file's exact text, and `sha256` the hash its approval recorded. */
 export type PublishChatBody = { seller: string; listing: string; chatHash: string; sha256: string; jsonl: string };
 export type SignedPublishChat = PublishChatBody & Signed;
@@ -95,7 +96,7 @@ export async function signPublish(body: PublishBody, account: TypedDataSigner, n
     domain: SIGNING_DOMAIN,
     types: SIGNED_TYPES,
     primaryType: "Publish",
-    message: { owner: body.owner, featureId: body.featureId, contentHash: hash, signedAt: BigInt(signedAt) },
+    message: { seller: body.seller, label: body.label, contentHash: hash, signedAt: BigInt(signedAt) },
   });
   return { ...body, contentHash: hash, signedAt, signature };
 }
@@ -114,7 +115,7 @@ export async function signPublishChat(body: PublishChatBody, account: TypedDataS
 }
 
 export async function signModelCall(
-  owner: string,
+  seller: string,
   task: ModelTask,
   input: unknown,
   account: TypedDataSigner,
@@ -126,9 +127,9 @@ export async function signModelCall(
     domain: SIGNING_DOMAIN,
     types: SIGNED_TYPES,
     primaryType: "ModelCall",
-    message: { owner, task, contentHash: hash, signedAt: BigInt(signedAt) },
+    message: { seller, task, contentHash: hash, signedAt: BigInt(signedAt) },
   });
-  return { owner, task, input, contentHash: hash, signedAt, signature };
+  return { seller, task, input, contentHash: hash, signedAt, signature };
 }
 
 export type DownloadProduct = "pack" | "chats";

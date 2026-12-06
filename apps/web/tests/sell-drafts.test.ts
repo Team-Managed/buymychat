@@ -11,7 +11,7 @@ const draft: ListingDraft = {
   createdAt: "",
   updatedAt: "",
   rootId: "fix",
-  nodes: [node("fix", "approved", "feature"), node("ok", "approved"), node("no", "rejected"), node("maybe", "proposed")],
+  nodes: [node("fix", "approved", "listing"), node("ok", "approved"), node("no", "rejected"), node("maybe", "proposed")],
   edges: [{ src: "fix", dst: "ok", type: "BUILT_IN" }, { src: "ok", dst: "no", type: "BUILT_IN" }],
   provenance: [
     { nodeId: "ok", chatHash: "c1", messageId: "m1", quote: "kept" },
@@ -24,10 +24,10 @@ test("publishBody sends only approved nodes, their links and their quotes", () =
   const body = publishBody(draft, "kunal.buymychat.eth", "fix.kunal.buymychat.eth", "kunal.buymychat.eth");
   assert.deepEqual(body.nodes.map((n) => n.id), ["fix", "ok"]);
   assert.deepEqual(body.edges, [{ src: "fix", dst: "ok", type: "BUILT_IN" }]);
-  assert.deepEqual(body.provenance, [{ nodeId: "ok", sessionHash: "c1", messageId: "m1", quote: "kept" }]);
+  assert.deepEqual(body.provenance, [{ nodeId: "ok", chatHash: "c1", messageId: "m1", quote: "kept" }]);
   assert.equal(JSON.stringify(body).includes("private"), false);
   assert.equal("status" in body.nodes[0]!, false);
-  assert.equal(body.featureId, "fix");
+  assert.deepEqual([body.seller, body.label], ["kunal.buymychat.eth", "fix"]);
 });
 
 test("isListingLabel takes ENS labels only", () => {
