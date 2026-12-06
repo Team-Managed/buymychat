@@ -147,24 +147,32 @@ const REFUSALS: Record<number, string> = {
 };
 
 // Same-origin on purpose: the route has no CORS, and the app serves it itself.
-async function registerApproval(approval: DeviceApproval, name: string): Promise<void> {
+// Without a name the reply names the wallet's own <label>.buymychat.eth, or null (BMC-90).
+async function registerApproval(approval: DeviceApproval, name?: string): Promise<{ name?: string | null }> {
   const response = await fetch("/api/devices", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...approval, name }),
+    body: JSON.stringify({ ...approval, ...(name ? { name } : {}) }),
   });
-  if (response.ok) return;
+  if (response.ok) return await response.json().catch(() => ({})) as { name?: string | null };
   const body = await response.json().catch(() => ({})) as { error?: string };
   throw new DeviceRefused(response.status, REFUSALS[response.status] ?? body.error ?? `Connecting failed (HTTP ${response.status}).`);
 }
 
-/**
- * Connects this browser as a device: MetaMask signs AuthorizeDevice once, and POST /api/devices registers it for the
- * buymychat name. A key the server says was disconnected (410) is replaced by a new one, which takes one more signature.
- */
-export async function connectBrowserDevice(owner: Address, nameInput: string): Promise<BrowserDevice> {
+/** A <label>.buymychat.eth name as the API takes it. */
+function buymychatName(nameInput: string): string {
   const name = normalize(nameInput.trim());
   if (!/^[a-z0-9-]+\.buymychat\.eth$/.test(name)) throw new Error("Use your <name>.buymychat.eth name.");
+  return name;
+}
+
+/**
+ * Connects this browser as a device: MetaMask signs AuthorizeDevice once, and POST /api/devices registers it. A name is
+ * needed only to sell (BMC-90): without one the browser connects for the wallet and picks up the wallet's own name if it
+ * has one. A key the server says was disconnected (410) is replaced by a new one, which takes one more signature.
+ */
+export async function connectBrowserDevice(owner: Address, nameInput?: string): Promise<BrowserDevice> {
+  const name = nameInput?.trim() ? buymychatName(nameInput) : undefined;
   for (let attempt = 0; ; attempt++) {
     const device = await loadOrCreateBrowserDevice();
     if (device.pocketOwner && !isAddressEqual(device.pocketOwner, owner)) throw new DeviceRefused(409, REFUSALS[409]!);
@@ -175,8 +183,9 @@ export async function connectBrowserDevice(owner: Address, nameInput: string): P
     });
     if (!isHex(signature)) throw new Error("MetaMask did not return a valid signature.");
     const approval: DeviceApproval = { owner, device: device.address, expiresAt, signature };
+    let registered: { name?: string | null };
     try {
-      await registerApproval(approval, name);
+      registered = await registerApproval(approval, name);
     } catch (error) {
       if (error instanceof DeviceRefused && error.status === 410 && attempt === 0) {
         await clearBrowserDevice();
@@ -184,7 +193,8 @@ export async function connectBrowserDevice(owner: Address, nameInput: string): P
       }
       throw error;
     }
-    const saved: BrowserDevice = { ...device, name, pocketOwner: device.pocketOwner ?? owner, approval };
+    const actsFor = name ?? registered.name ?? device.name;
+    const saved: BrowserDevice = { ...device, ...(actsFor ? { name: actsFor } : {}), pocketOwner: device.pocketOwner ?? owner, approval };
     await saveBrowserDevice(saved);
     return saved;
   }
@@ -196,19 +206,38 @@ export type ConnectionState = "connected" | "not-connected" | "refused";
  * There's no device read API, so this re-sends the saved approval: the server answers 200 for the same wallet and
  * changes nothing, 410 when the key was disconnected and 409 when another wallet holds it.
  */
-export async function checkBrowserConnection(device: BrowserDevice | null): Promise<{ state: ConnectionState; reason?: string }> {
+export async function checkBrowserConnection(device: BrowserDevice | null): Promise<{ state: ConnectionState; reason?: string; device?: BrowserDevice }> {
   const approval = device?.approval;
-  if (!device?.name || !approval || approval.expiresAt <= Math.floor(Date.now() / 1000) || !isAddressEqual(approval.device, device.address)) {
+  if (!device || !approval || approval.expiresAt <= Math.floor(Date.now() / 1000) || !isAddressEqual(approval.device, device.address)) {
     return { state: "not-connected" };
   }
   try {
-    await registerApproval(approval, device.name);
+    const registered = await registerApproval(approval, device.name);
+    // A browser connected without a name picks up the one its wallet claimed since, in any client (BMC-90).
+    if (!device.name && registered.name) {
+      const named = { ...device, name: registered.name };
+      await saveBrowserDevice(named);
+      return { state: "connected", device: named };
+    }
     return { state: "connected" };
   } catch (error) {
     if (!(error instanceof DeviceRefused)) throw error;
     if (error.status === 410) await clearBrowserDevice();
     return { state: "refused", reason: error.message };
   }
+}
+
+/**
+ * Gives a browser connected without a name the wallet's name, to sell (BMC-90). It re-sends the saved approval with the
+ * name, so MetaMask asks for nothing; the API checks that the name's ETH address is the approving wallet.
+ */
+export async function nameBrowserDevice(device: BrowserDevice, nameInput: string): Promise<BrowserDevice> {
+  if (!device.approval) throw new Error("Connect this browser first.");
+  const name = buymychatName(nameInput);
+  await registerApproval(device.approval, name);
+  const named = { ...device, name };
+  await saveBrowserDevice(named);
+  return named;
 }
 
 const CLAIM_REFUSALS: Record<number, string> = {

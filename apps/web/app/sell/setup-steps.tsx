@@ -22,8 +22,8 @@ async function walletAccount(): Promise<string | null> {
 }
 
 /**
- * Onboarding is the wallet panel's (BMC-43), the same four steps in every client (Agent context §7.16). This shows where
- * the seller is and opens the panel; once the browser is connected it folds into one line.
+ * Onboarding is the wallet panel's (BMC-43), the same steps in every client (Agent context §7.16). Selling needs a name
+ * (BMC-90): this shows where the seller is and opens the panel; once the browser sells as a name it folds into one line.
  */
 export default function SetupSteps({
   device,
@@ -50,10 +50,11 @@ export default function SetupSteps({
     return () => { active = false; };
   }, [device]);
 
+  const browserConnected = Boolean(device?.approval && device.approval.expiresAt > Math.floor(Date.now() / 1000));
   const steps: Step[] = [
     { key: "wallet", logo: "metamask", title: "Connect MetaMask", detail: "Your wallet approves this browser and receives every sale.", done: Boolean(wallet || device?.approval) },
-    { key: "name", logo: "ens", title: "Your ENS name", detail: "Claim your free <label>.buymychat.eth, or use the one you already claimed. Its address is locked to your wallet.", done: Boolean(device?.name) },
-    { key: "device", logo: "metamask", title: "Connect this browser", detail: "One signature. After that, this browser signs model calls and the publish without popups.", done: connected },
+    { key: "device", logo: "metamask", title: "Connect this browser", detail: "One signature. After that, this browser signs model calls and the publish without popups.", done: browserConnected },
+    { key: "name", logo: "ens", title: "Your ENS name", detail: "Needed to sell. Claim your free <label>.buymychat.eth, or use the one your wallet already has. Its address is locked to your wallet.", done: connected },
     { key: "topup", logo: "hedera", title: "Top up", detail: "Optional for selling. Buying from this browser pays from its pocket.", done: Boolean(pocket?.pocket && pocket.balanceHbar > 0), optional: true },
   ];
 
@@ -91,9 +92,9 @@ export default function SetupSteps({
         <p className={styles.eyebrow}>Next</p>
         <strong className={styles.profileName}>{next?.title ?? "Done"}</strong>
         <button type="button" className={styles.buttonPrimary} onClick={onOpenWallet}>
-          {device?.name ? "Connect this browser" : "Set up your wallet"} <span aria-hidden="true">→</span>
+          {browserConnected ? "Get your name" : "Set up your wallet"} <span aria-hidden="true">→</span>
         </button>
-        <p>Buyers and sellers onboard the same way, in the web, the CLI and the MCP. Every sale of every listing is paid to your name.</p>
+        <p>Buying needs only MetaMask and this browser. Selling also needs your own name, in the web, the CLI and the MCP. Every sale of every listing is paid to it.</p>
       </aside>
     </div>
   );

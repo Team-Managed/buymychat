@@ -224,7 +224,8 @@ export default function BrowserPurchaseActions({
       const savedDevice = await readBrowserDevice();
       const pocket = savedDevice ? await browserPocketStatus(savedDevice).catch(() => null) : null;
       const approval = savedDevice?.approval;
-      const approvalIsValid = Boolean(savedDevice?.name && approval && approval.device.toLowerCase() === savedDevice.address.toLowerCase() && approval.expiresAt > Math.floor(Date.now() / 1000));
+      // Buying needs no name (BMC-90): an approved, unexpired device with a funded pocket.
+      const approvalIsValid = Boolean(approval && approval.device.toLowerCase() === savedDevice.address.toLowerCase() && approval.expiresAt > Math.floor(Date.now() / 1000));
       if (!savedDevice?.pocket || !pocket?.pocket || !approvalIsValid || (pocket.recoveryHbar ?? 0) <= 0) {
         setSetupIntent(mode);
         setSetupRequiredHbar(null);
@@ -375,8 +376,8 @@ export default function BrowserPurchaseActions({
         const { browserPocketStatus, createPayment, readBrowserDevice, saveBrowserDevice } = await import("@buymychat/wallet/browser");
         let device: BrowserDevice | null = await readBrowserDevice();
         if (!device) throw new Error("Set up a browser pocket on this listing before buying.");
-        if (!device.name || !device.approval || device.approval.device.toLowerCase() !== device.address.toLowerCase() || device.approval.expiresAt <= Math.floor(Date.now() / 1000)) {
-          throw new Error("Connect this browser with your ENS name before buying.");
+        if (!device.approval || device.approval.device.toLowerCase() !== device.address.toLowerCase() || device.approval.expiresAt <= Math.floor(Date.now() / 1000)) {
+          throw new Error("Connect this browser before buying.");
         }
         const pocket = await browserPocketStatus(device);
         if (!pocket.pocket) throw new Error("Top up this browser's pocket before buying.");
