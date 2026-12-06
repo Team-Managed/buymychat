@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type DragEvent } from "react";
-import { chatHash, parseChatTextWithMeta, type ParsedChat } from "@buymychat/vault/core";
+import { chatHash, detectSource, parseChatTextWithMeta, type ParsedChat } from "@buymychat/vault/core";
 import { PartnerLogo } from "@/components/PartnerLogo";
 import { isListingLabel, labelFromTitle, type DraftChat, type ListingDraft } from "@/lib/sell-drafts";
 import styles from "./sell.module.css";
@@ -32,20 +32,38 @@ function hasSyntheticMarker(text: string): boolean {
   });
 }
 
-/** Reads one file in this browser. The chat id comes from inside the file, never from its name (BMC-49). */
+const isChatFile = (name: string) => /\.jsonl(\.zst)?$/i.test(name);
+
+/** A file's text. Codex compresses its chats as .jsonl.zst; browsers without zstd get a clear refusal. */
+async function fileText(file: File): Promise<string> {
+  if (!file.name.toLowerCase().endsWith(".zst")) return file.text();
+  let unzstd: DecompressionStream;
+  try {
+    unzstd = new DecompressionStream("zstd" as CompressionFormat);
+  } catch {
+    throw new Error("This browser can't unpack .zst files. Unpack it with zstd -d and drop the .jsonl instead.");
+  }
+  return new Response(file.stream().pipeThrough(unzstd)).text();
+}
+
+/**
+ * Reads one Claude Code or Codex chat in this browser; which agent wrote it comes from the file (BMC-78).
+ * The chat id comes from inside the file, never from its name (BMC-49).
+ */
 async function readChatFile(file: File): Promise<ReadChat | Refused> {
   try {
-    const text = await file.text();
+    const text = await fileText(file);
     const synthetic = file.name.toLowerCase().includes("synthetic") || hasSyntheticMarker(text);
-    const result = parseChatTextWithMeta(text, { source: "claude-code", synthetic });
-    if (result.turns.length === 0) return { fileName: file.name, error: "No chat turns found. Is this a Claude Code chat?" };
+    const source = detectSource(text);
+    const result = parseChatTextWithMeta(text, { source, synthetic });
+    if (result.turns.length === 0) return { fileName: file.name, error: "No chat turns found. Is this a Claude Code or Codex chat?" };
     const firstUser = result.turns.find((turn) => turn.role === "user" && turn.text.trim())?.text.trim() ?? "";
-    const hash = chatHash("claude-code", result.sessionId);
+    const hash = chatHash(source, result.sessionId);
     return {
       fileName: file.name,
       chatHash: hash,
       parsed: {
-        meta: { sessionId: result.sessionId, chatHash: hash, source: "claude-code", transcriptPath: file.name, synthetic, ...(result.title ? { title: result.title } : {}) },
+        meta: { sessionId: result.sessionId, chatHash: hash, source, transcriptPath: file.name, synthetic, ...(result.title ? { title: result.title } : {}) },
         turns: result.turns,
       },
       title: result.title?.trim() || firstUser.slice(0, 90) || "Untitled chat",
@@ -95,9 +113,9 @@ export default function ImportStep({
   const folderInput = useRef<HTMLInputElement>(null);
 
   async function addFiles(files: File[]) {
-    const jsonl = files.filter((file) => file.name.toLowerCase().endsWith(".jsonl"));
+    const jsonl = files.filter((file) => isChatFile(file.name));
     if (!jsonl.length) {
-      setRefused([{ fileName: files[0]?.name ?? "Selection", error: "No .jsonl files in this selection." }]);
+      setRefused([{ fileName: files[0]?.name ?? "Selection", error: "No .jsonl or .jsonl.zst files in this selection." }]);
       return;
     }
     // One file at a time, so a big folder doesn't hold every raw file in memory at once.
@@ -161,13 +179,13 @@ export default function ImportStep({
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
       >
-        <input type="file" multiple accept=".jsonl,application/jsonl,application/x-ndjson" onChange={(event) => { void addFiles([...(event.target.files ?? [])]); event.target.value = ""; }} />
+        <input type="file" multiple accept=".jsonl,.zst,application/jsonl,application/x-ndjson" onChange={(event) => { void addFiles([...(event.target.files ?? [])]); event.target.value = ""; }} />
         <span className={styles.uploadMark}><PartnerLogo name="claude" size={22} decorative /></span>
-        <span><b>{reading || "Drop chat files here, or choose them"}</b><small>Claude Code .jsonl files · as many as you like</small></span>
+        <span><b>{reading || "Drop chat files here, or choose them"}</b><small>Claude Code or Codex .jsonl files · as many as you like</small></span>
         <span className={styles.fileAction}>Choose files</span>
       </label>
       <div className={styles.importHelp}>
-        <p>Claude Code keeps each project&apos;s chats in <code>~/.claude/projects/&lt;project-folder&gt;/</code>. In the macOS file picker, <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>.</kbd> shows hidden folders.</p>
+        <p>Claude Code keeps each project&apos;s chats in <code>~/.claude/projects/&lt;project-folder&gt;/</code>, and Codex keeps them by date in <code>~/.codex/sessions/</code>. In the macOS file picker, <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>.</kbd> shows hidden folders.</p>
         <button type="button" className={styles.textButton} onClick={() => folderInput.current?.click()}>Choose a whole folder</button>
         {/* webkitdirectory works in Chrome and Edge; other browsers pick files instead. */}
         <input
