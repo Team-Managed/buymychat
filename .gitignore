@@ -18,6 +18,9 @@ data/
 *.sqlite-*
 *.db
 
+# Isolated benchmark workspaces hold per-run git repos and starter dependencies
+benchmarks/bmc-32/runs/
+
 .claude/settings.local.json
 
 # Next.js regenerates this on every build
