@@ -38,8 +38,9 @@ A purchase belongs to the buyer's wallet, not the device. Any device of that wal
 | --- | --- | ---: |
 | Buyer pays for an answer (`broker.buymychat.eth`'s price) | buyer → broker | +0.050 |
 | Broker buys up to three Asks that fit in 70% of it, at $0.01 each | broker → each listing's seller | −0.030 |
-| Broker pays for answer synthesis (off-chain) | broker → inference | about −0.001 |
-| **Broker margin** | | **about +0.019** |
+| **Broker margin before answer synthesis** | | **+0.020** |
+
+Answer synthesis with `gpt-6-luna` ($0.10 per million input tokens, $0.50 per million output tokens) is an off-chain cost line in the ledger.
 
 The broker is the agent we submit for Hedera's Most Profitable Agent prize. Its on-chain input is the Asks it buys. Paying for inference on Hedera is unverified, so inference stays an off-chain cost line in the ledger.
 

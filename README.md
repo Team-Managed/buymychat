@@ -115,7 +115,7 @@ curl -i https://buymychat.vercel.app/api/l/x402-hedera-blocky402.kunal.buymychat
 # HTTP/2 402 ... payment-required: <base64 JSON: scheme exact, network hedera:testnet, amount, payTo 0x9923…2ECb>
 ```
 
-Sign that payment with any x402 client for Hedera, pointed at the facilitator `https://api.testnet.blocky402.com`, and send the same request again with the `PAYMENT-SIGNATURE` header. Free routes need nothing: `curl "https://buymychat.vercel.app/api/listings?q=x402"`.
+The 402 names Blocky402's fee-payer account, so the buyer pays only the price. Sign the payment with any x402 client for Hedera and send the same request again with the `PAYMENT-SIGNATURE` header. Our server settles it through Blocky402 (`https://api.testnet.blocky402.com`). Free routes need nothing: `curl "https://buymychat.vercel.app/api/listings?q=x402"`.
 
 ## How it works
 
@@ -131,6 +131,7 @@ flowchart LR
     M["/api/model: gpt-6-luna"]
     A["Listing routes /api/l/name"]
     K["Broker /api/broker"]
+    H["Hosted MCP /api/mcp, read-only"]
   end
   V -. "rule-redacted text, not stored" .-> M
   P -- "POST /api/publish: approved nodes, edges, quotes" --> D[("Neon Postgres")]
@@ -141,6 +142,8 @@ flowchart LR
   K -- "find listings" --> E
   K -- "buy Asks, x402" --> A
   K -- "earn and spend entries" --> L[("HCS ledger topic")]
+  B -- "search, preview, no install" --> H
+  H --> D
 ```
 
 - **Vault** (the `@buymychat/vault` package) imports chats from Claude Code, Codex and Antigravity, through one source adapter per coding agent. Only the adapter knows that agent's file format. It strips account IDs, paths and secrets, and extracts decisions, dead ends and fixes into a graph. Every node keeps a link to the message it came from. Nothing is listed until the seller approves it, and publishing sends only approved content, signed by the seller's device key. Model calls for redaction and extraction go through our API (BMC-47), so sellers don't need their own API key.
@@ -161,8 +164,9 @@ flowchart LR
 | --- | --- | ---: |
 | Buyer pays for an answer | buyer → broker | +0.050 |
 | Broker buys up to three Asks at $0.01 each | broker → each listing's seller | −0.030 |
-| Answer merge with `gpt-6-luna` (off-chain cost line in the ledger) | broker → inference | about −0.001 |
-| **Broker margin** | | **about +0.019** |
+| **Broker margin before the merge** | | **+0.020** |
+
+The broker then pays for the answer merge with `gpt-6-luna`, at $0.10 per million input tokens and $0.50 per million output tokens, booked as an off-chain cost line in the ledger.
 
 **What we pay for.** The hosted model calls that redact and extract sellers' chats, capped per seller per day, the hosting, and the Sepolia gas for registering free names. Sellers pay Sepolia gas for their own listing records, from their own wallet.
 
@@ -184,7 +188,7 @@ Measured Dec 6 (BMC-32). One run per arm, so these are three data points, not a 
 | API cost | $0.16 | $0.36 | $0.20 |
 | Live check | 402 through Blocky402 | 402 through Blocky402 | never reached Blocky402 |
 
-**What it shows.** The Pack saved no tokens and no money on a task this small: B used 1.9× the tokens of the cold run, and B2 used 1.46×. What the Pack did do: B skipped web research entirely, and it flagged two pitfalls that are in the Pack and that the cold run missed (the server had no replay guard, and a new pocket needs about 10 seconds before its first payment). B2 couldn't find the Blocky402 facilitator URL, because our listing's chats never recorded it, so it never reached the facilitator.
+**What it shows.** The Pack saved no tokens and no money on a task this small: B used 1.9× the tokens of the cold run, and B2 used 1.46×. What the Pack did do: B skipped web research entirely, and it flagged two pitfalls that are in the Pack and that the cold run missed (the server had no replay guard, and a new pocket needs about 10 seconds before its first payment). B2 couldn't find the Blocky402 facilitator URL, because the listing didn't hold it at the time of the run, so it never reached the facilitator.
 
 ## Live links
 
