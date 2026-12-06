@@ -20,6 +20,14 @@ export default function BenchmarksPage() {
     ((PACK_BENCHMARK.cold.medianSeconds - PACK_BENCHMARK.pack.medianSeconds) /
       PACK_BENCHMARK.cold.medianSeconds) *
     100;
+  const suiteTokenIncrease =
+    ((PACK_BENCHMARK.suiteMedianTokens.pack - PACK_BENCHMARK.suiteMedianTokens.cold) /
+      PACK_BENCHMARK.suiteMedianTokens.cold) *
+    100;
+  const suiteTimeIncrease =
+    ((PACK_BENCHMARK.suiteMedianSeconds.pack - PACK_BENCHMARK.suiteMedianSeconds.cold) /
+      PACK_BENCHMARK.suiteMedianSeconds.cold) *
+    100;
   const suitePassGain =
     PACK_BENCHMARK.suiteHeldOutPassPct.pack - PACK_BENCHMARK.suiteHeldOutPassPct.cold;
   const corePassGain =
@@ -59,7 +67,7 @@ export default function BenchmarksPage() {
             <h2 id="results-title">Pack context benchmark</h2>
           </div>
           <p className={styles.scope}>
-            Token and time rows come from one task, the {PACK_BENCHMARK.featuredTask}, with {PACK_BENCHMARK.featuredRunsPerCondition} runs per condition. Every other row covers all {PACK_BENCHMARK.suiteTasks} tasks ({PACK_BENCHMARK.suiteRuns} runs).
+            Across all {PACK_BENCHMARK.suiteTasks} tasks, the Pack cost more tokens and time but passed more hidden checks. Rows marked best case are the {PACK_BENCHMARK.featuredTask} task alone ({PACK_BENCHMARK.featuredRunsPerCondition} runs per condition), the one task where it also saved both.
           </p>
         </div>
 
@@ -76,8 +84,26 @@ export default function BenchmarksPage() {
             </thead>
             <tbody>
               <tr>
-                <th scope="rowgroup" rowSpan={4} className={styles.category}>Efficiency</th>
+                <th scope="rowgroup" rowSpan={6} className={styles.category}>Efficiency</th>
                 <th scope="row" className={styles.metric}>Median total tokens</th>
+                <td className={styles.method}><strong>{suiteScope}</strong> Median cached-inclusive total per run: uncached input + cache writes + cache reads + output, including Pack context reads.</td>
+                <td className={styles.value}>{integerFormat.format(PACK_BENCHMARK.suiteMedianTokens.cold)}</td>
+                <td className={`${styles.value} ${styles.packColumn} ${styles.cost}`}>
+                  <strong>{integerFormat.format(PACK_BENCHMARK.suiteMedianTokens.pack)}</strong>
+                  <span>{suiteTokenIncrease.toFixed(1)}% more</span>
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" className={styles.metric}>Median wall time</th>
+                <td className={styles.method}><strong>{suiteScope}</strong> Median elapsed time from each run’s start and end timestamps.</td>
+                <td className={styles.value}>{PACK_BENCHMARK.suiteMedianSeconds.cold.toFixed(1)}s</td>
+                <td className={`${styles.value} ${styles.packColumn} ${styles.cost}`}>
+                  <strong>{PACK_BENCHMARK.suiteMedianSeconds.pack.toFixed(1)}s</strong>
+                  <span>{suiteTimeIncrease.toFixed(1)}% slower</span>
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" className={styles.metric}>Median total tokens, best case</th>
                 <td className={styles.method}><strong>{featuredScope}</strong> Median cached-inclusive total per run: uncached input + cache writes + cache reads + output, including Pack context reads. Change is relative to the Cold median.</td>
                 <td className={styles.value}>{integerFormat.format(PACK_BENCHMARK.cold.medianTokens)}</td>
                 <td className={`${styles.value} ${styles.packColumn} ${styles.winner}`}>
@@ -86,7 +112,7 @@ export default function BenchmarksPage() {
                 </td>
               </tr>
               <tr>
-                <th scope="row" className={styles.metric}>Tokens per passed check</th>
+                <th scope="row" className={styles.metric}>Tokens per passed check, best case</th>
                 <td className={styles.method}><strong>{featuredScope}</strong> Cached-inclusive tokens divided by held-out checks passed.</td>
                 <td className={styles.value}>{integerFormat.format(PACK_BENCHMARK.cold.tokensPerCheck)}</td>
                 <td className={`${styles.value} ${styles.packColumn} ${styles.winner}`}>
@@ -95,7 +121,7 @@ export default function BenchmarksPage() {
                 </td>
               </tr>
               <tr>
-                <th scope="row" className={styles.metric}>Median wall time</th>
+                <th scope="row" className={styles.metric}>Median wall time, best case</th>
                 <td className={styles.method}><strong>{featuredScope}</strong> Median elapsed time from each run’s start and end timestamps. Change is relative to the Cold median.</td>
                 <td className={styles.value}>{PACK_BENCHMARK.cold.medianSeconds.toFixed(1)}s</td>
                 <td className={`${styles.value} ${styles.packColumn} ${styles.winner}`}>
@@ -194,7 +220,7 @@ export default function BenchmarksPage() {
         <div className={styles.detailsGrid}>
           <article>
             <h3>Consistent setup</h3>
-            <p>Both conditions used the same model, prompt and starter template. Pack runs had the full Pack installed as one file, as the installer worked on {PACK_BENCHMARK.date}, before Packs were split into a short summary plus reference.md.</p>
+            <p>Both conditions used the same model, prompt and starter template. Pack runs had the full Pack installed as one file, as the installer worked on {PACK_BENCHMARK.date}. What the agent reads from it stays in its context for every later turn, which is why the Pack cost more tokens. Packs now install as a short summary plus reference.md to cut that; this benchmark doesn’t measure that install.</p>
           </article>
           <article>
             <h3>Test coverage</h3>
