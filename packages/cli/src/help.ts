@@ -33,7 +33,7 @@ const GROUPS: Array<[string, Array<[string, string]>]> = [
     [
       ["search <text>", "find listings by what they cover"],
       ["preview <listing>", "a listing's free node titles, prices and links"],
-      ['ask [<listing>] "<question>"', "one paid answer from a listing, or from the Broker across all listings"],
+      ['ask "<question>"', "one paid answer from the Broker, which buys it from the best listings"],
       ["buy <listing> pack|chats [--agent <a>]", "pay, then install the Pack for your coding agent (claude-code, codex, antigravity) or save the Chats"],
       ["download <listing> pack|chats [--agent <a>]", "get something you bought again, free, on any of your devices"],
       ["balance", "this device's pocket, budget and what this run spent"],

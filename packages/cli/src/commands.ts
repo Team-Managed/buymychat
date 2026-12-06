@@ -139,12 +139,16 @@ export function createSession(ctx: Context) {
     },
     ask: {
       positionals: [1, 2],
-      usage: 'ask [<listing>] "<question>"',
+      usage: 'ask "<question>"',
       run: async ({ positionals }) => {
-        const [listing, question] = positionals.length === 2 ? positionals : [undefined, positionals[0]!];
-        paying = listing ? `an Ask of ${listing}` : `the Broker's answer across all listings`;
+        // Listings sell Asks only through the Broker (BMC-92); a listing here gets the way to ask instead.
+        if (positionals.length === 2) {
+          throw new Error(`Asks are sold through the Broker, which picks the listings: buymychat ask "${positionals[1]}". To get ${positionals[0]}'s knowledge itself, buy its Pack: buymychat buy ${positionals[0]} pack`);
+        }
+        const question = positionals[0]!;
+        paying = "the Broker's answer across all listings";
         try {
-          return await buyer.ask(question!, listing);
+          return await buyer.ask(question);
         } catch (error) {
           // The Broker's refund names its Hedera transaction: link it.
           const message = error instanceof Error ? error.message : String(error);
